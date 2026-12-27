@@ -339,3 +339,60 @@ def test_wedges_on_the_lattice_match_their_blocks(axis):
         look, up = plates._orientations()[piece[2]]
         block = Block(0, -1, (0, 0, 0), (2, 3, 4), solver.HULL_TYPES["Edge"], 0, look, up, "")
         assert sorted(plates._vertices(piece)) == sorted(block_vertices(block))
+
+
+def is_mirrored(pieces):
+    corners = lambda sign: sorted(
+        sorted((sign * x, y, z) for x, y, z in plates._vertices(piece)) for piece in pieces)
+    return corners(1) == corners(-1)
+
+
+def test_joining_two_halves_keeps_the_mirror_image():
+    # two wedges each that meet in their slopes: across the middle, and one pair on each side
+    pieces = [
+        ((a, 0, z), (b, 2, z + 2), (0, sign, sign), 0)
+        for a, b, z in ((-4, 4, 0), (6, 10, 4), (-10, -6, 4), (-1, 1, 8))
+        for sign in (1, -1)]
+    assert is_mirrored(pieces)
+    result = plates._cap(pieces, [[i] for i in range(len(pieces))])
+    assert is_mirrored(result)
+    assert len(plates._components(result)) == 4
+    assert sum(map(plates._volume, result)) == sum(map(plates._volume, pieces))
+
+
+@pytest.mark.parametrize("hulls,spread,largest,layers", [
+    (False, 1.5, 1.2, "sideways"), (True, 2.0, 1.8, "vertical")])
+def test_loose_parts_of_a_symmetric_ship_stay_mirrored(hulls, spread, largest, layers):
+    # 150 loose cubes of very different sizes in two mirrored halves, some with two hulls
+    rng = np.random.default_rng(0)
+    places = rng.permutation([(x, y, z) for x in range(5) for y in range(4) for z in range(8)])[:75]
+    half = [(rng.uniform(0.3, largest), place * spread + (1, 0, 0)) for place in places]
+    cubes = [box((side,) * 3, at * (sign, 1, 1)) for side, at in half for sign in (1, -1)]
+    if hulls:
+        cubes += [box((2, 4, 10), (sign * 14, 2, 5)) for sign in (1, -1)]
+    result = build(join(*cubes), symmetry="on", layers=layers, resolution=192)
+    assert result.symmetric
+    assert mirrored_corners(result.ship, 1) == mirrored_corners(result.ship, -1)
+
+
+@pytest.mark.parametrize("layers", [2, 3])
+def test_no_plate_is_thinner_than_asked_for(layers):
+    for seed in range(20):
+        # error[a, b]: cost of one plate from layer a to layer b
+        error = np.random.default_rng(seed).uniform(0, 10, (9, 9))
+        cuts = plates._cuts(error, 0.0, layers)
+        assert min(np.diff(cuts)) >= layers, (seed, cuts)
+
+
+@pytest.mark.parametrize("layers", ["vertical", "sideways", "lengthwise"])
+def test_colour_borders_leave_the_volume_unchanged(layers):
+    mesh = box((4, 2, 8))
+    # borders across the cross section of the plates: they run inside every plate
+    u, v = {"vertical": (0, 2), "sideways": (1, 2), "lengthwise": (0, 1)}[layers]
+    half = mesh.extents / 2
+    analysis = painted(
+        mesh, THREE,
+        lambda p: np.digitize(p[:, v] / half[v] + 0.4 * p[:, u] / half[u], (-0.4, 0.4)))
+    colored = build(mesh, Image.new("RGBA", (8, 8)), analysis, layers=layers).ship
+    assert len({b.color for b in colored.blocks}) == 3
+    assert volume(colored) == pytest.approx(volume(build(mesh, layers=layers).ship), rel=0.001)

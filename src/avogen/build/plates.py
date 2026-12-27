@@ -228,10 +228,7 @@ class _Model:
         scale, runs, tried = start, [], {}
         low, high = _SCALES
         for _ in range(_RUNS):
-            try:
-                pieces = self.pieces(axis, scale, patches)
-            except hull.BuildError:  # this coarseness does not work
-                pieces = []
+            pieces = self.pieces(axis, scale, patches)
             count = len(pieces)
             if 0 < count <= hull.MAX_BLOCKS:
                 runs.append((abs(math.log(count / wanted)), len(tried), pieces, scale, self.pitch(scale)))
@@ -409,18 +406,26 @@ class _Model:
                 else:
                     goal[touch] = n + 1
             paths = _paths(free, own & free, np.where(free, goal, 0))
-            # a small part far from the rest would hang on a long thin bar: better without it
+            # a part and its mirror image are kept or dropped together
+            twins = _twins(pieces, parts) if self.symmetric else list(range(len(parts)))
+            if not paths:  # walled in: the parts cannot be reached
+                worst = min(others, key=volumes.__getitem__)
+                lost = {*parts[worst], *parts[twins[worst]]}
+                pieces = [p for i, p in enumerate(pieces) if i not in lost]
+                continue
+            # a small part far from the rest would hang on a long thin bar: better without it,
+            # but only once nothing is near any more, for the rest still grows
             far = {
                 n for n, path in paths.items()
                 if volumes[n] < _SMALL_PART * sum(volumes) and len(path) > 2 * volumes[n] ** (1 / 3)}
-            if far:
-                lost = {i for n in far for i in parts[n]}
+            near = [n for n in paths if n not in far and twins[n] not in far]
+            if not near:
+                near = [n for n in paths if n not in far]  # its mirror image is near
+            if not near:
+                lost = {i for n in far for i in parts[n] + parts[twins[n]]}
                 pieces = [p for i, p in enumerate(pieces) if i not in lost]
                 continue
-            if not paths:  # walled in: the parts cannot be reached
-                lost = set(parts[min(others, key=volumes.__getitem__)])
-                pieces = [p for i, p in enumerate(pieces) if i not in lost]
-                continue
+            paths = {n: paths[n] for n in near}
             bar = np.zeros(shape, bool)
             bar[tuple(np.array([cell for path in paths.values() for cell in path]).T)] = True
             bar = ndimage.binary_dilation(bar, np.ones((2, 2, 2))) & free
@@ -539,7 +544,9 @@ def _cuts(error: np.ndarray, cost: float, layers: int) -> list[int]:
     for b in range(1, n + 1):
         total = best[:b] + error[:b, b] + cost
         # no plate thinner than `layers` lattice units, or its faces are hairline ledges
-        total[max(b - layers + 1, 0):] = np.inf if b >= layers else total[0]
+        if b >= layers:
+            total[b - layers + 1:] = np.inf
+            total[1:layers] = np.inf  # the first plate as well
         previous[b] = int(np.argmin(total))
         best[b] = total[previous[b]]
     cuts = [n]
@@ -644,6 +651,16 @@ def _mirror(pieces: list) -> list:
     return result
 
 
+def _twins(pieces: list, parts: list) -> list[int]:
+    """For every part of a symmetric ship the part that is its mirror image."""
+    def key(part, sign):
+        return tuple(sorted(
+            tuple(sorted((sign * x, y, z) for x, y, z in _vertices(pieces[i]))) for i in part))
+
+    numbers = {key(part, 1): n for n, part in enumerate(parts)}
+    return [numbers.get(key(part, -1), n) for n, part in enumerate(parts)]
+
+
 def _cap(pieces: list, parts: list) -> list | None:
     """Join parts that only meet in a slope: two wedges that make up a box get a common box
     at one end, instead of a bar outside the ship. None if there is no such pair."""
@@ -667,11 +684,18 @@ def _cap(pieces: list, parts: list) -> list | None:
             result.append(pieces[i])
             continue
         axis = wedge[0]
-        cut = lower[axis] + 1
-        result.append((tuple(cut if k == axis else v for k, v in enumerate(lower)), upper, wedge, colour))
+        low, high = lower[axis], upper[axis]
+        # where the box goes; along x in the mirror image on the other side of the middle
+        if axis == 0 and low == -high:
+            box, rest = (-1, 1), ((low, -1), (1, high))
+        elif axis == 0 and high <= 0:
+            box, rest = (high - 1, high), ((low, high - 1),)
+        else:
+            box, rest = (low, low + 1), ((low + 1, high),)
+        along = lambda corner, v: tuple(v if k == axis else c for k, c in enumerate(corner))
+        result += [(along(lower, a), along(upper, b), wedge, colour) for a, b in rest if a < b]
         if capped[i] == i:  # one box for both
-            end = tuple(cut if k == axis else v for k, v in enumerate(upper))
-            result.append((lower, end, None, colour))
+            result.append((along(lower, box[0]), along(upper, box[1]), None, colour))
     return result
 
 
