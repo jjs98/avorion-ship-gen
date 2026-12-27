@@ -1,10 +1,11 @@
 import * as THREE from "three";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import {
-  buildEdges, buildGeometry, choosePick, MIRROR_X, typeInfo, type Catalog, type ShipBlock,
+  buildEdges, buildGeometry, isCutAway, isHidden, isTranslucent, MIRROR_X, pickBlock,
+  type Catalog, type Cut, type ShipBlock, type View,
 } from "./geometry";
 
-export type View = "hull" | "interior" | "types" | "section";
+export type { View };
 export type Direction = "default" | "front" | "side" | "top";
 export type Axis = 0 | 1 | 2;
 
@@ -15,8 +16,6 @@ export interface Display {
   axis: Axis;
   cut: number; // 0..1, share of the ship kept along the axis
 }
-
-const TRANSLUCENT_GROUPS = new Set(["huelle", "panzerung", "licht", "sonstiges"]);
 
 // Camera positions relative to the ship. +z is taken as the bow.
 const DIRECTIONS: Record<Direction, [number, number, number]> = {
@@ -65,7 +64,8 @@ export class Viewer {
 
     let down: [number, number] | undefined;
     canvas.addEventListener("pointerdown", (e) => {
-      down = e.button === 0 ? [e.clientX, e.clientY] : undefined;
+      // a second finger (pinch) drops the pending click
+      down = e.button === 0 && e.isPrimary ? [e.clientX, e.clientY] : undefined;
     });
     canvas.addEventListener("pointerup", (e) => {
       // a drag turns the ship and selects nothing
@@ -74,6 +74,7 @@ export class Viewer {
       onSelect(this.pick(((e.clientX - r.left) / r.width) * 2 - 1, 1 - ((e.clientY - r.top) / r.height) * 2));
     });
     canvas.addEventListener("keydown", (e) => {
+      if (e.ctrlKey || e.altKey || e.metaKey) return; // browser shortcuts
       const turn: Record<string, [number, number]> = {
         ArrowLeft: [-0.15, 0], ArrowRight: [0.15, 0], ArrowUp: [0, -0.15], ArrowDown: [0, 0.15],
       };
@@ -111,11 +112,8 @@ export class Viewer {
     const section = display.view === "section";
     const clippingPlanes = section ? [this.plane] : [];
     const groupColors = display.view !== "hull";
-    this.shown = groupColors
-      ? this.blocks.filter((b) => !display.hidden.has(typeInfo(b.type, catalog).group))
-      : this.blocks;
-    const translucent = (b: ShipBlock) =>
-      display.view === "interior" && TRANSLUCENT_GROUPS.has(typeInfo(b.type, catalog).group);
+    this.shown = this.blocks.filter((b) => !isHidden(b, catalog, display.view, display.hidden));
+    const translucent = (b: ShipBlock) => isTranslucent(b, catalog, display.view);
 
     for (const see of [false, true]) {
       const blocks = this.shown.filter((b) => translucent(b) === see);
@@ -136,7 +134,7 @@ export class Viewer {
         opacity: see ? 0.15 : 1,
         depthWrite: !see,
       });
-      const userData = { blocks, blockOfTriangle: data.blockOfTriangle, translucent: see };
+      const userData = { blocks, blockOfTriangle: data.blockOfTriangle };
       const mesh = new THREE.Mesh(geometry, material);
       mesh.userData = userData;
       this.model.add(mesh);
@@ -188,7 +186,14 @@ export class Viewer {
     this.plane.normal.set(0, 0, 0).setComponent(axis, -1);
     this.plane.constant = min - margin + (max - min + 2 * margin) * share;
     if (this.display) this.display = { ...this.display, axis, cut: share };
+    const cut = this.sectionCut();
+    if (cut && this.selected && isCutAway(this.selected, cut)) this.onSelect(undefined);
     this.render();
+  }
+
+  private sectionCut(): Cut | undefined {
+    if (this.display?.view !== "section") return undefined;
+    return { axis: this.display.axis, position: this.plane.constant };
   }
 
   select(block: ShipBlock | undefined): void {
@@ -262,21 +267,18 @@ export class Viewer {
     const raycaster = new THREE.Raycaster();
     this.camera.updateMatrixWorld();
     raycaster.setFromCamera(new THREE.Vector2(x, y), this.camera);
-    const section = this.display?.view === "section";
-    const hits = raycaster
-      .intersectObjects(this.meshes, false)
-      // the raycaster knows nothing about clipping planes
-      .filter((hit) => !section || this.plane.distanceToPoint(hit.point) >= 0)
-      .map((hit) => {
-        const { blocks, blockOfTriangle, translucent } = hit.object.userData;
-        return {
-          distance: hit.distance,
-          inside: hit.face!.normal.dot(raycaster.ray.direction) > 0,
-          translucent: translucent as boolean,
-          block: blocks[blockOfTriangle[hit.faceIndex!]] as ShipBlock,
-        };
-      });
-    return choosePick(hits)?.block;
+    if (!this.catalog || !this.display) return undefined;
+    const hits = raycaster.intersectObjects(this.meshes, false).map((hit) => {
+      const { blocks, blockOfTriangle } = hit.object.userData;
+      return {
+        distance: hit.distance,
+        inside: hit.face!.normal.dot(raycaster.ray.direction) > 0,
+        point: hit.point,
+        block: blocks[blockOfTriangle[hit.faceIndex!]] as ShipBlock,
+      };
+    });
+    // the raycaster knows nothing about clipping planes
+    return pickBlock(hits, this.catalog, this.display.view, this.display.hidden, this.sectionCut());
   }
 
   private resize(): void {

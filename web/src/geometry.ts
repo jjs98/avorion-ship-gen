@@ -234,3 +234,48 @@ export function choosePick<T extends PickHit>(hits: T[]): T | undefined {
   const close = pool.filter((h) => h.distance - nearest <= 1e-6 * Math.max(1, nearest));
   return close.find((h) => h.inside) ?? close[0];
 }
+
+export type View = "hull" | "interior" | "types" | "section";
+
+/** The section plane: everything above the position on the axis is cut off. */
+export interface Cut {
+  axis: 0 | 1 | 2;
+  position: number;
+}
+
+const TRANSLUCENT_GROUPS = new Set(["huelle", "panzerung", "licht", "sonstiges"]);
+
+/** Hidden block groups apply to every view but the hull view. */
+export function isHidden(
+  block: ShipBlock, catalog: Catalog, view: View, hidden: ReadonlySet<string>,
+): boolean {
+  return view !== "hull" && hidden.has(typeInfo(block.type, catalog).group);
+}
+
+export function isTranslucent(block: ShipBlock, catalog: Catalog, view: View): boolean {
+  return view === "interior" && TRANSLUCENT_GROUPS.has(typeInfo(block.type, catalog).group);
+}
+
+/** Whether the section plane leaves nothing of the block. Every shape spans its box on each axis. */
+export function isCutAway(block: ShipBlock, cut: Cut, mirrorX = MIRROR_X): boolean {
+  const ends = [block.lower[cut.axis], block.upper[cut.axis]];
+  return Math.min(...(mirrorX && cut.axis === 0 ? ends.map((e) => -e) : ends)) > cut.position;
+}
+
+export interface BlockHit {
+  distance: number;
+  inside: boolean;
+  point: { x: number; y: number; z: number };
+  block: ShipBlock;
+}
+
+/** The block a click means: cut off parts and hidden groups cannot be picked. */
+export function pickBlock(
+  hits: BlockHit[], catalog: Catalog, view: View, hidden: ReadonlySet<string>, cut?: Cut,
+): ShipBlock | undefined {
+  const visible = hits
+    .filter((h) => !cut || [h.point.x, h.point.y, h.point.z][cut.axis] <= cut.position)
+    .filter((h) => !isHidden(h.block, catalog, view, hidden))
+    .map((h) => ({ ...h, translucent: isTranslucent(h.block, catalog, view) }));
+  return choosePick(visible)?.block;
+}

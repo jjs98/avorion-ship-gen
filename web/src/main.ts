@@ -131,6 +131,7 @@ function removeShip(): void {
 }
 
 async function openShip(name: string): Promise<void> {
+  if (name !== current) hidden.clear();
   current = name;
   request.abort(); // a late answer for another ship must not win
   const own = (request = new AbortController());
@@ -158,13 +159,16 @@ async function openShip(name: string): Promise<void> {
   }
 }
 
+// once a ship was picked, or without WebGL, the message is not the list's to change
+const idle = () => !!viewer && !current;
+
 async function loadList(): Promise<void> {
   element("list-note").textContent = "Liste wird geladen …";
   try {
     catalog ??= await getCatalog();
     list = await getShips();
     showList();
-    if (!ship) {
+    if (idle()) {
       say(!list.folder_exists
         ? "Der Schiffsordner wurde nicht gefunden. Wurde in Avorion schon ein Schiff gespeichert?"
         : list.ships.length ? "Links ein Schiff wählen." : "Der Schiffsordner ist leer.");
@@ -173,7 +177,7 @@ async function loadList(): Promise<void> {
     list = undefined;
     element("ships").replaceChildren();
     element("list-note").textContent = (error as Error).message;
-    if (!ship) say((error as Error).message);
+    if (idle()) say((error as Error).message);
   }
 }
 

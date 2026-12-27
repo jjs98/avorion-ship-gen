@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
 import shapes from "../../data/block_shapes.json";
 import {
-  buildEdges, buildGeometry, choosePick, materialName, MIRROR_X, orientation, parseColor, typeInfo,
+  buildEdges, buildGeometry, choosePick, isCutAway, materialName, MIRROR_X, orientation, parseColor,
+  pickBlock, typeInfo,
   type Catalog, type ShipBlock,
 } from "./geometry";
 
@@ -200,5 +201,58 @@ describe("choosePick", () => {
     const cut = hit(2.0000001, true);
     expect(choosePick([hit(2), cut])).toBe(cut);
     expect(choosePick([hit(1), cut])?.distance).toBe(1);
+  });
+});
+
+describe("isCutAway", () => {
+  it("is true only if nothing of the block is left below the section plane", () => {
+    // z from 3 to 7
+    expect(isCutAway(block(), { axis: 2, position: 2.9 })).toBe(true);
+    expect(isCutAway(block(), { axis: 2, position: 3 })).toBe(false);
+    expect(isCutAway(block(), { axis: 2, position: 5 })).toBe(false);
+    expect(isCutAway(block({ lower: UPPER, upper: LOWER }), { axis: 2, position: 5 })).toBe(false);
+  });
+
+  it("follows the mirrored x axis", () => {
+    // x from 1 to 3, mirrored from -3 to -1
+    expect(isCutAway(block(), { axis: 0, position: -2 }, false)).toBe(true);
+    expect(isCutAway(block(), { axis: 0, position: -2 }, true)).toBe(false);
+  });
+});
+
+describe("pickBlock", () => {
+  const groups: Catalog = {
+    ...catalog,
+    types: {
+      "1": { name: "Hülle", shape: "Box", group: "huelle" },
+      "2": { name: "Triebwerk", shape: "Box", group: "antrieb" },
+    },
+  };
+  const hull = block({ id: 1, type: 1 });
+  const engine = block({ id: 2, type: 2 });
+  const hit = (distance: number, of: ShipBlock, z = 0) =>
+    ({ distance, inside: false, point: { x: 0, y: 0, z }, block: of });
+  const hits = [hit(1, hull), hit(2, engine)];
+
+  it("takes the nearest block, in the hull view even of a hidden group", () => {
+    expect(pickBlock(hits, groups, "types", new Set())).toBe(hull);
+    expect(pickBlock(hits, groups, "hull", new Set(["huelle"]))).toBe(hull);
+  });
+
+  it("ignores hidden groups", () => {
+    expect(pickBlock(hits, groups, "types", new Set(["huelle"]))).toBe(engine);
+    expect(pickBlock(hits, groups, "types", new Set(["huelle", "antrieb"]))).toBeUndefined();
+  });
+
+  it("looks through translucent groups in the interior view", () => {
+    expect(pickBlock(hits, groups, "interior", new Set())).toBe(engine);
+    expect(pickBlock([hit(1, hull)], groups, "interior", new Set())).toBe(hull);
+  });
+
+  it("ignores hits beyond the section plane", () => {
+    const cut = { axis: 2, position: 5 } as const;
+    expect(pickBlock([hit(1, hull, 6), hit(2, engine, 4)], groups, "section", new Set(), cut))
+      .toBe(engine);
+    expect(pickBlock([hit(1, hull, 6)], groups, "section", new Set(), cut)).toBeUndefined();
   });
 });
