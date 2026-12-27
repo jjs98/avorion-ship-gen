@@ -2,16 +2,20 @@
 
 import math
 from dataclasses import dataclass
+from collections.abc import Sequence
 from typing import Literal
 
 import numpy as np
+from PIL import Image
 from scipy import ndimage, sparse
 from scipy.optimize import linprog
 from scipy.sparse import csgraph
 from scipy.spatial import ConvexHull
 
 from avogen.blockshapes import block_vertices
+from avogen.build import colors as coloring
 from avogen.build import grid, merge, occupancy, solver
+from avogen.build.camera import Camera
 from avogen.shipfile import Block, Ship
 
 MAX_BLOCKS = 2000
@@ -27,6 +31,19 @@ _SURFACE_WEIGHT = 3.0
 # the smallest spacing is a third of the largest
 _SMAX, _REFERENCE_DETAIL = 12, 800
 _RUNS = 8
+# block types of the glowing shapes
+GLOW_TYPES = {
+    "Box": 150,
+    "Edge": 151,
+    "Corner": 152,
+    "InnerCorner": 153,
+    "OuterCorner": 154,
+    "TwistedCorner1": 155,
+    "TwistedCorner2": 156,
+    "FlatCorner": 157,
+}
+# tries to meet the block count of a coloured ship
+_COLOR_TRIES = 4
 # above this, memory and time get out of hand
 MAX_RESOLUTION = 768
 # finer grids are not tried: time and memory grow with the number of cells
@@ -39,6 +56,7 @@ class HullOptions:
     symmetry: Literal["auto", "on", "off"] = "auto"
     length: float = 30.0  # length of the ship along z
     resolution: int = 512  # raster steps along the longest side
+    glow: bool = True  # bright, saturated colours become glowing blocks
 
 
 @dataclass
@@ -48,6 +66,18 @@ class Cells:
     templates: list[solver.Template]
     symmetric: bool
     iou: float
+    # ship = (mesh - centre) * scale
+    centre: np.ndarray
+    scale: float
+
+
+@dataclass
+class BuildResult:
+    ship: Ship
+    iou: float
+    symmetric: bool
+    notes: list[str]
+    camera: Camera | None
 
 
 class BuildError(RuntimeError):
@@ -56,49 +86,67 @@ class BuildError(RuntimeError):
 
 def build_cells(mesh, options: HullOptions) -> Cells:
     """Fit a block grid to the mesh with about options.detail blocks after merging."""
-    if not 16 <= options.resolution <= MAX_RESOLUTION:
-        raise ValueError(f"resolution muss zwischen 16 und {MAX_RESOLUTION} liegen")
-    triangles = _triangles(mesh)
-    raster = occupancy.rasterise(
-        triangles, options.resolution, options.symmetry, SYMMETRY_THRESHOLD)
-    if not raster.inside.any():
-        raise BuildError("Die Form hat kein Volumen (leer, flach oder zu dünn).")
+    return _Fitter(mesh, options).fit(options.detail)
 
-    cross = np.cross(triangles[:, 1] - triangles[:, 0], triangles[:, 2] - triangles[:, 0])
-    norm = np.linalg.norm(cross, axis=1)
-    normals = cross / np.where(norm > 0, norm, 1)[:, None]
-    centres = triangles.mean(1)
-    weights = [grid.face_weights(normals, norm / 2, centres, raster, a) for a in range(3)]
 
-    size_z = float(np.ptp(triangles[..., 2]))
-    unit = raster.step * options.length / size_z
-    # a target at the limit itself would often end above it
-    detail = min(max(options.detail, 1), round(MAX_BLOCKS * 0.95))
-    scale = options.resolution / 512
+class _Fitter:
+    """Raster of one mesh and the grids already solved, for several block counts."""
 
-    def attempt(smax: int):
-        smin = max(2, math.ceil(smax / 3))
-        cuts = grid.snapped_grid(weights, raster, smin, smax)
-        samples = solver.cell_samples(raster.inside, cuts)
-        labels = solver.solve(samples, cuts, _SURFACE_WEIGHT * scale, raster.symmetric)
-        labels = _connect(labels, cuts, raster.symmetric)
-        count = len(_merged(labels, np.zeros_like(labels), raster.symmetric))
-        return count, labels, cuts, samples
+    def __init__(self, mesh, options: HullOptions):
+        if not 16 <= options.resolution <= MAX_RESOLUTION:
+            raise ValueError(f"resolution muss zwischen 16 und {MAX_RESOLUTION} liegen")
+        triangles = _triangles(mesh)
+        raster = occupancy.rasterise(
+            triangles, options.resolution, options.symmetry, SYMMETRY_THRESHOLD)
+        if not raster.inside.any():
+            raise BuildError("Die Form hat kein Volumen (leer, flach oder zu dünn).")
 
-    # cells are about two thirds of the largest spacing wide
-    box = ndimage.find_objects((raster.inside > 0).view(np.int8))[0]
-    volume = math.prod(side.stop - side.start for side in box)
-    finest = max(3, math.ceil(1.5 * (volume / _MAX_CELLS) ** (1 / 3)))
-    first = max(finest, round(_SMAX * scale * math.sqrt(_REFERENCE_DETAIL / detail)))
-    _, labels, cuts, samples = _search(attempt, first, finest, detail)
-    middle = [n / 2 for n in raster.inside.shape]
-    return Cells(
-        labels=labels - 1,
-        cuts=[(c - m) * unit for c, m in zip(cuts, middle)],
-        templates=solver.tables().templates,
-        symmetric=raster.symmetric,
-        iou=solver.overlap(samples, cuts, labels),
-    )
+        cross = np.cross(triangles[:, 1] - triangles[:, 0], triangles[:, 2] - triangles[:, 0])
+        norm = np.linalg.norm(cross, axis=1)
+        normals = cross / np.where(norm > 0, norm, 1)[:, None]
+        centres = triangles.mean(1)
+        self.weights = [
+            grid.face_weights(normals, norm / 2, centres, raster, a) for a in range(3)]
+        self.raster = raster
+        self.scale = options.resolution / 512
+        points = triangles.reshape(-1, 3)
+        self.centre = (points.min(0) + points.max(0)) / 2
+        self.ship_scale = options.length / float(np.ptp(points[:, 2]))
+        # cells are about two thirds of the largest spacing wide
+        box = ndimage.find_objects((raster.inside > 0).view(np.int8))[0]
+        volume = math.prod(side.stop - side.start for side in box)
+        self.finest = max(3, math.ceil(1.5 * (volume / _MAX_CELLS) ** (1 / 3)))
+        self.solved: dict[int, tuple] = {}
+
+    def _attempt(self, smax: int):
+        if smax not in self.solved:
+            raster = self.raster
+            smin = max(2, math.ceil(smax / 3))
+            cuts = grid.snapped_grid(self.weights, raster, smin, smax)
+            samples = solver.cell_samples(raster.inside, cuts)
+            labels = solver.solve(samples, cuts, _SURFACE_WEIGHT * self.scale, raster.symmetric)
+            labels = _connect(labels, cuts, raster.symmetric)
+            count = len(_merged(labels, np.zeros_like(labels), raster.symmetric))
+            self.solved[smax] = count, labels, cuts, samples
+        return self.solved[smax]
+
+    def fit(self, detail: int) -> Cells:
+        # a target at the limit itself would often end above it
+        detail = min(max(detail, 1), round(MAX_BLOCKS * 0.95))
+        first = max(
+            self.finest, round(_SMAX * self.scale * math.sqrt(_REFERENCE_DETAIL / detail)))
+        _, labels, cuts, samples = _search(self._attempt, first, self.finest, detail)
+        unit = self.raster.step * self.ship_scale
+        middle = [n / 2 for n in self.raster.inside.shape]
+        return Cells(
+            labels=labels - 1,
+            cuts=[(c - m) * unit for c, m in zip(cuts, middle)],
+            templates=solver.tables().templates,
+            symmetric=self.raster.symmetric,
+            iou=solver.overlap(samples, cuts, labels),
+            centre=self.centre,
+            scale=self.ship_scale,
+        )
 
 
 def _triangles(mesh) -> np.ndarray:
@@ -248,14 +296,57 @@ def _merged(labels: np.ndarray, colors: np.ndarray, symmetric: bool) -> list:
     return blocks
 
 
+def build_ship(mesh, image_rgba: Image.Image | None, options: HullOptions) -> BuildResult:
+    """The whole way from mesh and image to a ship with about options.detail blocks.
+
+    Borders between colours split blocks, so the grid is coarsened until the coloured ship
+    has about the wanted number of blocks and keeps the limit.
+    """
+    fitter = _Fitter(mesh, options)
+    if image_rgba is None:
+        cells = fitter.fit(options.detail)
+        ship = cells_to_ship(cells, None, [DEFAULT_COLOR], options)
+        return BuildResult(ship, cells.iou, cells.symmetric, [], None)
+
+    image = coloring.analyse_image(mesh, image_rgba, MAX_COLORS)
+    wanted = min(max(options.detail, 1), round(MAX_BLOCKS * 0.95))
+    request = wanted
+    best = None  # (distance to the wanted count, cells, colour result)
+    for _ in range(_COLOR_TRIES):
+        cells = fitter.fit(request)
+        result = coloring.assign_colors(image, cells)
+        count = len(_merged(cells.labels + 1, result.colors, cells.symmetric))
+        if count <= MAX_BLOCKS:
+            distance = abs(math.log(count / wanted))
+            if best is None or distance < best[0]:
+                best = distance, cells, result
+            if abs(count / wanted - 1) <= 0.15:
+                break
+        request = max(1, round(request * wanted / count))
+
+    notes = [image.note] if image.note else []
+    if best is None:
+        # even coarse grids break into too many colour patches
+        cells = fitter.fit(wanted)
+        result = coloring.assign_colors(image, cells)
+        notes.append("Die Farbflächen brauchen zu viele Blöcke. Das Schiff ist einfarbig.")
+        ship = cells_to_ship(cells, None, result.palette[:1], options)
+    else:
+        _, cells, result = best
+        ship = cells_to_ship(cells, result.colors, result.palette, options, result.glow)
+    return BuildResult(ship, cells.iou, cells.symmetric, notes, result.camera)
+
+
 def cells_to_ship(
-    cells: Cells, colors: np.ndarray | None, palette: list[str], options: HullOptions
+    cells: Cells, colors: np.ndarray | None, palette: list[str], options: HullOptions,
+    glowing: Sequence[int] = (),
 ) -> Ship:
     """Merge the cells to hull blocks and link them as a tree.
 
     colors holds an index into palette ("aarrggbb") per cell, -1 where any colour fits
     (inside). Without colors the whole ship gets the first colour of the palette. A symmetric
-    ship takes the colours of its upper x half for both sides.
+    ship takes the colours of its upper x half for both sides. Blocks of the palette entries
+    in `glowing` become glowing blocks if options.glow is set.
     """
     labels = cells.labels + 1
     if colors is None:
@@ -274,11 +365,12 @@ def cells_to_ship(
     blocks, shapes = [], []
     for (lower, upper), label, colour in merged:
         template = cells.templates[label - 1]
+        types = GLOW_TYPES if options.glow and colour in glowing else solver.HULL_TYPES
         block = Block(
             id=0, parent=-1,
             lower=tuple(float(cells.cuts[a][lower[a]]) for a in range(3)),
             upper=tuple(float(cells.cuts[a][upper[a]]) for a in range(3)),
-            type=solver.HULL_TYPES[template.shape], material=0,
+            type=types[template.shape], material=0,
             look=template.look, up=template.up,
             color=palette[colour] if palette else DEFAULT_COLOR,
         )
