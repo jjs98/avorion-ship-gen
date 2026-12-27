@@ -136,5 +136,7 @@ def _wait(process: subprocess.Popen, timeout_s: float) -> None:
 def _kill(process: subprocess.Popen) -> None:
     """Kill the process we started and its children, if it still runs."""
     if process.poll() is None:
-        subprocess.run(["taskkill", "/T", "/F", "/PID", str(process.pid)], capture_output=True)
+        command = ["taskkill", "/T", "/F", "/PID", str(process.pid)]
+        if subprocess.run(command, capture_output=True).returncode != 0:
+            process.kill()
         process.wait(10)

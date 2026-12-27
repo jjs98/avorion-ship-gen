@@ -3,6 +3,7 @@ import sys
 
 import pytest
 
+from avogen.calibration.probes import cube_probe
 from avogen.calibration.server import (
     GALAXY,
     WORK_DIR,
@@ -11,6 +12,7 @@ from avogen.calibration.server import (
     run_command,
     run_probe,
 )
+from avogen.shipfile import ship_to_xml
 
 
 def pid_alive(pid_file) -> bool:
@@ -56,6 +58,35 @@ def test_timeout_kills_process_and_shows_log(fake_server):
     with pytest.raises(CalibrationError, match="hello log"):
         run_command(fake_server, timeout_s=1)
     assert not pid_alive(fake_server.pid_file)
+
+
+def test_failed_taskkill_still_kills_process(fake_server, monkeypatch):
+    real_run = subprocess.run
+
+    def run(cmd, **kwargs):
+        if cmd[0] == "taskkill":
+            return subprocess.CompletedProcess(cmd, 1)
+        return real_run(cmd, **kwargs)
+
+    monkeypatch.setattr(subprocess, "run", run)
+    with pytest.raises(CalibrationError, match="Zeitlimit"):
+        run_command(fake_server, timeout_s=1)
+    assert not pid_alive(fake_server.pid_file)
+
+
+@pytest.mark.game
+def test_server_reports_plan_and_error_records():
+    xml = ship_to_xml(cube_probe(1, 0, 4.0))
+    records = run_probe(
+        "return {types = {}, plans = {"
+        f'{{id = "ok", xml = [==[{xml}]==]}}, {{id = "bad", xml = "garbage"}}'
+        "}}"
+    )
+    assert [(r["kind"], r.get("id")) for r in records] == [
+        ("plan", "ok"),
+        ("error", "bad"),
+        ("done", None),
+    ]
 
 
 @pytest.mark.game
