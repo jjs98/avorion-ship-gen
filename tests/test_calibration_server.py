@@ -3,7 +3,14 @@ import sys
 
 import pytest
 
-from avogen.calibration.server import CalibrationError, parse_records, run_command, run_probe
+from avogen.calibration.server import (
+    GALAXY,
+    WORK_DIR,
+    CalibrationError,
+    parse_records,
+    run_command,
+    run_probe,
+)
 
 
 def pid_alive(pid_file) -> bool:
@@ -57,3 +64,10 @@ def test_server_reports_block_type():
     types = {r["name"]: r["value"] for r in records if r["kind"] == "type"}
     assert types["Hull"] == 1 and types["Engine"] == 3
     assert records[-1]["kind"] == "done"
+
+    # The galaxy is recreated per run, so these are the logs of every start of this run.
+    logs = [p.read_text(errors="replace") for p in (WORK_DIR / GALAXY).glob("serverlog*.txt")]
+    assert logs
+    for log in logs:
+        assert "Backup creation enabled" not in log
+        assert "Backup creation disabled" in log

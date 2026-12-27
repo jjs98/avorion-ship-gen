@@ -85,6 +85,17 @@ def run_probe(input_lua: str, timeout_s: float = 60) -> list[dict]:
     library.mkdir(parents=True)
     (library / "avocal_input.lua").write_text(input_lua, encoding="utf-8")
 
+    # Written before the start: by default the server saves backups to %APPDATA%.
+    galaxy_dir.mkdir(parents=True)
+    (galaxy_dir / "modconfig.lua").write_text(
+        "forceEnabling = true\n"
+        f'mods = {{{{path = "{mod_dir.as_posix()}"}}}}\n',
+        encoding="utf-8",
+    )
+    (galaxy_dir / "server.ini").write_text(
+        SERVER_INI.format(backups=WORK_DIR / "backups"), encoding="utf-8"
+    )
+
     command = [
         str(executable),
         "--galaxy-name", GALAXY,
@@ -95,19 +106,6 @@ def run_probe(input_lua: str, timeout_s: float = 60) -> list[dict]:
         "--use-steam-networking", "0",
         "--send-crash-reports", "0",
     ]
-    run_command([*command, "--init-folders-only", "1"], timeout_s, cwd=GAME_DIR)
-    if not galaxy_dir.is_dir():
-        raise CalibrationError(f"Server hat den Galaxie-Ordner nicht angelegt: {galaxy_dir}")
-
-    (galaxy_dir / "modconfig.lua").write_text(
-        "forceEnabling = true\n"
-        f'mods = {{{{path = "{mod_dir.as_posix()}"}}}}\n',
-        encoding="utf-8",
-    )
-    (galaxy_dir / "server.ini").write_text(
-        SERVER_INI.format(backups=WORK_DIR / "backups"), encoding="utf-8"
-    )
-
     log = run_command(command, timeout_s, cwd=GAME_DIR)
     records = parse_records(log)
     if not records or records[-1].get("kind") != "done":
