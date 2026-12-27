@@ -5,6 +5,6 @@ export default defineConfig({
   server: {
     host: "127.0.0.1",
     // the Host header stays, so that it matches the Origin of writing requests
-    proxy: { "/api": "http://127.0.0.1:8770" },
+    proxy: { "/api": { target: "http://127.0.0.1:8770", changeOrigin: false } },
   },
 });

@@ -13,9 +13,11 @@ from fastapi.testclient import TestClient
 from PIL import Image
 
 from avogen.app import jobs, server
+from avogen.build import colors as coloring
 from avogen.blockshapes import block_vertices
 from avogen.build.hull import check_ship
 from avogen.shipfile import Block, Ship, read_ship
+from test_colors import GREY, RED, box, painted, render
 
 ORIGIN = {"origin": "http://127.0.0.1"}
 
@@ -42,7 +44,7 @@ if mode == "sleep":
     os.replace(folder / "pids.tmp", folder / "pids.json")
     time.sleep(60)
 with Image.open(folder / "input.png") as image:
-    image.convert("RGB").save(folder / "cutout.png")
+    image.save(folder / "cutout.png")
 shutil.copy(mesh, folder / "mesh.glb")
 report(done=True)
 """
@@ -67,11 +69,12 @@ def make(fake, tmp_path):
     ships.mkdir()
     stores = []
 
-    def make(mode="done", ships_dir=ships, jobs_dir=None, **limits):
-        script, mesh = fake
+    def make(mode="done", ships_dir=ships, jobs_dir=None, mesh=None, **limits):
+        script, default = fake
+        mesh = mesh or default
         store = jobs.JobStore(
             jobs_dir or tmp_path / "jobs", [sys.executable, str(script), mode, str(mesh)],
-            resolution=48, **limits)
+            **{"resolution": 48} | limits)
         stores.append(store)
         api = TestClient(
             server.create_app(ships_dir, jobs=store), base_url="http://127.0.0.1",
@@ -234,17 +237,18 @@ def test_a_newer_build_supersedes_an_older_one(make, monkeypatch):
     build = jobs.build_ship
     started, release = threading.Event(), threading.Event()
 
-    def slow(mesh, image, options):
-        if options.length == 40:
+    def slow(mesh, image, options, analysis=None):
+        if options.detail == 400:
             started.set()
             assert release.wait(10)
-        return build(mesh, image, options)
+        return build(mesh, image, options, analysis)
 
     monkeypatch.setattr(jobs, "build_ship", slow)
     answers = {}
 
     def request(length):
-        answers[length] = api.post(f"/api/jobs/{job}/build", json={"length": length})
+        answers[length] = api.post(
+            f"/api/jobs/{job}/build", json={"length": length, "detail": length * 10})
 
     with api:
         older = threading.Thread(target=request, args=(40,))
@@ -440,11 +444,11 @@ def test_cancel_during_the_block_build(make, monkeypatch):
     build = jobs.build_ship
     started, release, finished = threading.Event(), threading.Event(), threading.Event()
 
-    def slow(*args):
+    def slow(*args, **kwargs):
         started.set()
         assert release.wait(10)
         try:
-            return build(*args)
+            return build(*args, **kwargs)
         finally:
             finished.set()
 
@@ -482,6 +486,7 @@ def test_the_ai_has_a_time_limit(make):
     status = finish(api, job)
 
     assert status["state"] == "failed" and "zu lange" in status["message"]
+    assert "die die Grafikkarte nutzen" in status["message"]
     gone(processes)
     assert upload(api).status_code == 200
 
@@ -537,7 +542,7 @@ def test_messages_name_no_local_paths(make, tmp_path, monkeypatch):
     job = done_job(api)
     with monkeypatch.context() as patch:
         patch.setattr(jobs, "build_ship", broken)
-        messages.append(api.post(f"/api/jobs/{job}/build", json={}).json()["detail"])
+        messages.append(api.post(f"/api/jobs/{job}/build", json={"detail": 900}).json()["detail"])
         messages.append(finish(api, upload(api).json()["id"])["message"])
     with monkeypatch.context() as patch:
         patch.setattr(jobs, "_Process", broken)
@@ -545,3 +550,105 @@ def test_messages_name_no_local_paths(make, tmp_path, monkeypatch):
 
     assert all(m and str(tmp_path) not in m and "kaputt" not in m for m in messages), messages
     assert upload(api).status_code == 200  # the lock was released
+
+
+def test_unknown_job_says_what_to_do(make):
+    detail = make().get(f"/api/jobs/{'0' * 16}").json()["detail"]
+    assert detail.endswith("Bitte das Bild erneut erzeugen.")
+
+
+@pytest.fixture(scope="module")
+def lying(tmp_path_factory):
+    """A ship lying along x: a bridge at the -x end, a red mark on top at +x on the +z side."""
+    mesh, colors = painted(
+        (box((5, 1, 2)), GREY), (box((1, 0.8, 1), (-1.6, 0.9, 0)), GREY),
+        (box((1.2, 0.06, 0.7), (1.5, 0.52, 0.55)), RED))
+    path = tmp_path_factory.mktemp("lying") / "mesh.glb"
+    mesh.export(path)
+    data = io.BytesIO()
+    render(mesh, colors).save(data, "PNG")
+    return path, data.getvalue()
+
+
+def test_turn_swaps_length_and_width_without_mirroring(make, lying):
+    path, image = lying
+    api = make(mesh=path, resolution=96)
+    job = upload(api, image).json()["id"]
+    assert finish(api, job)["state"] == "done"
+    lengthwise = api.get(f"/api/jobs/{job}/ship").json()
+    assert lengthwise["size"][0] > 2 * lengthwise["size"][2]
+
+    def build(**body):
+        response = api.post(f"/api/jobs/{job}/build", json=body)
+        assert response.status_code == 200, response.json()
+        return response.json()
+
+    ship = build(turn=True, length=40)
+    assert ship["size"][2] == pytest.approx(40, rel=1e-6)
+    assert ship["size"][2] > 2 * ship["size"][0]
+    assert ship["symmetric"]
+
+    ship = build(turn=True, symmetry="off")
+    red = []
+    for block in ship["blocks"]:
+        r, g = int(block["color"][2:4], 16), int(block["color"][4:6], 16)
+        if r > 2 * g:
+            red.append([(l + u) / 2 for l, u in zip(block["lower"], block["upper"])])
+    assert red, {b["color"] for b in ship["blocks"]}
+    x, _, z = (sum(axis) / len(red) for axis in zip(*red))
+    # (x, z) -> (z, -x): the mark was on the +z side at the +x end
+    assert x > 0 and z < 0
+
+
+def test_length_and_flips_answer_from_the_cache_like_a_full_build(make, monkeypatch):
+    api = make()
+    job = done_job(api)
+    calls = []
+    build, analyse = jobs.build_ship, coloring.analyse_image
+    monkeypatch.setattr(jobs, "build_ship", lambda *a, **k: (calls.append("build"), build(*a, **k))[1])
+    monkeypatch.setattr(
+        coloring, "analyse_image", lambda *a: (calls.append("analyse"), analyse(*a))[1])
+
+    def post(body):
+        return api.post(f"/api/jobs/{job}/build", json=body).json()
+
+    def fresh(body):
+        api.store._cache = None
+        return post(body)
+
+    for body in ({"length": 57.3}, {"flip_front": True, "length": 11}, {"flip_up": True}):
+        calls.clear()
+        cached = post(body)
+        assert calls == []
+        assert cached == fresh(body)
+
+    calls.clear()
+    other = post({"detail": 500, "symmetry": "off", "glow": False})
+    assert calls == ["build"]  # the image analysis is kept
+    assert other == fresh({"detail": 500, "symmetry": "off", "glow": False})
+
+    calls.clear()
+    turned = post({"turn": True})
+    assert calls == ["build", "analyse"]
+    assert turned != post({}) and turned == fresh({"turn": True})
+
+
+def test_only_the_newest_job_is_cached(make):
+    api = make()
+    first = done_job(api)
+    second = done_job(api)
+    assert api.store._cache.job == second
+
+    assert api.post(f"/api/jobs/{first}/build", json={}).status_code == 200
+    assert api.store._cache.job == second
+
+    api.delete(f"/api/jobs/{second}")
+    assert api.store._cache is None
+    assert api.post(f"/api/jobs/{second}/build", json={}).status_code == 200
+    assert api.store._cache is None
+
+
+def test_ship_task_with_a_missing_file(tmp_path, monkeypatch):
+    monkeypatch.setattr(jobs, "JobStore", lambda: pytest.fail("no job for a missing file"))
+    with pytest.raises(SystemExit, match="nicht gefunden"):
+        jobs.main([str(tmp_path / "fehlt.png")])

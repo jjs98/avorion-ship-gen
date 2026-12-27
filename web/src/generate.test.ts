@@ -452,3 +452,46 @@ describe("a second job while the first is busy", () => {
     expect(state().error).toBe("Die KI ist gerade belegt.");
   });
 });
+
+describe("a server that was restarted", () => {
+  const gone = () => new ApiError("weg", 404);
+
+  async function expectOfferToCreateAgain(): Promise<void> {
+    expect(state().error).toMatch(/Bitte das Bild erneut erzeugen\.$/);
+    expect(state().buildError).toBeUndefined(); // so there is no "Erneut bauen"
+    expect(state().building).toBe(false);
+    expect(state().exporting).toBe(false);
+    expect(state().ship?.name).toBe("first");
+    expect(canBuild(state())).toBe(false);
+    expect(canExport(state())).toBe(false);
+    expect(canStart(state())).toBe(true);
+    await generator.start();
+    await wait();
+    expect(canBuild(state())).toBe(true);
+  }
+
+  it("is noticed by a build", async () => {
+    await ready();
+    api.build.mockRejectedValue(gone());
+    generator.change({ length: 40 });
+    await wait(400);
+    await expectOfferToCreateAgain();
+  });
+
+  it("is noticed by an export", async () => {
+    await ready();
+    api.export.mockRejectedValue(gone());
+    await generator.export();
+    await expectOfferToCreateAgain();
+  });
+});
+
+describe("turning", () => {
+  it("is off at first and sent with a build", async () => {
+    expect(DEFAULT_SETTINGS.turn).toBe(false);
+    await ready();
+    generator.change({ turn: true });
+    await wait(400);
+    expect(api.build).toHaveBeenLastCalledWith("job1", { ...DEFAULT_SETTINGS, turn: true });
+  });
+});

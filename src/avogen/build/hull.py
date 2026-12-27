@@ -78,6 +78,7 @@ class BuildResult:
     symmetric: bool
     notes: list[str]
     camera: Camera | None
+    analysis: "coloring.ImageColors | None" = None  # can be passed to the next build
 
 
 class BuildError(RuntimeError):
@@ -296,11 +297,15 @@ def _merged(labels: np.ndarray, colors: np.ndarray, symmetric: bool) -> list:
     return blocks
 
 
-def build_ship(mesh, image_rgba: Image.Image | None, options: HullOptions) -> BuildResult:
+def build_ship(
+    mesh, image_rgba: Image.Image | None, options: HullOptions,
+    analysis: "coloring.ImageColors | None" = None,
+) -> BuildResult:
     """The whole way from mesh and image to a ship with about options.detail blocks.
 
     Borders between colours split blocks, so the grid is coarsened until the coloured ship
-    has about the wanted number of blocks and keeps the limit.
+    has about the wanted number of blocks and keeps the limit. analysis is that of an
+    earlier result for the same mesh and image.
     """
     fitter = _Fitter(mesh, options)
     if image_rgba is None:
@@ -308,7 +313,7 @@ def build_ship(mesh, image_rgba: Image.Image | None, options: HullOptions) -> Bu
         ship = cells_to_ship(cells, None, [DEFAULT_COLOR], options)
         return BuildResult(ship, cells.iou, cells.symmetric, [], None)
 
-    image = coloring.analyse_image(mesh, image_rgba, MAX_COLORS)
+    image = analysis or coloring.analyse_image(mesh, image_rgba, MAX_COLORS)
     wanted = min(max(options.detail, 1), round(MAX_BLOCKS * 0.95))
     request = wanted
     best = None  # (distance to the wanted count, cells, colour result)
@@ -334,7 +339,7 @@ def build_ship(mesh, image_rgba: Image.Image | None, options: HullOptions) -> Bu
     else:
         _, cells, result = best
         ship = cells_to_ship(cells, result.colors, result.palette, options, result.glow)
-    return BuildResult(ship, cells.iou, cells.symmetric, notes, result.camera)
+    return BuildResult(ship, cells.iou, cells.symmetric, notes, result.camera, image)
 
 
 def cells_to_ship(

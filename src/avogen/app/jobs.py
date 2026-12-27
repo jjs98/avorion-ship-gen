@@ -66,6 +66,7 @@ class BuildOptions(BaseModel):
     flip_front: bool = False
     flip_up: bool = False
     glow: bool = True
+    turn: bool = False  # swap length and width of the 3D shape
 
 
 @dataclass
@@ -80,6 +81,19 @@ class Job:
     ai_done: bool = False
     requests: int = 0  # number of the newest build request
     result: BuildResult | None = None
+    dropped: bool = False  # deleted by the user: nothing is cached for it any more
+
+
+@dataclass(frozen=True)
+class _Cache:
+    """What a further build of the newest job does not have to do again."""
+
+    job: str
+    turn: bool
+    mesh: trimesh.Trimesh
+    image: Image.Image
+    options: tuple  # (detail, symmetry, glow) of the result
+    result: BuildResult  # unflipped, at the default length
 
 
 def read_image(data: bytes) -> Image.Image:
@@ -158,6 +172,8 @@ class JobStore:
         self._jobs: dict[str, Job] = {}
         self._lock = threading.RLock()
         self._build_lock = threading.Lock()  # one ship is built at a time
+        self._newest: str | None = None  # id of the job that started last
+        self._cache: _Cache | None = None
         self._closed = False
 
     def busy(self) -> bool:
@@ -168,7 +184,8 @@ class JobStore:
         with self._lock:
             job = self._jobs.get(job_id) if _JOB_ID.fullmatch(job_id) else None
         if job is None:
-            raise JobError(404, "Diesen Auftrag gibt es nicht (mehr).")
+            raise JobError(
+                404, "Diesen Auftrag gibt es nicht (mehr). Bitte das Bild erneut erzeugen.")
         return job
 
     def status(self, job_id: str) -> dict:
@@ -219,6 +236,8 @@ class JobStore:
                 _log.exception("Auftrag %s konnte nicht starten", job_id)
                 raise JobError(500, "Der Auftrag konnte nicht starten.") from error
             raise
+        with self._lock:
+            self._newest, self._cache = job_id, None
         threading.Thread(target=self._watch, args=(job,), daemon=True).start()
         return job_id
 
@@ -226,6 +245,9 @@ class JobStore:
         """Stop a running job; returns when its processes are gone."""
         job = self.get(job_id)
         with self._lock:
+            job.dropped = True
+            if self._cache and self._cache.job == job_id:
+                self._cache = None
             if job.state != "running":
                 return
             job.cancel = True
@@ -239,7 +261,7 @@ class JobStore:
 
     def close(self) -> None:
         with self._lock:
-            self._closed = True
+            self._closed, self._cache = True, None
             running = [job.id for job in self._jobs.values() if job.state == "running"]
         for job_id in running:
             self.cancel(job_id)
@@ -277,12 +299,33 @@ class JobStore:
         return save_ship(self.result(job_id).ship, folder, name)
 
     def _build(self, job: Job, options: BuildOptions) -> BuildResult:
-        mesh = trimesh.load(job.folder / "mesh.glb", force="mesh")
-        with Image.open(job.folder / "cutout.png") as cutout:
-            image = cutout.convert("RGBA")
-        result = build_ship(mesh, image, HullOptions(
-            detail=options.detail, symmetry=options.symmetry, length=options.length,
-            glow=options.glow, resolution=self.resolution))
+        """One ship of a job; only called with the build lock held.
+
+        The ship is always built at the default length and then scaled and flipped, so that
+        the cached one gives the same answer as a full build.
+        """
+        with self._lock:
+            cache = self._cache
+        if cache is None or (cache.job, cache.turn) != (job.id, options.turn):
+            cache = None
+            mesh = trimesh.load(job.folder / "mesh.glb", force="mesh")
+            if options.turn:
+                # 90 degrees about the up axis: (x, y, z) -> (z, y, -x)
+                mesh.apply_transform([[0, 0, 1, 0], [0, 1, 0, 0], [-1, 0, 0, 0], [0, 0, 0, 1]])
+            with Image.open(job.folder / "cutout.png") as cutout:
+                image = cutout.convert("RGBA")
+        else:
+            mesh, image = cache.mesh, cache.image
+        key = (options.detail, options.symmetry, options.glow)
+        if cache and cache.options == key:
+            result = cache.result
+        else:
+            result = build_ship(mesh, image, HullOptions(
+                detail=options.detail, symmetry=options.symmetry, glow=options.glow,
+                resolution=self.resolution), cache.result.analysis if cache else None)
+            with self._lock:
+                if job.id == self._newest and not job.dropped:
+                    self._cache = _Cache(job.id, options.turn, mesh, image, key, result)
         ship = stretch(result.ship, options.length)
         return replace(result, ship=flip(ship, options.flip_front, options.flip_up))
 
@@ -313,7 +356,8 @@ class JobStore:
                 if timed_out.is_set() and (code or not done):
                     self._fail(job, (
                         "Die KI-Verarbeitung hat zu lange gedauert (mehr als "
-                        f"{self.ai_timeout / 60:.0f} Minuten) und wurde abgebrochen."))
+                        f"{self.ai_timeout / 60:.0f} Minuten) und wurde abgebrochen. Andere "
+                        "Programme schließen, die die Grafikkarte nutzen."))
                     return
                 if error or code or not done:
                     _log.error("KI-Lauf fehlgeschlagen, siehe %s", job.folder / "worker.log")
@@ -545,6 +589,8 @@ def run_ship(store: JobStore, image: Path, ships_dir: Path) -> None:
 def main(argv: list[str]) -> None:
     if len(argv) != 1:
         sys.exit("Aufruf: mise run ship -- <Bild>")
+    if not Path(argv[0]).is_file():
+        sys.exit(f"Die Bilddatei „{argv[0]}“ wurde nicht gefunden.")
     store = JobStore()
     try:
         run_ship(store, Path(argv[0]), SHIPS_DIR)

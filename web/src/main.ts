@@ -14,7 +14,7 @@ const detail = element<HTMLInputElement>("detail");
 const symmetry = element<HTMLSelectElement>("symmetry");
 const length = element<HTMLInputElement>("length");
 const exportName = element<HTMLInputElement>("export-name");
-const flags = { glow: "glow", flip_front: "flip-front", flip_up: "flip-up" } as const;
+const flags = { glow: "glow", turn: "turn", flip_front: "flip-front", flip_up: "flip-up" } as const;
 
 const number = new Intl.NumberFormat("de-DE", { maximumFractionDigits: 2 });
 const dimensions = (size: number[]) => size.map((v) => number.format(v)).join(" × ");

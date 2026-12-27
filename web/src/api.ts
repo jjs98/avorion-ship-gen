@@ -25,6 +25,7 @@ export interface BuildSettings {
   flip_front: boolean;
   flip_up: boolean;
   glow: boolean;
+  turn: boolean;
 }
 
 export interface GeneratedShip extends Ship {

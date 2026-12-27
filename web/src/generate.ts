@@ -26,6 +26,7 @@ export interface GeneratorState {
   building: boolean;
   buildError?: string;
   unsure: boolean; // the shown ship may not be the one the server would export
+  gone: boolean; // the server does not know the job of the ship any more
   exportName: string;
   exporting: boolean;
   exported?: string;
@@ -33,7 +34,7 @@ export interface GeneratorState {
 }
 
 export const DEFAULT_SETTINGS: BuildSettings = {
-  detail: 800, symmetry: "auto", length: 30, flip_front: false, flip_up: false, glow: true,
+  detail: 800, symmetry: "auto", length: 30, flip_front: false, flip_up: false, glow: true, turn: false,
 };
 export const MAX_FAILURES = 5;
 const POLL = 1000;
@@ -43,6 +44,8 @@ const MAX_UPLOAD = 20 * 1024 * 1024;
 const TYPES = ["image/png", "image/jpeg", "image/webp", "image/bmp"];
 // the step of the server after the AI steps; a job that failed there can be built again
 const BUILD_STEP = "Blöcke und Farben bauen";
+const GONE = "Der Server kennt den Auftrag nicht mehr. Bitte das Bild erneut erzeugen.";
+const isGone = (error: unknown) => error instanceof ApiError && error.status === 404;
 
 export function checkFile(file: { type: string; size: number; name: string }): string | undefined {
   if (!TYPES.includes(file.type)) return "Bitte ein Bild als PNG, JPG, WEBP oder BMP wählen.";
@@ -67,13 +70,14 @@ const busy = (s: GeneratorState) => s.phase === "uploading" || s.phase === "runn
 export const canStart = (s: GeneratorState) => !!s.file && !s.fileError && !busy(s);
 export const canCancel = (s: GeneratorState) => busy(s) && !s.cancelling;
 export const canBuild = (s: GeneratorState) =>
-  s.phase === "ready" || (s.phase === "failed" && s.step === BUILD_STEP);
+  !s.gone && (s.phase === "ready" || (s.phase === "failed" && s.step === BUILD_STEP));
 export const canExport = (s: GeneratorState) =>
-  !!s.ship && !s.building && !s.unsure && !s.exporting && !busy(s) && !!s.exportName.trim();
+  !!s.ship && !s.gone && !s.building && !s.unsure && !s.exporting && !busy(s)
+  && !!s.exportName.trim();
 
 const initial = (): GeneratorState => ({
   phase: "idle", step: "", startedAt: 0, cancelling: false, connectionLost: false,
-  settings: { ...DEFAULT_SETTINGS }, building: false, unsure: false, exportName: "", exporting: false,
+  settings: { ...DEFAULT_SETTINGS }, building: false, unsure: false, gone: false, exportName: "", exporting: false,
 });
 
 export class Generator {
@@ -188,6 +192,7 @@ export class Generator {
       this.onExported();
     } catch (error) {
       if (generation !== this.generation) return;
+      if (isGone(error)) return this.lose();
       this.set({ exporting: false, exportError: (error as Error).message });
     }
   }
@@ -251,7 +256,7 @@ export class Generator {
       }
     } catch (error) {
       if (!current()) return;
-      if (error instanceof ApiError && error.status === 404) return this.forget();
+      if (isGone(error)) return this.forget();
       if (++this.failures >= MAX_FAILURES) {
         this.set({
           connectionLost: true, notice: undefined, error: `Keine Verbindung: ${(error as Error).message}`,
@@ -287,10 +292,21 @@ export class Generator {
     this.job = undefined;
     this.state = {
       ...initial(), file, fileError,
-      error: silent ? undefined : "Der Server kennt den Auftrag nicht mehr. Bitte erneut erzeugen.",
+      error: silent ? undefined : GONE,
     };
     this.store.save(null);
     this.onChange();
+  }
+
+  // the job of the shown ship is gone: the ship stays, but only a new job can change it
+  private lose(): void {
+    clearTimeout(this.buildTimer);
+    this.newest++;
+    this.store.save(null);
+    this.set({
+      gone: true, error: GONE, building: false, exporting: false,
+      buildError: undefined, exportError: undefined,
+    });
   }
 
   private async build(newest: number): Promise<void> {
@@ -302,6 +318,7 @@ export class Generator {
       this.save();
     } catch (error) {
       if (newest !== this.newest) return;
+      if (isGone(error)) return this.lose();
       // the server may hold the result of a dropped request: show what an export would write
       let ship: GeneratedShip | undefined;
       let unsure = false;
