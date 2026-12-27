@@ -9,6 +9,14 @@ export type { View };
 export type Direction = "default" | "front" | "side" | "top";
 export type Axis = 0 | 1 | 2;
 
+/** Camera and the ship it looked at, to keep the view for a rebuilt ship. */
+export interface Pose {
+  position: THREE.Vector3;
+  target: THREE.Vector3;
+  centre: THREE.Vector3;
+  radius: number;
+}
+
 export interface Display {
   view: View;
   edges: boolean;
@@ -88,7 +96,8 @@ export class Viewer {
     });
   }
 
-  setShip(blocks: ShipBlock[], catalog: Catalog, display: Display): void {
+  /** Shows the ship, framed; with a pose the camera stays as it was relative to the ship. */
+  setShip(blocks: ShipBlock[], catalog: Catalog, display: Display, pose?: Pose): void {
     this.blocks = blocks;
     this.catalog = catalog;
     this.selected = undefined;
@@ -97,7 +106,28 @@ export class Viewer {
     const point = new THREE.Vector3();
     for (let i = 0; i < corners.length; i += 3) this.bounds.expandByPoint(point.fromArray(corners, i));
     this.update(display);
-    this.look("default");
+    this.look("default"); // also sets the limits for the size of this ship
+    if (pose && !this.bounds.isEmpty()) {
+      const { centre, radius } = this.frame();
+      const scale = radius / pose.radius;
+      const place = (v: THREE.Vector3) => v.clone().sub(pose.centre).multiplyScalar(scale).add(centre);
+      this.camera.position.copy(place(pose.position));
+      this.controls.target.copy(place(pose.target));
+      this.controls.update();
+      this.render();
+    }
+  }
+
+  pose(): Pose | undefined {
+    if (this.bounds.isEmpty()) return undefined;
+    return { position: this.camera.position.clone(), target: this.controls.target.clone(), ...this.frame() };
+  }
+
+  private frame(): { centre: THREE.Vector3; radius: number } {
+    return {
+      centre: this.bounds.getCenter(new THREE.Vector3()),
+      radius: Math.max(this.bounds.getSize(new THREE.Vector3()).length() / 2, 0.5),
+    };
   }
 
   /** Rebuilds the meshes for the view, the edges and the hidden groups. */
@@ -226,6 +256,7 @@ export class Viewer {
     this.catalog = undefined;
     this.selected = undefined;
     this.meshes = [];
+    this.bounds.makeEmpty();
     clear(this.model);
     clear(this.selection);
     this.render();
@@ -234,8 +265,7 @@ export class Viewer {
   /** Points the camera at the whole ship from one side. */
   look(direction: Direction): void {
     if (this.bounds.isEmpty()) return;
-    const centre = this.bounds.getCenter(new THREE.Vector3());
-    const radius = Math.max(this.bounds.getSize(new THREE.Vector3()).length() / 2, 0.5);
+    const { centre, radius } = this.frame();
     const half = THREE.MathUtils.degToRad(this.camera.fov / 2);
     const narrow = Math.min(half, Math.atan(Math.tan(half) * this.camera.aspect));
     const distance = radius / Math.sin(narrow);

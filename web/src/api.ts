@@ -12,22 +12,72 @@ export interface Ship {
   blocks: ShipBlock[];
 }
 
+export interface JobStatus {
+  state: "running" | "done" | "failed" | "cancelled";
+  step: string;
+  message: string | null;
+}
+
+export interface BuildSettings {
+  detail: number;
+  symmetry: "auto" | "on" | "off";
+  length: number;
+  flip_front: boolean;
+  flip_up: boolean;
+  glow: boolean;
+}
+
+export interface GeneratedShip extends Ship {
+  iou: number;
+  notes: string[];
+  symmetric: boolean;
+}
+
 const NO_SERVER = "Server nicht erreichbar. Läuft „mise run app“ noch?";
 
-async function getJson<T>(url: string, signal?: AbortSignal): Promise<T> {
+export class ApiError extends Error {
+  /** status is the HTTP status, 0 if there was no answer. */
+  constructor(message: string, readonly status: number) {
+    super(message);
+  }
+}
+
+async function requestJson<T>(url: string, init: RequestInit = {}): Promise<T> {
   let response: Response;
   try {
-    response = await fetch(url, { signal });
+    response = await fetch(url, init);
   } catch (error) {
-    if (signal?.aborted) throw error;
-    throw new Error(NO_SERVER);
+    if (init.signal?.aborted) throw error;
+    throw new ApiError(NO_SERVER, 0);
   }
   const body = await response.json().catch(() => null);
   if (response.ok && body) return body as T;
-  throw new Error(typeof body?.detail === "string" ? body.detail : `Fehler ${response.status} vom Server.`);
+  throw new ApiError(
+    typeof body?.detail === "string" ? body.detail : `Fehler ${response.status} vom Server.`,
+    response.status,
+  );
 }
 
-export const getShips = () => getJson<ShipList>("/api/ships");
-export const getCatalog = () => getJson<Catalog>("/api/catalog");
+const postJson = <T>(url: string, body: unknown) => requestJson<T>(url, {
+  method: "POST",
+  headers: { "Content-Type": "application/json" },
+  body: JSON.stringify(body),
+});
+
+export const getShips = () => requestJson<ShipList>("/api/ships");
+export const getCatalog = () => requestJson<Catalog>("/api/catalog");
 export const getShip = (name: string, signal: AbortSignal) =>
-  getJson<Ship>(`/api/ships/${encodeURIComponent(name)}`, signal);
+  requestJson<Ship>(`/api/ships/${encodeURIComponent(name)}`, { signal });
+
+const job = (id: string) => `/api/jobs/${encodeURIComponent(id)}`;
+
+export const jobApi = {
+  // the content type of the request is the type of the file
+  create: (image: File) => requestJson<{ id: string }>("/api/jobs", { method: "POST", body: image }),
+  status: (id: string) => requestJson<JobStatus>(job(id)),
+  cancel: (id: string) => requestJson<JobStatus>(job(id), { method: "DELETE" }),
+  build: (id: string, settings: BuildSettings) =>
+    postJson<GeneratedShip>(`${job(id)}/build`, settings),
+  ship: (id: string) => requestJson<GeneratedShip>(`${job(id)}/ship`),
+  export: (id: string, name: string) => postJson<{ name: string }>(`${job(id)}/export`, { name }),
+};

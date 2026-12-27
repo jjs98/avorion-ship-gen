@@ -1,0 +1,375 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { ApiError, type GeneratedShip, type JobStatus } from "./api";
+import {
+  canBuild, canCancel, canExport, canStart, checkFile, DEFAULT_SETTINGS, exportName, Generator,
+  MAX_FAILURES, type GeneratorApi, type Store,
+} from "./generate";
+
+const image = (name = "Frachter.png", type = "image/png", size = 10) =>
+  new File([new Uint8Array(size)], name, { type });
+
+const ship = (name: string): GeneratedShip =>
+  ({ name, size: [1, 2, 3], blocks: [], iou: 0.9, notes: [], symmetric: true });
+
+const status = (state: JobStatus["state"], step = "Fertig", message: string | null = null) =>
+  ({ state, step, message });
+
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  let reject!: (error: unknown) => void;
+  const promise = new Promise<T>((ok, no) => { resolve = ok; reject = no; });
+  return { promise, resolve, reject };
+}
+
+function fakeApi() {
+  return {
+    create: vi.fn<GeneratorApi["create"]>(async () => ({ id: "job1" })),
+    status: vi.fn<GeneratorApi["status"]>(async () => status("done")),
+    cancel: vi.fn<GeneratorApi["cancel"]>(async () => status("cancelled", "Abgebrochen")),
+    build: vi.fn<GeneratorApi["build"]>(async () => ship("rebuilt")),
+    ship: vi.fn<GeneratorApi["ship"]>(async () => ship("first")),
+    export: vi.fn<GeneratorApi["export"]>(async (_id, name) => ({ name: `${name} (2)` })),
+  };
+}
+
+function memory(): Store & { value: string | null } {
+  return {
+    value: null,
+    load() { return this.value; },
+    save(value) { this.value = value; },
+  };
+}
+
+let api: ReturnType<typeof fakeApi>;
+let store: ReturnType<typeof memory>;
+let generator: Generator;
+const state = () => generator.state;
+const wait = (ms = 0) => vi.advanceTimersByTimeAsync(ms);
+
+async function ready(): Promise<void> {
+  generator.pick(image());
+  await generator.start();
+  await wait();
+}
+
+beforeEach(() => {
+  vi.useFakeTimers();
+  api = fakeApi();
+  store = memory();
+  generator = new Generator(api, store);
+});
+afterEach(() => vi.useRealTimers());
+
+describe("file", () => {
+  it("accepts the four image types up to 20 MB", () => {
+    for (const type of ["image/png", "image/jpeg", "image/webp", "image/bmp"]) {
+      expect(checkFile(image("a", type))).toBeUndefined();
+    }
+    expect(checkFile({ name: "a.png", type: "image/png", size: 20 * 1024 * 1024 })).toBeUndefined();
+  });
+
+  it("refuses wrong type, too large and empty before sending", async () => {
+    expect(checkFile(image("a.gif", "image/gif"))).toMatch(/PNG, JPG, WEBP oder BMP/);
+    expect(checkFile({ name: "a.png", type: "image/png", size: 20 * 1024 * 1024 + 1 })).toMatch(/20 MB/);
+    expect(checkFile(image("a.png", "image/png", 0))).toMatch(/leer/);
+    generator.pick(image("a.gif", "image/gif"));
+    expect(state().fileError).toBeTruthy();
+    expect(canStart(state())).toBe(false);
+    await generator.start();
+    expect(api.create).not.toHaveBeenCalled();
+  });
+
+  it("makes a ship name from the file name", () => {
+    expect(exportName("Mein Frachter.final.png")).toBe("Mein Frachter.final");
+    expect(exportName('a<b>:"c?*|.jpg')).toBe("a b c");
+    expect(exportName("..png")).toBe("Schiff");
+    expect(exportName("x".repeat(200) + ".png")).toHaveLength(80);
+  });
+});
+
+describe("job", () => {
+  it("polls once a second, one request at a time, and stops when finished", async () => {
+    const first = deferred<JobStatus>();
+    api.status.mockReturnValueOnce(first.promise)
+      .mockResolvedValueOnce(status("running", "3D-Form erzeugen"));
+    generator.pick(image());
+    expect(canStart(state())).toBe(true);
+    await generator.start();
+    expect(state().phase).toBe("running");
+    expect(canStart(state())).toBe(false);
+    expect(canCancel(state())).toBe(true);
+    await wait(5000);
+    expect(api.status).toHaveBeenCalledTimes(1);
+    first.resolve(status("running", "Bild freistellen"));
+    await wait();
+    expect(state().step).toBe("Bild freistellen");
+    await wait(1000);
+    expect(state().step).toBe("3D-Form erzeugen");
+    await wait(1000);
+    expect(state().phase).toBe("ready");
+    expect(state().ship?.name).toBe("first");
+    expect(state().exportName).toBe("Frachter");
+    await wait(10_000);
+    expect(api.status).toHaveBeenCalledTimes(3);
+  });
+
+  it("keeps the earlier state when the upload is refused", async () => {
+    await ready();
+    api.create.mockRejectedValueOnce(new ApiError("Die KI ist gerade belegt.", 409));
+    await generator.start();
+    expect(state().phase).toBe("ready");
+    expect(state().error).toBe("Die KI ist gerade belegt.");
+    expect(state().ship?.name).toBe("first");
+    expect(canStart(state())).toBe(true);
+  });
+
+  it("shows why a job failed and offers no settings", async () => {
+    api.status.mockResolvedValue(status("failed", "Bild freistellen", "Kein Motiv erkannt."));
+    await ready();
+    expect(state().phase).toBe("failed");
+    expect(state().error).toBe("Kein Motiv erkannt.");
+    expect(canBuild(state())).toBe(false);
+    expect(canExport(state())).toBe(false);
+    expect(canStart(state())).toBe(true);
+  });
+
+  it("can build again when only the first build failed", async () => {
+    api.status.mockResolvedValue(status("failed", "Blöcke und Farben bauen", "Kein Schiff."));
+    await ready();
+    expect(canBuild(state())).toBe(true);
+    generator.change({ detail: 1000 });
+    await wait(400);
+    expect(state().phase).toBe("ready");
+    expect(state().error).toBeUndefined();
+    expect(canExport(state())).toBe(true);
+  });
+
+  it("keeps trying after a lost connection, then gives up until asked", async () => {
+    api.status.mockRejectedValueOnce(new ApiError("Server nicht erreichbar.", 0))
+      .mockResolvedValueOnce(status("running", "Bild freistellen"));
+    await ready();
+    expect(state().notice).toMatch(/Verbindung/);
+    await wait(2000);
+    expect(state().notice).toBeUndefined();
+
+    api.status.mockRejectedValue(new ApiError("Server nicht erreichbar.", 0));
+    await wait(60_000);
+    expect(api.status).toHaveBeenCalledTimes(2 + MAX_FAILURES);
+    expect(state().connectionLost).toBe(true);
+    expect(state().error).toBeTruthy();
+
+    api.status.mockResolvedValue(status("done"));
+    generator.reconnect();
+    await wait();
+    expect(state().connectionLost).toBe(false);
+    expect(state().phase).toBe("ready");
+  });
+
+  it("starts clean when the server does not know the job any more", async () => {
+    api.status.mockRejectedValue(new ApiError("Diesen Auftrag gibt es nicht (mehr).", 404));
+    await ready();
+    expect(state().phase).toBe("idle");
+    expect(state().error).toMatch(/erneut erzeugen/);
+    expect(store.value).toBeNull();
+  });
+
+  it("cancels, and a late poll answer changes nothing", async () => {
+    const late = deferred<JobStatus>();
+    api.status.mockReturnValueOnce(late.promise);
+    await ready();
+    const cancelled = deferred<JobStatus>();
+    api.cancel.mockReturnValueOnce(cancelled.promise);
+    const done = generator.cancel();
+    expect(state().cancelling).toBe(true);
+    expect(canCancel(state())).toBe(false);
+    expect(canStart(state())).toBe(false);
+    cancelled.resolve(status("cancelled", "Abgebrochen"));
+    await done;
+    late.resolve(status("done"));
+    await wait(5000);
+    expect(state().phase).toBe("cancelled");
+    expect(state().cancelling).toBe(false);
+    expect(api.ship).not.toHaveBeenCalled();
+    expect(canStart(state())).toBe(true);
+  });
+
+  it("cancels a job whose id is still on the way", async () => {
+    const created = deferred<{ id: string }>();
+    api.create.mockReturnValueOnce(created.promise);
+    generator.pick(image());
+    const started = generator.start();
+    await generator.cancel();
+    expect(api.cancel).not.toHaveBeenCalled();
+    created.resolve({ id: "job1" });
+    await started;
+    await wait();
+    expect(api.cancel).toHaveBeenCalledWith("job1");
+    expect(state().phase).toBe("cancelled");
+  });
+
+  it("stays running when cancelling fails", async () => {
+    api.status.mockResolvedValue(status("running", "3D-Form erzeugen"));
+    await ready();
+    api.cancel.mockRejectedValueOnce(new ApiError("Server nicht erreichbar.", 0));
+    await generator.cancel();
+    expect(state().phase).toBe("running");
+    expect(state().error).toMatch(/Abbrechen/);
+    expect(canCancel(state())).toBe(true);
+  });
+});
+
+describe("settings", () => {
+  it("build once after a pause, with all options", async () => {
+    await ready();
+    generator.change({ detail: 900 });
+    await wait(300);
+    generator.change({ glow: false });
+    expect(state().building).toBe(true);
+    expect(canExport(state())).toBe(false);
+    await wait(399);
+    expect(api.build).not.toHaveBeenCalled();
+    await wait(1);
+    expect(api.build).toHaveBeenCalledTimes(1);
+    expect(api.build).toHaveBeenCalledWith("job1", { ...DEFAULT_SETTINGS, detail: 900, glow: false });
+    expect(state().building).toBe(false);
+    expect(state().ship?.name).toBe("rebuilt");
+  });
+
+  it("drop older answers and errors, and keep the old ship meanwhile", async () => {
+    await ready();
+    const old = deferred<GeneratedShip>();
+    const newer = deferred<GeneratedShip>();
+    api.build.mockReturnValueOnce(old.promise).mockReturnValueOnce(newer.promise);
+    generator.change({ detail: 900 });
+    await wait(400);
+    generator.change({ detail: 1000 });
+    old.resolve(ship("old"));
+    await wait();
+    expect(state().ship?.name).toBe("first");
+    expect(state().building).toBe(true);
+    await wait(400);
+    newer.resolve(ship("newer"));
+    await wait();
+    expect(state().ship?.name).toBe("newer");
+
+    const superseded = deferred<GeneratedShip>();
+    api.build.mockReturnValueOnce(superseded.promise);
+    generator.change({ detail: 1100 });
+    await wait(400);
+    generator.change({ detail: 1200 });
+    superseded.reject(new ApiError("Eine neuere Anfrage hat diese ersetzt.", 409));
+    await wait();
+    expect(state().buildError).toBeUndefined();
+    await wait(400);
+    expect(state().ship?.name).toBe("rebuilt");
+  });
+
+  it("show the ship of the server after a failed build", async () => {
+    await ready();
+    api.build.mockRejectedValueOnce(new ApiError("Kein Schiff möglich.", 422));
+    api.ship.mockResolvedValueOnce(ship("server"));
+    generator.change({ detail: 300 });
+    await wait(400);
+    expect(state().buildError).toBe("Kein Schiff möglich.");
+    expect(state().ship?.name).toBe("server");
+    expect(canExport(state())).toBe(true);
+  });
+
+  it("block the export while the server ship is unknown", async () => {
+    await ready();
+    api.build.mockRejectedValueOnce(new ApiError("Server nicht erreichbar.", 0));
+    api.ship.mockRejectedValueOnce(new ApiError("Server nicht erreichbar.", 0));
+    generator.change({ detail: 300 });
+    await wait(400);
+    expect(canExport(state())).toBe(false);
+    generator.change({});
+    await wait(400);
+    expect(canExport(state())).toBe(true);
+  });
+});
+
+describe("export", () => {
+  it("reports the final name and blocks a second click", async () => {
+    await ready();
+    const answer = deferred<{ name: string }>();
+    api.export.mockReturnValueOnce(answer.promise);
+    const saved = vi.fn();
+    generator.onExported = saved;
+    const done = generator.export();
+    expect(canExport(state())).toBe(false);
+    answer.resolve({ name: "Frachter (2)" });
+    await done;
+    expect(state().exported).toBe("Frachter (2)");
+    expect(saved).toHaveBeenCalledTimes(1);
+    generator.change({ detail: 900 });
+    expect(state().exported).toBeUndefined();
+  });
+
+  it("needs a name and shows the refusal of the server", async () => {
+    await ready();
+    generator.rename("  ");
+    expect(canExport(state())).toBe(false);
+    generator.rename("CON");
+    api.export.mockRejectedValueOnce(new ApiError("„CON“ ist reserviert.", 422));
+    await generator.export();
+    expect(api.export).toHaveBeenCalledWith("job1", "CON");
+    expect(state().exportError).toBe("„CON“ ist reserviert.");
+    expect(canExport(state())).toBe(true);
+  });
+});
+
+describe("reload", () => {
+  async function reload(): Promise<void> {
+    generator.dispose();
+    generator = new Generator(api, store);
+    generator.restore();
+    await wait();
+  }
+
+  it("restores a running job", async () => {
+    api.status.mockResolvedValue(status("running", "3D-Form erzeugen"));
+    await ready();
+    const started = state().startedAt;
+    await wait(3000);
+    await reload();
+    expect(state().phase).toBe("running");
+    expect(state().step).toBe("3D-Form erzeugen");
+    expect(state().startedAt).toBe(started);
+    expect(state().fileName).toBe("Frachter.png");
+  });
+
+  it("restores a finished job with its settings and name", async () => {
+    await ready();
+    generator.change({ detail: 1500 });
+    await wait(400);
+    generator.rename("Kahn");
+    api.build.mockClear();
+    await reload();
+    expect(state().phase).toBe("ready");
+    expect(state().settings.detail).toBe(1500);
+    expect(state().exportName).toBe("Kahn");
+    await wait(1000);
+    expect(api.build).not.toHaveBeenCalled();
+  });
+
+  it("builds again when settings had not arrived yet", async () => {
+    await ready();
+    generator.change({ detail: 1500 });
+    await reload();
+    await wait(400);
+    expect(api.build).toHaveBeenCalledWith("job1", { ...DEFAULT_SETTINGS, detail: 1500 });
+  });
+
+  it("starts clean, silently, when the job is unknown or the entry is broken", async () => {
+    await ready();
+    api.status.mockRejectedValue(new ApiError("weg", 404));
+    await reload();
+    expect(state().phase).toBe("idle");
+    expect(state().error).toBeUndefined();
+    expect(store.value).toBeNull();
+
+    store.value = "{kaputt";
+    await reload();
+    expect(state().phase).toBe("idle");
+  });
+});

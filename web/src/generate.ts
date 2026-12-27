@@ -1,0 +1,323 @@
+// State of "create a ship from an image". No DOM here; main.ts draws it.
+import { ApiError, type BuildSettings, type GeneratedShip, type jobApi, type JobStatus } from "./api";
+
+export type GeneratorApi = typeof jobApi;
+
+/** Where the job survives a reload; null means nothing. */
+export interface Store {
+  load(): string | null;
+  save(value: string | null): void;
+}
+
+export interface GeneratorState {
+  phase: "idle" | "uploading" | "running" | "ready" | "failed" | "cancelled";
+  file?: File; // picked, not necessarily the one of the job
+  fileError?: string;
+  fileName?: string; // of the job
+  step: string;
+  startedAt: number;
+  cancelling: boolean;
+  notice?: string; // passing trouble
+  connectionLost: boolean;
+  error?: string; // upload, job or connection
+  settings: BuildSettings;
+  ship?: GeneratedShip;
+  shipJob?: string; // job of the ship; a new value means a new ship
+  building: boolean;
+  buildError?: string;
+  unsure: boolean; // the shown ship may not be the one the server would export
+  exportName: string;
+  exporting: boolean;
+  exported?: string;
+  exportError?: string;
+}
+
+export const DEFAULT_SETTINGS: BuildSettings = {
+  detail: 800, symmetry: "auto", length: 30, flip_front: false, flip_up: false, glow: true,
+};
+export const MAX_FAILURES = 5;
+const POLL = 1000;
+const RETRY = 2000;
+const DEBOUNCE = 400;
+const MAX_UPLOAD = 20 * 1024 * 1024;
+const TYPES = ["image/png", "image/jpeg", "image/webp", "image/bmp"];
+// the step of the server after the AI steps; a job that failed there can be built again
+const BUILD_STEP = "Blöcke und Farben bauen";
+
+export function checkFile(file: { type: string; size: number; name: string }): string | undefined {
+  if (!TYPES.includes(file.type)) return "Bitte ein Bild als PNG, JPG, WEBP oder BMP wählen.";
+  if (!file.size) return "Die Datei ist leer.";
+  if (file.size > MAX_UPLOAD) return "Das Bild ist größer als 20 MB.";
+  return undefined;
+}
+
+/** A ship name from the image file name that the server accepts. */
+export function exportName(fileName: string): string {
+  const name = fileName
+    .replace(/\.[^.]*$/, "")
+    .replace(/[<>:"/\\|?*\p{Cc}]+/gu, " ")
+    .replace(/\s+/g, " ")
+    .trim()
+    .slice(0, 80)
+    .replace(/[. ]+$/, "");
+  return name || "Schiff";
+}
+
+const busy = (s: GeneratorState) => s.phase === "uploading" || s.phase === "running";
+export const canStart = (s: GeneratorState) => !!s.file && !s.fileError && !busy(s);
+export const canCancel = (s: GeneratorState) => busy(s) && !s.cancelling;
+export const canBuild = (s: GeneratorState) =>
+  s.phase === "ready" || (s.phase === "failed" && s.step === BUILD_STEP);
+export const canExport = (s: GeneratorState) =>
+  !!s.ship && !s.building && !s.unsure && !s.exporting && !busy(s) && !!s.exportName.trim();
+
+const initial = (): GeneratorState => ({
+  phase: "idle", step: "", startedAt: 0, cancelling: false, connectionLost: false,
+  settings: { ...DEFAULT_SETTINGS }, building: false, unsure: false, exportName: "", exporting: false,
+});
+
+export class Generator {
+  state = initial();
+  onChange: () => void = () => {};
+  onExported: () => void = () => {};
+
+  private job?: string;
+  private generation = 0; // of the job; answers for an earlier one are dropped
+  private newest = 0; // number of the newest settings
+  private failures = 0;
+  private restoring = false;
+  private cancelRequested = false;
+  private pollTimer?: ReturnType<typeof setTimeout>;
+  private buildTimer?: ReturnType<typeof setTimeout>;
+
+  constructor(private api: GeneratorApi, private store: Store) {}
+
+  pick(file: File): void {
+    this.set({ file, fileError: checkFile(file) });
+  }
+
+  async start(): Promise<void> {
+    const { file, phase } = this.state;
+    if (!file || !canStart(this.state)) return;
+    const before = { phase, step: this.state.step };
+    this.cancelRequested = false;
+    this.set({ phase: "uploading", step: "Bild hochladen", startedAt: Date.now(), error: undefined });
+    let id: string;
+    try {
+      ({ id } = await this.api.create(file));
+    } catch (error) {
+      this.set({ ...before, cancelling: false, error: (error as Error).message });
+      return;
+    }
+    this.dispose();
+    this.job = id;
+    this.failures = 0;
+    this.restoring = false;
+    this.state = {
+      ...initial(), phase: "running", file: this.state.file, fileError: this.state.fileError,
+      fileName: file.name, exportName: exportName(file.name), step: "Bild prüfen",
+      startedAt: this.state.startedAt,
+    };
+    this.save();
+    this.onChange();
+    if (this.cancelRequested) {
+      await this.cancel();
+      if (this.state.phase !== "running") return;
+    }
+    void this.poll(this.generation);
+  }
+
+  async cancel(): Promise<void> {
+    if (!busy(this.state)) return;
+    this.set({ cancelling: true, error: undefined });
+    if (this.state.phase === "uploading") {
+      this.cancelRequested = true; // there is no id yet
+      return;
+    }
+    const generation = this.generation;
+    try {
+      const status = await this.api.cancel(this.job!);
+      if (generation !== this.generation || this.state.phase !== "running") return;
+      // a job that finished first is picked up by the next poll
+      if (status.state === "cancelled" || status.state === "failed") this.finish(status);
+      else this.set({ cancelling: false });
+    } catch (error) {
+      if (generation !== this.generation || this.state.phase !== "running") return;
+      this.set({ cancelling: false, error: `Abbrechen fehlgeschlagen: ${(error as Error).message}` });
+    }
+  }
+
+  /** After the polling gave up. */
+  reconnect(): void {
+    if (!this.state.connectionLost) return;
+    this.failures = 0;
+    this.set({ connectionLost: false, error: undefined, notice: undefined });
+    void this.poll(this.generation);
+  }
+
+  /** New settings; the ship is built after a short pause. An empty patch builds again. */
+  change(patch: Partial<BuildSettings>): void {
+    if (!canBuild(this.state)) return;
+    const newest = ++this.newest;
+    this.set({
+      settings: { ...this.state.settings, ...patch },
+      building: true, buildError: undefined, exported: undefined, exportError: undefined,
+    });
+    this.save();
+    clearTimeout(this.buildTimer);
+    this.buildTimer = setTimeout(() => void this.build(newest), DEBOUNCE);
+  }
+
+  rename(name: string): void {
+    this.set({ exportName: name, exported: undefined, exportError: undefined });
+    this.save();
+  }
+
+  async export(): Promise<void> {
+    if (!canExport(this.state)) return;
+    const generation = this.generation;
+    this.set({ exporting: true, exported: undefined, exportError: undefined });
+    try {
+      const { name } = await this.api.export(this.job!, this.state.exportName.trim());
+      if (generation === this.generation) this.set({ exporting: false, exported: name });
+      this.onExported();
+    } catch (error) {
+      if (generation !== this.generation) return;
+      this.set({ exporting: false, exportError: (error as Error).message });
+    }
+  }
+
+  /** Picks up the job of this tab after a reload, if the server still knows it. */
+  restore(): void {
+    let saved;
+    try {
+      saved = JSON.parse(this.store.load() ?? "null");
+    } catch {
+      return;
+    }
+    if (typeof saved?.job !== "string") return;
+    this.job = saved.job;
+    this.restoring = true;
+    this.unbuilt = !saved.built;
+    this.set({
+      phase: "running",
+      fileName: String(saved.fileName),
+      exportName: String(saved.exportName),
+      startedAt: Number(saved.startedAt),
+      settings: { ...DEFAULT_SETTINGS, ...saved.settings },
+    });
+    void this.poll(this.generation);
+  }
+
+  /** Stops timers and forgets pending answers. */
+  dispose(): void {
+    this.generation++;
+    this.newest++;
+    clearTimeout(this.pollTimer);
+    clearTimeout(this.buildTimer);
+  }
+
+  private unbuilt = false; // restored settings the server may not have built
+
+  private async poll(generation: number): Promise<void> {
+    const current = () => generation === this.generation && this.state.phase === "running";
+    try {
+      const status = await this.api.status(this.job!);
+      if (!current()) return;
+      // the ship is part of being done; if it cannot be loaded, the next round tries again
+      const ship = status.state === "done" ? await this.api.ship(this.job!) : undefined;
+      if (!current()) return;
+      this.failures = 0;
+      this.restoring = false;
+      if (status.state === "running") {
+        this.set({ step: status.step, notice: undefined });
+        this.pollTimer = setTimeout(() => void this.poll(generation), POLL);
+      } else {
+        this.finish(status, ship);
+      }
+    } catch (error) {
+      if (!current()) return;
+      if (error instanceof ApiError && error.status === 404) return this.forget();
+      if (++this.failures >= MAX_FAILURES) {
+        this.set({
+          connectionLost: true, notice: undefined, error: `Keine Verbindung: ${(error as Error).message}`,
+        });
+        return;
+      }
+      this.set({ notice: "Verbindung unterbrochen, neuer Versuch …" });
+      this.pollTimer = setTimeout(() => void this.poll(generation), RETRY);
+    }
+  }
+
+  private finish(status: JobStatus, ship?: GeneratedShip): void {
+    clearTimeout(this.pollTimer);
+    this.set({
+      phase: status.state === "done" ? "ready" : status.state === "failed" ? "failed" : "cancelled",
+      step: status.step,
+      error: status.state === "failed" ? status.message ?? "Das Erzeugen ist fehlgeschlagen." : undefined,
+      cancelling: false, connectionLost: false, notice: undefined,
+      ...(ship && { ship, shipJob: this.job }),
+    });
+    const unbuilt = this.unbuilt;
+    this.unbuilt = false;
+    if (unbuilt) this.change({});
+  }
+
+  // the server does not know the job; after a reload that is not worth a message
+  private forget(): void {
+    const silent = this.restoring;
+    const { file, fileError } = this.state;
+    this.dispose();
+    this.job = undefined;
+    this.state = {
+      ...initial(), file, fileError,
+      error: silent ? undefined : "Der Server kennt den Auftrag nicht mehr. Bitte erneut erzeugen.",
+    };
+    this.store.save(null);
+    this.onChange();
+  }
+
+  private async build(newest: number): Promise<void> {
+    const job = this.job!;
+    try {
+      const ship = await this.api.build(job, this.state.settings);
+      if (newest !== this.newest) return;
+      // a job whose first build failed is done now; during an upload the phase belongs to that
+      const recovered = this.state.phase === "failed";
+      this.set({
+        ship, shipJob: job, building: false, unsure: false,
+        ...(recovered && { phase: "ready" as const, error: undefined }),
+      });
+      this.save();
+    } catch (error) {
+      if (newest !== this.newest) return;
+      // the server may hold the result of a dropped request: show what an export would write
+      let ship: GeneratedShip | undefined;
+      let unsure = false;
+      try {
+        ship = await this.api.ship(job);
+      } catch (failure) {
+        // 409: the server has no ship at all
+        unsure = !(failure instanceof ApiError && failure.status === 409);
+      }
+      if (newest !== this.newest) return;
+      this.set({
+        ...(ship && { ship, shipJob: job }),
+        building: false, unsure, buildError: (error as Error).message,
+      });
+    }
+  }
+
+  private save(): void {
+    const { fileName, exportName, startedAt, settings, building } = this.state;
+    this.store.save(JSON.stringify({
+      job: this.job, fileName, exportName, startedAt, settings,
+      built: !building && !this.unbuilt,
+    }));
+  }
+
+  private set(patch: Partial<GeneratorState>): void {
+    this.state = { ...this.state, ...patch };
+    this.onChange();
+  }
+}

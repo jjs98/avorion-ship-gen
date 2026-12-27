@@ -9,10 +9,74 @@
 <body>
   <aside class="list" aria-label="Schiffe">
     <h1>Schiffe</h1>
-    <input id="search" type="search" placeholder="Suchen" aria-label="Schiff suchen">
-    <p id="list-note" class="note" role="status"></p>
-    <ul id="ships"></ul>
-    <button type="button" id="reload">Liste neu laden</button>
+    <div class="tabs" role="tablist" aria-label="Bereich" id="tabs">
+      <button type="button" role="tab" id="tab-create" data-tab="create" aria-controls="panel-create"
+        aria-selected="true">Erzeugen</button>
+      <button type="button" role="tab" id="tab-library" data-tab="library" aria-controls="panel-library"
+        aria-selected="false" tabindex="-1">Meine Schiffe</button>
+    </div>
+
+    <div class="panel" role="tabpanel" id="panel-create" aria-labelledby="tab-create">
+      <input type="file" id="file" accept="image/png,image/jpeg,image/webp,image/bmp" hidden>
+      <button type="button" id="choose">Bild wählen</button>
+      <p class="note">oder hierher ziehen (PNG, JPG, WEBP, BMP, bis 20 MB)</p>
+      <img id="preview" class="preview" alt="Vorschau des gewählten Bildes" hidden>
+      <p id="file-name" class="note"></p>
+      <p id="file-error" class="error" role="alert"></p>
+      <button type="button" id="generate" class="primary" disabled>Erzeugen</button>
+
+      <section id="progress" hidden>
+        <p id="step" role="status"></p>
+        <p id="elapsed" class="note"></p>
+        <p class="note">Dauert meist etwa eine Minute.</p>
+        <p id="notice" class="note" role="status"></p>
+        <button type="button" id="cancel">Abbrechen</button>
+      </section>
+      <p id="job-error" class="error" role="alert"></p>
+      <button type="button" id="reconnect" hidden>Erneut versuchen</button>
+
+      <section id="result" hidden>
+        <p id="summary" role="status"></p>
+        <ul id="notes" class="notes" aria-label="Hinweise"></ul>
+        <h2>Einstellungen</h2>
+        <fieldset id="settings">
+          <label for="detail">Detailgrad: <output id="detail-value" for="detail"></output></label>
+          <input type="range" id="detail" min="300" max="2000" step="50" aria-describedby="detail-help">
+          <p id="detail-help" class="note">Ungefähre Zielzahl an Blöcken.</p>
+          <label for="symmetry">Symmetrie</label>
+          <select id="symmetry">
+            <option value="auto">Automatisch</option>
+            <option value="on">An</option>
+            <option value="off">Aus</option>
+          </select>
+          <label for="length">Länge (5 bis 2000)</label>
+          <input type="number" id="length" min="5" max="2000" step="any" required autocomplete="off">
+          <p id="length-error" class="error" role="alert"></p>
+          <label><input type="checkbox" id="glow"> Leuchtblöcke</label>
+          <label><input type="checkbox" id="flip-front"> Bug/Heck tauschen</label>
+          <label><input type="checkbox" id="flip-up"> Oben/unten tauschen</label>
+        </fieldset>
+        <p id="build-error" class="error" role="alert"></p>
+        <button type="button" id="rebuild" hidden>Erneut bauen</button>
+
+        <h2>Export</h2>
+        <form id="export-form">
+          <label for="export-name">Name</label>
+          <input type="text" id="export-name" maxlength="80" autocomplete="off">
+          <button type="submit" id="export" class="primary">Nach Avorion exportieren</button>
+        </form>
+        <p id="exported" role="status"></p>
+        <p id="export-error" class="error" role="alert"></p>
+      </section>
+      <p class="note">Nur Hülle: Antrieb und Innenleben fehlen noch.</p>
+    </div>
+
+    <div class="panel" role="tabpanel" id="panel-library" aria-labelledby="tab-library" hidden>
+      <input id="search" type="search" placeholder="Suchen" aria-label="Schiff suchen">
+      <p id="list-note" class="note" role="status"></p>
+      <ul id="ships"></ul>
+      <button type="button" id="reload">Liste neu laden</button>
+    </div>
   </aside>
 
   <main>
@@ -43,6 +107,7 @@
       <canvas id="scene" tabindex="0"
         aria-label="3D-Ansicht. Pfeiltasten drehen, Plus und Minus zoomen, Eingabe wählt den Block in der Mitte, Escape hebt die Wahl auf."></canvas>
       <p id="message" class="message" role="status"></p>
+      <p id="rebuilding" class="badge" role="status"></p>
     </div>
     <p class="hint">Ziehen dreht, rechte Maustaste verschiebt, Mausrad zoomt. Klick wählt einen Block.</p>
   </main>

@@ -1,12 +1,20 @@
 import "./style.css";
-import { getCatalog, getShip, getShips, type Ship, type ShipList } from "./api";
+import { getCatalog, getShip, getShips, jobApi, type Ship, type ShipList } from "./api";
+import { canBuild, canCancel, canExport, canStart, Generator, type GeneratorState } from "./generate";
 import { GROUPS, materialName, orientation, typeInfo, groupOf, type Catalog, type ShipBlock } from "./geometry";
-import { Viewer, type Axis, type Direction, type Display, type View } from "./viewer";
+import { Viewer, type Axis, type Direction, type Display, type Pose, type View } from "./viewer";
 
 const element = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 const search = element<HTMLInputElement>("search");
 const cut = element<HTMLInputElement>("cut");
 const edges = element<HTMLInputElement>("edges");
+const file = element<HTMLInputElement>("file");
+const preview = element<HTMLImageElement>("preview");
+const detail = element<HTMLInputElement>("detail");
+const symmetry = element<HTMLSelectElement>("symmetry");
+const length = element<HTMLInputElement>("length");
+const exportName = element<HTMLInputElement>("export-name");
+const flags = { glow: "glow", flip_front: "flip-front", flip_up: "flip-up" } as const;
 
 const number = new Intl.NumberFormat("de-DE", { maximumFractionDigits: 2 });
 const dimensions = (size: number[]) => size.map((v) => number.format(v)).join(" × ");
@@ -14,22 +22,45 @@ const dimensions = (size: number[]) => size.map((v) => number.format(v)).join(" 
 const hidden = new Set<string>();
 const display: Display = { view: "hull", edges: true, hidden, axis: 2, cut: 0.5 };
 
+type Tab = "create" | "library";
+
 let list: ShipList | undefined;
 let catalog: Catalog | undefined;
-let ship: Ship | undefined;
+let tab: Tab = "create";
+let libraryShip: Ship | undefined;
+let libraryMessage = "";
 let current: string | undefined; // name of the ship picked last
 let request = new AbortController();
 let viewer: Viewer | undefined;
+// what the viewer shows, and per tab the last camera with the ship it belongs to
+let drawn: { tab: Tab; ship: Ship; key: string } | undefined;
+const poses: Partial<Record<Tab, { key: string; pose: Pose }>> = {};
 
-function say(text: string): void {
-  element("message").textContent = text;
+const store = {
+  load: () => {
+    try { return sessionStorage.getItem("avogen.job"); } catch { return null; }
+  },
+  save: (value: string | null) => {
+    try {
+      if (value === null) sessionStorage.removeItem("avogen.job");
+      else sessionStorage.setItem("avogen.job", value);
+    } catch { /* without storage a reload starts clean */ }
+  },
+};
+const generator = new Generator(jobApi, store);
+
+// writes only on a change, so that live regions do not repeat themselves
+function write(id: string, text: string): void {
+  if (element(id).textContent !== text) element(id).textContent = text;
 }
+
+const shownShip = () => (tab === "create" ? generator.state.ship : libraryShip);
 
 try {
   viewer = new Viewer(element<HTMLCanvasElement>("scene"), showBlock);
   if (import.meta.env.DEV) Object.assign(window, { viewer });
 } catch {
-  say("Der Browser kann keine 3D-Grafik (WebGL) darstellen.");
+  // drawStage says so
 }
 
 function facts(id: string, rows: [string, string][]): void {
@@ -88,7 +119,7 @@ function showList(): void {
 }
 
 function showLegend(): void {
-  const blocks = ship?.blocks ?? [];
+  const blocks = shownShip()?.blocks ?? [];
   element("legend-box").hidden = display.view === "hull" || !blocks.length;
   if (!catalog) return;
   const counts = new Map<string, number>();
@@ -121,13 +152,55 @@ function showLegend(): void {
   }));
 }
 
-function removeShip(): void {
-  ship = undefined;
-  viewer?.clearShip();
-  showBlock(undefined);
-  showLegend();
-  element("ship-info").hidden = true;
-  element("block-info").hidden = true;
+function stageMessage(): string {
+  if (!viewer) return "Der Browser kann keine 3D-Grafik (WebGL) darstellen.";
+  const ship = shownShip();
+  if (ship && !catalog) return "Die Blockdaten werden geladen …";
+  if (ship) return ship.blocks.length ? "" : "Das Schiff hat keine Blöcke.";
+  if (tab === "library") return libraryMessage;
+  const { phase, building } = generator.state;
+  if (phase === "uploading" || phase === "running") return "Das Schiff wird erzeugt …";
+  return building ? "Das Schiff wird gebaut …" : "Links ein Bild wählen oder ablegen.";
+}
+
+/** Brings viewer and ship info in line with the tab and its ship. */
+function drawStage(): void {
+  const state = generator.state;
+  const ship = shownShip();
+  const key = (tab === "create" ? state.shipJob : current) ?? "";
+  write("rebuilding", tab === "create" && state.building && ship ? "Wird neu gebaut …" : "");
+
+  if (ship && !catalog) {
+    void getCatalog().then((loaded) => {
+      catalog = loaded;
+      drawStage();
+    }, (error: Error) => write("message", error.message));
+  }
+  const next = ship && catalog ? { tab, ship, key } : undefined;
+  if (next?.ship !== drawn?.ship || next?.tab !== drawn?.tab) {
+    const pose = viewer?.pose();
+    if (drawn && pose) poses[drawn.tab] = { key: drawn.key, pose };
+    drawn = next;
+    if (next) {
+      // the same ship keeps its camera, a new one is framed
+      const kept = poses[next.tab];
+      viewer?.setShip(next.ship.blocks, catalog!, display, kept?.key === next.key ? kept.pose : undefined);
+    } else {
+      viewer?.clearShip();
+    }
+    element("ship-info").hidden = !next;
+    element("block-info").hidden = !next;
+    if (next) {
+      element("ship-name").textContent = next.ship.name;
+      facts("ship-facts", [
+        ["Maße (x × y × z)", dimensions(next.ship.size)],
+        ["Blöcke", number.format(next.ship.blocks.length)],
+      ]);
+    }
+    showBlock(undefined);
+    showLegend();
+  }
+  write("message", stageMessage());
 }
 
 async function openShip(name: string): Promise<void> {
@@ -135,32 +208,21 @@ async function openShip(name: string): Promise<void> {
   current = name;
   request.abort(); // a late answer for another ship must not win
   const own = (request = new AbortController());
-  removeShip();
-  say(`„${name}“ wird geladen …`);
+  libraryShip = undefined;
+  libraryMessage = `„${name}“ wird geladen …`;
+  drawStage();
+  delete poses.library; // a picked ship is framed again
   try {
     catalog ??= await getCatalog();
     const loaded = await getShip(name, own.signal);
     if (own.signal.aborted) return;
-    ship = loaded;
-    viewer?.setShip(ship.blocks, catalog, display);
-    element("ship-name").textContent = ship.name;
-    facts("ship-facts", [
-      ["Maße (x × y × z)", dimensions(ship.size)],
-      ["Blöcke", number.format(ship.blocks.length)],
-    ]);
-    element("ship-info").hidden = false;
-    element("block-info").hidden = false;
-    showBlock(undefined);
-    showLegend();
-    if (viewer) say(ship.blocks.length ? "" : "Das Schiff hat keine Blöcke.");
-    else say("Der Browser kann keine 3D-Grafik (WebGL) darstellen.");
+    libraryShip = loaded;
   } catch (error) {
-    if (!own.signal.aborted) say((error as Error).message);
+    if (own.signal.aborted) return;
+    libraryMessage = (error as Error).message;
   }
+  drawStage();
 }
-
-// once a ship was picked, or without WebGL, the message is not the list's to change
-const idle = () => !!viewer && !current;
 
 async function loadList(): Promise<void> {
   element("list-note").textContent = "Liste wird geladen …";
@@ -168,17 +230,111 @@ async function loadList(): Promise<void> {
     catalog ??= await getCatalog();
     list = await getShips();
     showList();
-    if (idle()) {
-      say(!list.folder_exists
+    // once a ship was picked, the message is not the list's to change
+    if (!current) {
+      libraryMessage = !list.folder_exists
         ? "Der Schiffsordner wurde nicht gefunden. Wurde in Avorion schon ein Schiff gespeichert?"
-        : list.ships.length ? "Links ein Schiff wählen." : "Der Schiffsordner ist leer.");
+        : list.ships.length ? "Links ein Schiff wählen." : "Der Schiffsordner ist leer.";
     }
   } catch (error) {
     list = undefined;
     element("ships").replaceChildren();
     element("list-note").textContent = (error as Error).message;
-    if (idle()) say((error as Error).message);
+    if (!current) libraryMessage = (error as Error).message;
   }
+  drawStage();
+}
+
+const clock = (since: number) => {
+  const seconds = Math.max(0, Math.floor((Date.now() - since) / 1000));
+  return `Vergangen: ${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
+};
+
+let previewed: File | undefined;
+
+function showPreview({ file: picked, fileError }: GeneratorState): void {
+  if (picked === previewed) return;
+  previewed = picked;
+  if (preview.src) URL.revokeObjectURL(preview.src);
+  preview.removeAttribute("src");
+  preview.hidden = !picked || !!fileError;
+  if (!preview.hidden) preview.src = URL.createObjectURL(picked!);
+}
+
+function summary({ ship, settings }: GeneratorState): string {
+  if (!ship) return "";
+  const mirrored = settings.symmetry === "auto"
+    ? (ship.symmetric ? "Symmetrie erkannt" : "keine Symmetrie erkannt")
+    : (ship.symmetric ? "gespiegelt" : "nicht gespiegelt");
+  return `${number.format(ship.blocks.length)} Blöcke, Länge ${number.format(ship.size[2])}, ${mirrored}`;
+}
+
+let notesShown: string[] | undefined;
+
+function drawPanel(): void {
+  const state = generator.state;
+  const { phase, settings, ship } = state;
+  const working = phase === "uploading" || phase === "running";
+
+  showPreview(state);
+  write("file-name", state.file?.name ?? (state.fileName ? `Auftrag: ${state.fileName}` : ""));
+  write("file-error", state.fileError ?? "");
+  element<HTMLButtonElement>("generate").disabled = !canStart(state);
+
+  element("progress").hidden = !working;
+  write("step", state.cancelling ? "Wird abgebrochen …" : `${state.step} …`);
+  write("elapsed", working ? clock(state.startedAt) : "");
+  write("notice", state.notice ?? "");
+  element<HTMLButtonElement>("cancel").disabled = !canCancel(state);
+  write("job-error", state.error ?? (phase === "cancelled" ? "Abgebrochen." : ""));
+  element("reconnect").hidden = !state.connectionLost;
+
+  element("result").hidden = !ship && !canBuild(state);
+  write("summary", summary(state));
+  if (ship?.notes !== notesShown) {
+    notesShown = ship?.notes;
+    element("notes").replaceChildren(...(notesShown ?? []).map((note) => {
+      const item = document.createElement("li");
+      item.textContent = note;
+      return item;
+    }));
+  }
+
+  element<HTMLFieldSetElement>("settings").disabled = !canBuild(state);
+  write("detail-value", `ca. ${number.format(settings.detail)} Blöcke`);
+  detail.value = String(settings.detail);
+  symmetry.value = settings.symmetry;
+  // not while typing
+  if (document.activeElement !== length) {
+    length.value = String(settings.length);
+    write("length-error", "");
+  }
+  for (const [key, id] of Object.entries(flags)) {
+    element<HTMLInputElement>(id).checked = settings[key as keyof typeof flags];
+  }
+  write("build-error", state.buildError ?? "");
+  element("rebuild").hidden = !state.buildError;
+
+  if (exportName.value !== state.exportName) exportName.value = state.exportName;
+  element<HTMLButtonElement>("export").disabled = !canExport(state);
+  write("exported", state.exporting
+    ? "Wird exportiert …"
+    : state.exported
+      ? `Gespeichert als „${state.exported}“. Im Spiel im Baumodus unter den gespeicherten Schiffen zu finden.`
+      : "");
+  write("export-error", state.exportError ?? "");
+}
+
+const tabButtons = [...element("tabs").querySelectorAll("button")];
+
+function selectTab(button: HTMLButtonElement): void {
+  tab = button.dataset.tab as Tab;
+  for (const other of tabButtons) {
+    other.setAttribute("aria-selected", String(other === button));
+    other.tabIndex = other === button ? 0 : -1;
+    element(other.getAttribute("aria-controls")!).hidden = other !== button;
+  }
+  drawStage();
 }
 
 function press(groupId: string, pressed: HTMLElement): void {
@@ -217,7 +373,92 @@ edges.addEventListener("change", () => {
 search.addEventListener("input", showList);
 element("reload").addEventListener("click", () => void loadList());
 
+for (const button of tabButtons) button.addEventListener("click", () => selectTab(button));
+element("tabs").addEventListener("keydown", (event) => {
+  const at = tabButtons.indexOf(event.target as HTMLButtonElement);
+  const steps: Record<string, number> = {
+    ArrowLeft: at - 1, ArrowRight: at + 1, Home: 0, End: tabButtons.length - 1,
+  };
+  if (at < 0 || !(event.key in steps)) return;
+  event.preventDefault();
+  const next = tabButtons[(steps[event.key] + tabButtons.length) % tabButtons.length];
+  next.focus();
+  selectTab(next);
+});
+
+element("choose").addEventListener("click", () => file.click());
+file.addEventListener("change", () => {
+  if (file.files?.[0]) generator.pick(file.files[0]);
+  file.value = ""; // the same file can be picked again
+});
+
+// the whole left column takes a drop while "Erzeugen" is open
+const column = document.querySelector<HTMLElement>(".list")!;
+const hasFiles = (event: DragEvent) => !!event.dataTransfer?.types.includes("Files");
+const takes = (event: DragEvent) =>
+  tab === "create" && hasFiles(event) && column.contains(event.target as Node);
+const highlight = (on: boolean) => element("panel-create").classList.toggle("drag", on);
+// a file dropped anywhere else must not replace the page
+window.addEventListener("dragover", (event) => {
+  if (!hasFiles(event)) return;
+  event.preventDefault();
+  event.dataTransfer!.dropEffect = takes(event) ? "copy" : "none";
+  highlight(takes(event));
+});
+window.addEventListener("dragleave", (event) => {
+  if (!event.relatedTarget) highlight(false);
+});
+window.addEventListener("drop", (event) => {
+  if (!hasFiles(event)) return;
+  event.preventDefault();
+  highlight(false);
+  const dropped = event.dataTransfer!.files[0];
+  if (dropped && takes(event)) generator.pick(dropped);
+});
+
+element("generate").addEventListener("click", () => {
+  hidden.clear();
+  void generator.start();
+  element("cancel").focus(); // the pressed button is disabled now
+});
+element("cancel").addEventListener("click", () => void generator.cancel());
+element("reconnect").addEventListener("click", () => generator.reconnect());
+element("rebuild").addEventListener("click", () => generator.change({}));
+
+detail.addEventListener("input", () => generator.change({ detail: Number(detail.value) }));
+symmetry.addEventListener("change", () => {
+  generator.change({ symmetry: symmetry.value as "auto" | "on" | "off" });
+});
+length.addEventListener("input", () => {
+  const valid = length.checkValidity();
+  write("length-error", valid ? "" : "Bitte eine Länge von 5 bis 2000 angeben.");
+  if (valid) generator.change({ length: length.valueAsNumber });
+});
+length.addEventListener("blur", drawPanel); // back to the last valid value
+for (const [key, id] of Object.entries(flags)) {
+  const box = element<HTMLInputElement>(id);
+  box.addEventListener("change", () => generator.change({ [key]: box.checked }));
+}
+exportName.addEventListener("input", () => generator.rename(exportName.value));
+element("export-form").addEventListener("submit", (event) => {
+  event.preventDefault();
+  void generator.export();
+});
+
+generator.onChange = () => {
+  drawPanel();
+  drawStage();
+};
+generator.onExported = () => void loadList();
+setInterval(() => {
+  const { phase, startedAt } = generator.state;
+  if (phase === "uploading" || phase === "running") write("elapsed", clock(startedAt));
+}, 1000);
+
 // the browser may restore form values after a reload
 display.edges = edges.checked;
 display.cut = Number(cut.value) / Number(cut.max);
+generator.restore();
+drawPanel();
+drawStage();
 void loadList();
