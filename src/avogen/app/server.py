@@ -1,18 +1,28 @@
-"""Local server of the visualizer: reads ship files and never writes them."""
+"""Local server of the app: shows ship files and turns images into ships.
+
+Only the export of a job writes into the ships folder, and it never overwrites.
+"""
 
 import mimetypes
 import os
 import socket
 import sys
+from contextlib import asynccontextmanager
 from pathlib import Path
 
 import uvicorn
-from fastapi import FastAPI, HTTPException
-from fastapi.responses import HTMLResponse
+from fastapi import FastAPI, HTTPException, Request
+from fastapi.concurrency import run_in_threadpool
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import HTMLResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from avogen.app.catalog import build_catalog
+from avogen.app.export import ExportError
+from avogen.app.jobs import MAX_UPLOAD, BuildOptions, JobError, JobStore
+from avogen.build.hull import BuildResult
 from avogen.shipfile import Block, ShipFormatError, read_ship
 
 PORT = 8770
@@ -27,17 +37,86 @@ def default_ships_dir() -> Path:
     return Path(os.environ.get("APPDATA", "")) / "Avorion" / "ships"
 
 
-def create_app(ships_dir: Path, static_dir: Path | None = None) -> FastAPI:
+class ExportRequest(BaseModel):
+    name: str
+
+
+def create_app(
+    ships_dir: Path, static_dir: Path | None = None, jobs: JobStore | None = None,
+) -> FastAPI:
+    jobs = jobs or JobStore()
+
+    @asynccontextmanager
+    async def lifespan(app):
+        try:
+            yield
+        finally:
+            jobs.close()
+
     # The API docs would load scripts from the internet; FastAPI's telemetry is not wanted.
     app = FastAPI(
-        docs_url=None, redoc_url=None, openapi_url=None,
+        docs_url=None, redoc_url=None, openapi_url=None, lifespan=lifespan,
         telemetry={
             "tracing": False, "metrics": False, "logs": False,
             "operation_spans": False, "auto_configure": False,
         },
     )
+
+    # Foreign web pages can send requests to 127.0.0.1: writing needs the own origin.
+    # The middleware added last runs first, so the Host header is checked before.
+    @app.middleware("http")
+    async def own_origin(request: Request, call_next):
+        own = f"http://{request.headers.get('host')}"
+        if request.method not in ("GET", "HEAD", "OPTIONS") and request.headers.get("origin") != own:
+            return JSONResponse({"detail": "Anfrage von einer fremden Seite abgelehnt."}, 403)
+        return await call_next(request)
+
     app.add_middleware(TrustedHostMiddleware, allowed_hosts=["127.0.0.1", "localhost"])
     catalog = build_catalog()
+
+    @app.exception_handler(JobError)
+    @app.exception_handler(ExportError)
+    async def refused(request: Request, error: JobError | ExportError):
+        return JSONResponse({"detail": str(error)}, error.status)
+
+    @app.exception_handler(RequestValidationError)
+    async def invalid(request: Request, error: RequestValidationError):
+        fields = sorted({str(e["loc"][1]) for e in error.errors()
+                         if len(e["loc"]) > 1 and isinstance(e["loc"][1], str)})
+        detail = f"Ungültige Werte: {', '.join(fields)}." if fields else "Ungültige Anfrage."
+        return JSONResponse({"detail": detail}, 422)
+
+    @app.post("/api/jobs")
+    async def create_job(request: Request) -> dict:
+        kind = request.headers.get("content-type", "").split(";")[0].strip().lower()
+        if kind not in ("image/png", "image/jpeg", "image/webp", "image/bmp"):
+            raise HTTPException(422, "Bitte ein Bild (PNG, JPG, WEBP oder BMP) hochladen.")
+        if jobs.busy():
+            raise HTTPException(409, "Es läuft schon ein Auftrag. Bitte warten oder abbrechen.")
+        data = await _read_body(request, MAX_UPLOAD)
+        return {"id": await run_in_threadpool(jobs.create, data)}
+
+    # plain functions run in a thread pool, so building does not block the server
+    @app.get("/api/jobs/{job_id}")
+    def job_status(job_id: str) -> dict:
+        return jobs.status(job_id)
+
+    @app.delete("/api/jobs/{job_id}")
+    def cancel_job(job_id: str) -> dict:
+        jobs.cancel(job_id)
+        return jobs.status(job_id)
+
+    @app.post("/api/jobs/{job_id}/build")
+    def build(job_id: str, options: BuildOptions) -> dict:
+        return _result_json(jobs.build(job_id, options))
+
+    @app.get("/api/jobs/{job_id}/ship")
+    def job_ship(job_id: str) -> dict:
+        return _result_json(jobs.result(job_id))
+
+    @app.post("/api/jobs/{job_id}/export")
+    def export(job_id: str, body: ExportRequest) -> dict:
+        return {"name": jobs.export(job_id, ships_dir, body.name)}
 
     @app.get("/api/ships")
     def ships() -> dict:
@@ -60,7 +139,7 @@ def create_app(ships_dir: Path, static_dir: Path | None = None) -> FastAPI:
             raise HTTPException(422, f"Die Schiffsdatei „{name}“ ist fehlerhaft.") from error
         except OSError as error:
             raise HTTPException(422, f"Die Schiffsdatei „{name}“ kann nicht gelesen werden.") from error
-        return {"name": name, "size": _size(blocks), "blocks": [_block_json(b) for b in blocks]}
+        return _ship_json(name, blocks)
 
     @app.get("/api/catalog")
     def get_catalog() -> dict:
@@ -83,6 +162,29 @@ def _ship_files(folder: Path) -> dict[str, Path]:
         return {p.stem: p for p in folder.iterdir() if p.suffix.lower() == ".xml" and p.is_file()}
     except OSError as error:
         raise HTTPException(503, f"Der Schiffsordner „{folder}“ kann nicht gelesen werden.") from error
+
+
+async def _read_body(request: Request, limit: int) -> bytes:
+    """The body, refused as soon as it is larger than the limit."""
+    too_large = HTTPException(413, f"Das Bild ist größer als {limit // 1024 // 1024} MB.")
+    length = request.headers.get("content-length", "")
+    if length.isdigit() and int(length) > limit:
+        raise too_large
+    data = bytearray()
+    async for chunk in request.stream():
+        data += chunk
+        if len(data) > limit:
+            raise too_large
+    return bytes(data)
+
+
+def _ship_json(name: str, blocks: list[Block]) -> dict:
+    return {"name": name, "size": _size(blocks), "blocks": [_block_json(b) for b in blocks]}
+
+
+def _result_json(result: BuildResult) -> dict:
+    return _ship_json("Neues Schiff", result.ship.blocks) | {
+        "iou": result.iou, "notes": result.notes, "symmetric": result.symmetric}
 
 
 def _size(blocks: list[Block]) -> list[float]:

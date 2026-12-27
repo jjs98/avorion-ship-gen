@@ -1,0 +1,491 @@
+"""Jobs that turn an image into a ship, and the CLI of "mise run ship": <image>."""
+
+import ctypes
+import io
+import json
+import os
+import re
+import secrets
+import shutil
+import signal
+import subprocess
+import sys
+import threading
+import time
+import traceback
+import warnings
+from collections.abc import Sequence
+from dataclasses import dataclass, replace
+from pathlib import Path
+from typing import Literal
+
+import trimesh
+from PIL import Image, ImageOps
+from pydantic import BaseModel, ConfigDict, Field
+
+from avogen.app.export import ExportError, save_ship
+from avogen.blockshapes import SHAPES_FILE
+from avogen.build.hull import BuildError, BuildResult, HullOptions, build_ship
+from avogen.shape.setup import REPO_DIR
+from avogen.shipfile import Block, Ship
+
+JOBS_DIR = REPO_DIR / ".work" / "jobs"
+SHIPS_DIR = REPO_DIR / ".work" / "ships"
+KEEP_JOBS = 20
+MAX_UPLOAD = 20 * 1024 * 1024
+MAX_PIXELS = 40_000_000
+IMAGE_FORMATS = ("PNG", "JPEG", "WEBP", "BMP")
+_JOB_ID = re.compile(r"[0-9a-f]{16}")
+_WORKER = (sys.executable, "-m", "avogen.build.worker")
+_BUILDING = "Blöcke und Farben bauen"
+
+
+class JobError(RuntimeError):
+    """A request that cannot be served; status is the HTTP status that fits."""
+
+    def __init__(self, status: int, message: str):
+        super().__init__(message)
+        self.status = status
+
+
+class BuildOptions(BaseModel):
+    """What can be changed without running the AI again."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    detail: int = Field(800, ge=300, le=2000)
+    symmetry: Literal["auto", "on", "off"] = "auto"
+    # length along the long axis in the units of the game
+    length: float = Field(30.0, ge=5, le=2000, allow_inf_nan=False)
+    flip_front: bool = False
+    flip_up: bool = False
+    glow: bool = True
+
+
+@dataclass
+class Job:
+    id: str
+    folder: Path
+    state: str = "running"  # running, done, failed or cancelled
+    step: str = "Bild prüfen"
+    message: str | None = None
+    worker: "_Process | None" = None
+    cancel: bool = False
+    ai_done: bool = False
+    requests: int = 0  # number of the newest build request
+    result: BuildResult | None = None
+
+
+def read_image(data: bytes) -> Image.Image:
+    """Decode an upload, turned as its EXIF data says, as RGB or RGBA."""
+    if len(data) > MAX_UPLOAD:
+        raise JobError(413, f"Das Bild ist größer als {MAX_UPLOAD // 1024 // 1024} MB.")
+    try:
+        with warnings.catch_warnings():
+            # the pixel count is checked here, before anything is decoded
+            warnings.simplefilter("ignore", Image.DecompressionBombWarning)
+            with Image.open(io.BytesIO(data), formats=IMAGE_FORMATS) as source:
+                if source.width * source.height > MAX_PIXELS:
+                    raise JobError(
+                        422, f"Das Bild hat mehr als {MAX_PIXELS // 1_000_000} Megapixel.")
+                picture = ImageOps.exif_transpose(source)
+                alpha = "A" in picture.getbands() or "transparency" in picture.info
+                return picture.convert("RGBA" if alpha else "RGB")
+    except JobError:
+        raise
+    except Image.DecompressionBombError as error:
+        raise JobError(422, "Das Bild hat zu viele Pixel.") from error
+    except Exception as error:  # Pillow raises many kinds of errors for broken files
+        raise JobError(
+            422, "Die Datei ist kein lesbares Bild (PNG, JPG, WEBP oder BMP).") from error
+
+
+def stretch(ship: Ship, length: float) -> Ship:
+    """Scale the ship evenly to this length along the long axis.
+
+    The mesh has that length already, but thin parts such as antennas get no blocks.
+    """
+    factor = length / (
+        max(b.upper[2] for b in ship.blocks) - min(b.lower[2] for b in ship.blocks))
+    return replace(ship, blocks=[
+        replace(b, lower=tuple(v * factor for v in b.lower),
+                upper=tuple(v * factor for v in b.upper))
+        for b in ship.blocks])
+
+
+def flip(ship: Ship, front: bool, up: bool) -> Ship:
+    """Turn the ship by 180 degrees about the up axis (front) and the long axis (up)."""
+    sign = [1, 1, 1]
+    if front:
+        sign = [-sign[0], sign[1], -sign[2]]
+    if up:
+        sign = [-sign[0], -sign[1], sign[2]]
+    if sign == [1, 1, 1]:
+        return ship
+    # look and up are codes of directions: find the code of every turned direction
+    axes = [tuple(axis) for axis in json.loads(SHAPES_FILE.read_text(encoding="utf-8"))["axes"]]
+    turned = [axes.index(tuple(s * v for s, v in zip(sign, axis))) for axis in axes]
+
+    def turn(block: Block) -> Block:
+        ends = [(l, u) if s > 0 else (-u, -l)
+                for s, l, u in zip(sign, block.lower, block.upper)]
+        return replace(
+            block, lower=tuple(e[0] for e in ends), upper=tuple(e[1] for e in ends),
+            look=turned[block.look], up=turned[block.up])
+
+    return replace(ship, blocks=[turn(block) for block in ship.blocks])
+
+
+class JobStore:
+    """The jobs of one server. Only one of them runs at a time."""
+
+    def __init__(
+        self, folder: Path = JOBS_DIR, command: Sequence[str] = _WORKER, resolution: int = 512,
+    ):
+        self.folder = folder
+        self.command = list(command)
+        self.resolution = resolution
+        self._jobs: dict[str, Job] = {}
+        self._lock = threading.RLock()
+        self._build_lock = threading.Lock()  # one ship is built at a time
+        self._closed = False
+
+    def busy(self) -> bool:
+        with self._lock:
+            return any(job.state == "running" for job in self._jobs.values())
+
+    def get(self, job_id: str) -> Job:
+        with self._lock:
+            job = self._jobs.get(job_id) if _JOB_ID.fullmatch(job_id) else None
+        if job is None:
+            raise JobError(404, "Diesen Auftrag gibt es nicht (mehr).")
+        return job
+
+    def status(self, job_id: str) -> dict:
+        job = self.get(job_id)
+        with self._lock:
+            return {"state": job.state, "step": job.step, "message": job.message}
+
+    def result(self, job_id: str) -> BuildResult:
+        job = self.get(job_id)
+        with self._lock:
+            if job.result is None:
+                raise JobError(409, "Für diesen Auftrag gibt es noch kein Schiff.")
+            return job.result
+
+    def create(self, data: bytes) -> str:
+        """Check the image and start a job for it."""
+        with self._lock:
+            if self._closed:
+                raise JobError(503, "Der Server wird beendet.")
+            if self.busy():
+                raise JobError(409, "Es läuft schon ein Auftrag. Bitte warten oder abbrechen.")
+            job_id = secrets.token_hex(8)
+            job = self._jobs[job_id] = Job(job_id, self.folder / job_id)
+        try:
+            picture = read_image(data)
+            job.folder.mkdir(parents=True)
+            picture.save(job.folder / "input.png")
+            self._prune(job_id)
+            with self._lock:
+                if self._closed:
+                    raise JobError(503, "Der Server wird beendet.")
+                job.step = "KI starten"
+                job.worker = _Process(
+                    [*self.command, str(job.folder)], job.folder / "worker.log")
+        except Exception as error:
+            with self._lock:
+                del self._jobs[job_id]
+            shutil.rmtree(job.folder, ignore_errors=True)
+            if isinstance(error, OSError):
+                raise JobError(500, f"Der Auftrag konnte nicht starten. ({error})") from error
+            raise
+        threading.Thread(target=self._watch, args=(job,), daemon=True).start()
+        return job_id
+
+    def cancel(self, job_id: str) -> None:
+        """Stop a running job; returns when its processes are gone."""
+        job = self.get(job_id)
+        with self._lock:
+            if job.state != "running":
+                return
+            job.cancel = True
+            worker = job.worker
+        # the job stays "running" until then, so that no second AI run can start
+        if worker is not None:
+            worker.kill()
+            worker.wait()
+        with self._lock:
+            job.state, job.step = "cancelled", "Abgebrochen"
+
+    def close(self) -> None:
+        with self._lock:
+            self._closed = True
+            running = [job.id for job in self._jobs.values() if job.state == "running"]
+        for job_id in running:
+            self.cancel(job_id)
+
+    def build(self, job_id: str, options: BuildOptions) -> BuildResult:
+        """Build blocks and colours again; a newer request supersedes this one."""
+        job = self.get(job_id)
+        with self._lock:
+            if not job.ai_done or job.state not in ("done", "failed"):
+                raise JobError(409, "Die 3D-Form dieses Auftrags ist nicht (oder noch nicht) fertig.")
+            job.requests += 1
+            ticket = job.requests
+
+        def check_newest():
+            if ticket != job.requests:
+                raise JobError(409, "Eine neuere Anfrage hat diese ersetzt.")
+
+        with self._build_lock:
+            check_newest()
+            try:
+                result = self._build(job, options)
+            except BuildError as error:
+                check_newest()
+                raise JobError(422, str(error)) from error
+            except Exception as error:
+                traceback.print_exc()
+                raise JobError(500, f"Das Schiff konnte nicht gebaut werden. ({error})") from error
+            with self._lock:
+                check_newest()
+                job.result = result
+                job.state, job.step, job.message = "done", "Fertig", None
+        return result
+
+    def export(self, job_id: str, folder: Path, name: str) -> str:
+        return save_ship(self.result(job_id).ship, folder, name)
+
+    def _build(self, job: Job, options: BuildOptions) -> BuildResult:
+        mesh = trimesh.load(job.folder / "mesh.glb", force="mesh")
+        with Image.open(job.folder / "cutout.png") as cutout:
+            image = cutout.convert("RGBA")
+        result = build_ship(mesh, image, HullOptions(
+            detail=options.detail, symmetry=options.symmetry, length=options.length,
+            glow=options.glow, resolution=self.resolution))
+        ship = stretch(result.ship, options.length)
+        return replace(result, ship=flip(ship, options.flip_front, options.flip_up))
+
+    def _watch(self, job: Job) -> None:
+        """Follow the worker of a job, then build the first ship."""
+        try:
+            error, done = None, False
+            for line in job.worker.lines():
+                try:
+                    event = json.loads(line)
+                    step, error = event.get("step"), event.get("error", error)
+                    done = done or event.get("done") is True
+                except (ValueError, AttributeError):
+                    continue
+                if step:
+                    with self._lock:
+                        job.step = step
+            code = job.worker.wait()
+            with self._lock:
+                if job.cancel:
+                    return
+                if error or code or not done:
+                    self._fail(job, error or (
+                        "Die KI-Verarbeitung ist unerwartet abgebrochen. "
+                        f"Einzelheiten: {job.folder / 'worker.log'}"))
+                    return
+                job.ai_done, job.step = True, _BUILDING
+            with self._build_lock:
+                result = self._build(job, BuildOptions())
+            with self._lock:
+                if not job.cancel:
+                    job.result, job.state, job.step = result, "done", "Fertig"
+        except BuildError as error:
+            self._fail(job, str(error))
+        except Exception as error:  # the job must never stay "running"
+            traceback.print_exc()
+            job.worker.kill()
+            self._fail(job, f"Unerwarteter Fehler: {error}")
+
+    def _fail(self, job: Job, message: str) -> None:
+        with self._lock:
+            if not job.cancel:
+                job.state, job.message = "failed", message
+
+    def _prune(self, current: str) -> None:
+        """Delete all but the newest job folders; only folders named like a job id."""
+        root = self.folder.resolve()
+        # resolve: a link or junction would point elsewhere
+        folders = [
+            p for p in self.folder.iterdir()
+            if _JOB_ID.fullmatch(p.name) and p.name != current and p.is_dir()
+            and not p.is_symlink() and p.resolve() == root / p.name
+        ]
+        folders.sort(key=lambda p: p.stat().st_mtime, reverse=True)
+        for folder in folders[KEEP_JOBS - 1:]:
+            shutil.rmtree(folder, ignore_errors=True)
+            with self._lock:
+                self._jobs.pop(folder.name, None)
+
+
+class _Process:
+    """A process whose whole tree can be ended.
+
+    On Windows it runs in a job object, which also ends the tree if this process dies.
+    """
+
+    def __init__(self, command: list[str], log: Path):
+        self._lock = threading.Lock()
+        self._job = None
+        windows = os.name == "nt"
+        with open(log, "wb") as errors:
+            self._process = subprocess.Popen(
+                command, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=errors,
+                encoding="utf-8", errors="replace",
+                env=os.environ | {"PYTHONIOENCODING": "utf-8", "PYTHONUNBUFFERED": "1"},
+                # suspended, so that no child can start before it is in the job object
+                creationflags=0x4 if windows else 0, start_new_session=not windows)
+        if windows:
+            try:
+                self._job = _windows.create_job(self._process)
+            except OSError:
+                self._process.kill()
+                raise
+        self._reaper = threading.Thread(target=self._reap, daemon=True)
+        self._reaper.start()
+
+    def lines(self):
+        with self._process.stdout as stdout:
+            yield from stdout
+
+    def kill(self) -> None:
+        with self._lock:
+            if os.name != "nt":
+                try:
+                    os.killpg(self._process.pid, signal.SIGKILL)
+                except ProcessLookupError:
+                    pass
+            elif self._job is not None:
+                _windows.kernel32.TerminateJobObject(self._job, 1)
+
+    def wait(self) -> int:
+        self._reaper.join()
+        return self._process.returncode
+
+    def _reap(self) -> None:
+        self._process.wait()
+        self.kill()  # children the worker left behind
+        with self._lock:
+            if self._job is not None:
+                _windows.close_job(self._job)
+                self._job = None
+
+
+class _Windows:
+    """The few calls for job objects."""
+
+    def __init__(self):
+        from ctypes import wintypes
+
+        class BasicLimits(ctypes.Structure):
+            _fields_ = [
+                ("times", ctypes.c_int64 * 2), ("LimitFlags", wintypes.DWORD),
+                ("working_set", ctypes.c_size_t * 2), ("ActiveProcessLimit", wintypes.DWORD),
+                ("Affinity", ctypes.c_size_t), ("classes", wintypes.DWORD * 2),
+            ]
+
+        class ExtendedLimits(ctypes.Structure):
+            _fields_ = [
+                ("basic", BasicLimits), ("io", ctypes.c_uint64 * 6),
+                ("memory", ctypes.c_size_t * 4),
+            ]
+
+        class Accounting(ctypes.Structure):
+            _fields_ = [
+                ("times", ctypes.c_int64 * 4), ("faults", wintypes.DWORD),
+                ("total", wintypes.DWORD), ("active", wintypes.DWORD),
+                ("terminated", wintypes.DWORD),
+            ]
+
+        self.ExtendedLimits, self.Accounting = ExtendedLimits, Accounting
+        self.kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+        self.ntdll = ctypes.WinDLL("ntdll")
+        handle, pointer = wintypes.HANDLE, ctypes.c_void_p
+        for name, result, arguments in (
+            ("CreateJobObjectW", handle, [pointer, wintypes.LPCWSTR]),
+            ("SetInformationJobObject", wintypes.BOOL,
+             [handle, ctypes.c_int, pointer, wintypes.DWORD]),
+            ("QueryInformationJobObject", wintypes.BOOL,
+             [handle, ctypes.c_int, pointer, wintypes.DWORD, pointer]),
+            ("AssignProcessToJobObject", wintypes.BOOL, [handle, handle]),
+            ("TerminateJobObject", wintypes.BOOL, [handle, wintypes.UINT]),
+            ("CloseHandle", wintypes.BOOL, [handle]),
+        ):
+            function = getattr(self.kernel32, name)
+            function.restype, function.argtypes = result, arguments
+        self.ntdll.NtResumeProcess.argtypes = [handle]
+
+    def create_job(self, process: subprocess.Popen):
+        """Put a suspended process into a new job object and let it run."""
+        job = self.kernel32.CreateJobObjectW(None, None)
+        limits = self.ExtendedLimits()
+        limits.basic.LimitFlags = 0x2000  # kill on job close
+        process_handle = int(process._handle)
+        if not (job
+                and self.kernel32.SetInformationJobObject(
+                    job, 9, ctypes.byref(limits), ctypes.sizeof(limits))
+                and self.kernel32.AssignProcessToJobObject(job, process_handle)
+                and self.ntdll.NtResumeProcess(process_handle) == 0):
+            error = ctypes.WinError(ctypes.get_last_error())
+            if job:
+                self.kernel32.CloseHandle(job)
+            raise error
+        return job
+
+    def close_job(self, job) -> None:
+        """Close the job once its processes are gone (they end a moment after the kill)."""
+        counts = self.Accounting()
+        end = time.monotonic() + 10
+        while (self.kernel32.QueryInformationJobObject(
+                job, 1, ctypes.byref(counts), ctypes.sizeof(counts), None)
+                and counts.active and time.monotonic() < end):
+            time.sleep(0.02)
+        self.kernel32.CloseHandle(job)
+
+
+_windows = _Windows() if os.name == "nt" else None
+
+
+def run_ship(store: JobStore, image: Path, ships_dir: Path) -> None:
+    """Turn one image into <ships_dir>/<image name>.xml."""
+    started = time.monotonic()
+    job_id = store.create(image.read_bytes())
+    step = None
+    while (status := store.status(job_id))["state"] == "running":
+        if status["step"] != step:
+            step = status["step"]
+            print(f"{time.monotonic() - started:6.1f} s  {step} ...", flush=True)
+        time.sleep(0.2)
+    if status["state"] != "done":
+        raise JobError(500, status["message"] or "Abgebrochen.")
+    ships_dir.mkdir(parents=True, exist_ok=True)
+    name = store.export(job_id, ships_dir, image.stem[:80].strip(" ."))
+    result = store.result(job_id)
+    for note in result.notes:
+        print(f"Hinweis: {note}")
+    print(f"{time.monotonic() - started:6.1f} s  {len(result.ship.blocks)} Blöcke: "
+          f"{ships_dir / f'{name}.xml'}")
+
+
+def main(argv: list[str]) -> None:
+    if len(argv) != 1:
+        sys.exit("Aufruf: mise run ship -- <Bild>")
+    store = JobStore()
+    try:
+        run_ship(store, Path(argv[0]), SHIPS_DIR)
+    except (JobError, ExportError, OSError) as error:
+        sys.exit(str(error))
+    except KeyboardInterrupt:
+        sys.exit("Abgebrochen.")
+    finally:
+        store.close()
+
+
+if __name__ == "__main__":
+    main(sys.argv[1:])

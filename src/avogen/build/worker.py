@@ -1,0 +1,82 @@
+"""The AI steps of one job (cutout, mesh) in an own process: <job folder>.
+
+Progress goes to stdout as JSON lines. The process ends afterwards, which frees the GPU memory.
+"""
+
+import importlib.util
+import json
+import os
+import sys
+import traceback
+from pathlib import Path
+
+from PIL import Image
+
+from avogen.shape.cutout import ShapeError, check_cutout, cutout
+from avogen.shape.setup import MARKER, MODELS, MODELS_DIR, TRIPOSG_DIR
+
+_SETUP = "Bitte einmal ausführen: mise run setup-ai"
+_NO_ENVIRONMENT = f"Die KI-Umgebung fehlt oder ist unvollständig. {_SETUP}"
+_NO_MEMORY = (
+    "Der Grafikspeicher reicht nicht. Andere Programme schließen, die die Grafikkarte "
+    "nutzen, und erneut versuchen."
+)
+
+
+def _check_environment() -> None:
+    packages = ("torch", "torchvision", "diffusers", "transformers", "skimage", "cv2")
+    if (any(importlib.util.find_spec(name) is None for name in packages)
+            or not all((MODELS_DIR / name / MARKER).is_file() for name in MODELS)
+            or not (TRIPOSG_DIR / "scripts").is_dir()):
+        raise ShapeError(_NO_ENVIRONMENT)
+    import torch
+
+    if not torch.cuda.is_available():
+        raise ShapeError(f"Es wurde keine nutzbare NVIDIA-Grafikkarte gefunden. {_SETUP}")
+
+
+def _run(folder: Path, report) -> None:
+    report(step="Bild freistellen")
+    _check_environment()
+    with Image.open(folder / "input.png") as picture:
+        rgba = cutout(picture)
+    check_cutout(rgba)
+    rgba.save(folder / "cutout.png")
+
+    report(step="3D-Form erzeugen")
+    from avogen.shape.triposg import image_to_mesh
+
+    # the cutout has a usable alpha channel, so it is not cut out a second time
+    image_to_mesh(folder / "cutout.png", folder / "mesh.glb")
+
+
+def main(argv: list[str]) -> int:
+    # Libraries print to stdout too: keep the protocol on its own handle.
+    protocol = os.fdopen(os.dup(1), "w", encoding="utf-8")
+    os.dup2(2, 1)
+
+    def report(**event) -> None:
+        print(json.dumps(event), file=protocol, flush=True)
+
+    try:
+        _run(Path(argv[0]), report)
+    except ShapeError as error:
+        report(error=str(error))
+        return 1
+    except ImportError:
+        traceback.print_exc()
+        report(error=_NO_ENVIRONMENT)
+        return 1
+    except Exception as error:
+        traceback.print_exc()
+        if type(error).__name__ == "OutOfMemoryError":
+            report(error=_NO_MEMORY)
+        else:
+            report(error=f"Unerwarteter Fehler in der KI-Verarbeitung: {error}")
+        return 1
+    report(done=True)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

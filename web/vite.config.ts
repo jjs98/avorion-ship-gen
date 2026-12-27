@@ -4,6 +4,7 @@ export default defineConfig({
   build: { chunkSizeWarningLimit: 900 }, // three.js, served locally
   server: {
     host: "127.0.0.1",
-    proxy: { "/api": { target: "http://127.0.0.1:8770", changeOrigin: true } },
+    // the Host header stays, so that it matches the Origin of writing requests
+    proxy: { "/api": "http://127.0.0.1:8770" },
   },
 });

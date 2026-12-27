@@ -56,6 +56,10 @@ run = "npm test --prefix web"
 description = "3D-Formen aus den Bildern in .work/images erzeugen"
 run = "uv run --group ai python -m avogen.shape.triposg"
 
+[tasks.ship]
+description = "Aus einem Bild ein Schiff unter .work/ships erzeugen: mise run ship -- <Bild>"
+run = "uv run python -m avogen.app.jobs"
+
 [tasks.gallery]
 description = "Übersicht der 3D-Formen auf http://127.0.0.1:8765/ anzeigen"
 run = "uv run python -m avogen.shape.gallery"
