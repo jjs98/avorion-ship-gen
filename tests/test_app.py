@@ -54,6 +54,11 @@ def test_missing_folder(tmp_path):
     assert api.get("/api/ships/irgendwas").status_code == 404
 
 
+def test_empty_folder(ships):
+    assert client(ships).get("/api/ships").json() == {
+        "folder": str(ships), "folder_exists": True, "ships": []}
+
+
 def test_ship_with_umlaut_and_space(ships):
     second = block(
         id=1, parent=0, lower=(1, -1, -1), upper=(4, 5, 1),

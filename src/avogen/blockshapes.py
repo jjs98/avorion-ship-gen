@@ -49,7 +49,10 @@ def rotation_from_axes(axes, look: int, up: int) -> tuple[Vec3, Vec3, Vec3]:
 
 
 def block_vertices(block: Block) -> list[Vec3]:
-    """Corner points of a block in ship coordinates."""
+    """Corner points of a block in ship coordinates.
+
+    The block must be valid: lower <= upper, look and up on different axes.
+    """
     matrix = rotation(block.look, block.up)
     vertices = []
     for corner in _data()["corners"][shape_of(block.type)]:
