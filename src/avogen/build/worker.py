@@ -61,7 +61,12 @@ def main(argv: list[str]) -> int:
     try:
         _run(Path(argv[0]), report)
     except ShapeError as error:
-        report(error=str(error))
+        message = str(error)
+        if error.__cause__ is not None:
+            # the cause may name local files: it belongs in the log only
+            traceback.print_exc()
+            message = message.replace(f" ({error.__cause__})", "")
+        report(error=message)
         return 1
     except ImportError:
         traceback.print_exc()
@@ -72,7 +77,8 @@ def main(argv: list[str]) -> int:
         if type(error).__name__ == "OutOfMemoryError":
             report(error=_NO_MEMORY)
         else:
-            report(error=f"Unerwarteter Fehler in der KI-Verarbeitung: {error}")
+            report(error="Unerwarteter Fehler in der KI-Verarbeitung. Einzelheiten stehen "
+                         "im Protokoll des Auftrags (worker.log).")
         return 1
     report(done=True)
     return 0

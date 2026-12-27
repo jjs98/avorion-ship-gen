@@ -1,5 +1,7 @@
 """Read and write Avorion ship files (XML)."""
 
+import contextlib
+import os
 import xml.etree.ElementTree as ET
 from dataclasses import dataclass
 from pathlib import Path
@@ -105,7 +107,18 @@ def ship_to_xml(ship: Ship) -> str:
 
 
 def write_ship(ship: Ship, path: Path) -> None:
-    """Write a ship to a new file; raises FileExistsError if the path is taken."""
+    """Write a ship to a new file; raises FileExistsError if the path is taken.
+
+    The file is on disk when this returns; if it fails, no file is left.
+    """
     xml = ship_to_xml(ship)
-    with open(path, "x", encoding="utf-8") as file:
-        file.write(xml)
+    file = open(path, "x", encoding="utf-8")
+    try:
+        with file:
+            file.write(xml)
+            file.flush()
+            os.fsync(file.fileno())
+    except BaseException:
+        with contextlib.suppress(OSError):  # the first error matters
+            Path(path).unlink()
+        raise

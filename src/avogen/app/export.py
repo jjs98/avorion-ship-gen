@@ -1,8 +1,10 @@
 """Write a ship into a ships folder: never overwrite, and completely or not at all."""
 
+import logging
 import os
 import re
 import secrets
+import time
 import unicodedata
 from pathlib import Path
 
@@ -10,6 +12,9 @@ from avogen.build.hull import check_ship
 from avogen.shipfile import Ship, ShipFormatError, read_ship, ship_to_xml, write_ship
 
 MAX_NAME = 80
+# seconds; virus scanners and sync tools lock new files for a moment
+RETRY_PAUSES = (0.1, 0.3, 0.6)
+_log = logging.getLogger(__name__)
 _FORBIDDEN = set('<>:"/\\|?*')
 _DEVICE = re.compile(r"(CON|PRN|AUX|NUL|CONIN\$|CONOUT\$|(COM|LPT)[0-9¹²³])", re.IGNORECASE)
 
@@ -46,8 +51,9 @@ def save_ship(ship: Ship, folder: Path, name: str) -> str:
     """Write the ship as <name>.xml, numbered if the name is taken; returns the final name."""
     name = check_name(name)
     if not folder.is_dir():
+        _log.warning("Schiffsordner fehlt: %s", folder)
         raise ExportError(
-            409, f"Der Schiffsordner „{folder}“ fehlt. Bitte Avorion einmal starten, ein "
+            409, "Der Schiffsordner von Avorion fehlt. Bitte Avorion einmal starten, ein "
             "Schiff speichern und dann erneut exportieren.")
     # not *.xml, so that the game does not list the unfinished file
     temporary = folder / f".avogen-{secrets.token_hex(8)}.tmp"
@@ -62,16 +68,33 @@ def save_ship(ship: Ship, folder: Path, name: str) -> str:
             if f"{candidate}.xml".casefold() in taken:
                 continue
             try:
-                _publish(temporary, folder / f"{candidate}.xml")
+                _publish_retrying(temporary, folder / f"{candidate}.xml")
             except FileExistsError:
                 continue
             return candidate
         raise ExportError(409, f"Es gibt schon zu viele Schiffe mit dem Namen „{name}“.")
     except OSError as error:
-        raise ExportError(500, f"Das Schiff konnte nicht geschrieben werden. ({error})") from error
+        _log.exception("Export nach %s fehlgeschlagen", folder)
+        reason = (
+            "Die Datei ist gesperrt oder der Zugriff wurde verweigert (Virenscanner, "
+            "Synchronisierung?). Bitte erneut versuchen."
+            if isinstance(error, PermissionError) else "Ist der Datenträger voll?")
+        raise ExportError(500, f"Das Schiff konnte nicht geschrieben werden. {reason}") from error
     finally:
         if created:
-            temporary.unlink(missing_ok=True)
+            try:
+                temporary.unlink(missing_ok=True)
+            except OSError:  # must not replace the result or the first error
+                _log.warning("Datei bleibt liegen: %s", temporary, exc_info=True)
+
+
+def _publish_retrying(temporary: Path, target: Path) -> None:
+    for pause in RETRY_PAUSES:
+        try:
+            return _publish(temporary, target)
+        except PermissionError:
+            time.sleep(pause)
+    _publish(temporary, target)
 
 
 def _verify(ship: Ship, path: Path) -> None:

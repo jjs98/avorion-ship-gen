@@ -1,4 +1,5 @@
 import os
+from pathlib import Path
 
 import pytest
 
@@ -96,3 +97,75 @@ def test_the_unfinished_file_is_not_an_xml_file(ships, monkeypatch):
         export, "_publish", lambda a, b: (seen.extend(os.listdir(ships)), publish(a, b)))
     save_ship(ship(), ships, "Alpha")
     assert len(seen) == 1 and not seen[0].lower().endswith(".xml")
+
+
+def no_space(*args, **kwargs):
+    raise OSError(28, "No space left on device", "C:/geheim/pfad")
+
+
+def denied(*args, **kwargs):
+    raise PermissionError(13, "Zugriff verweigert", "C:/geheim/pfad")
+
+
+def test_the_file_is_on_disk_before_it_gets_its_name(ships, monkeypatch):
+    calls = []
+    fsync, publish = os.fsync, export._publish
+    monkeypatch.setattr(os, "fsync", lambda fd: (calls.append("fsync"), fsync(fd)))
+    monkeypatch.setattr(export, "_publish", lambda a, b: (calls.append("publish"), publish(a, b)))
+    save_ship(ship(), ships, "Alpha")
+    assert calls == ["fsync", "publish"]
+
+
+@pytest.mark.parametrize("target,name", [(os, "fsync"), (export, "_publish")])
+def test_a_failed_write_or_rename_leaves_nothing(ships, monkeypatch, target, name):
+    (ships / "Alpha.xml").write_text("alt", encoding="utf-8")
+    monkeypatch.setattr(target, name, no_space)
+    with pytest.raises(ExportError, match="nicht geschrieben") as error:
+        save_ship(ship(), ships, "Alpha")
+    assert error.value.status == 500 and "geheim" not in str(error.value)
+    assert names(ships) == ["Alpha.xml"]
+    assert (ships / "Alpha.xml").read_text(encoding="utf-8") == "alt"
+
+
+def test_a_locked_file_is_tried_again(ships, monkeypatch):
+    publish, failures = export._publish, [1, 2]
+
+    def locked(a, b):
+        if failures:
+            failures.pop()
+            denied()
+        publish(a, b)
+
+    monkeypatch.setattr(export, "RETRY_PAUSES", (0, 0, 0))
+    monkeypatch.setattr(export, "_publish", locked)
+    assert save_ship(ship(), ships, "Alpha") == "Alpha"
+    assert names(ships) == ["Alpha.xml"]
+
+
+def test_a_file_that_stays_locked_is_a_german_error(ships, monkeypatch):
+    monkeypatch.setattr(export, "RETRY_PAUSES", (0, 0, 0))
+    monkeypatch.setattr(export, "_publish", denied)
+    with pytest.raises(ExportError, match="gesperrt"):
+        save_ship(ship(), ships, "Alpha")
+    assert names(ships) == []
+
+
+def test_a_failing_cleanup_does_not_hide_the_first_error(ships, monkeypatch):
+    monkeypatch.setattr(export, "RETRY_PAUSES", ())
+    monkeypatch.setattr(export, "_publish", denied)
+    monkeypatch.setattr(Path, "unlink", denied)
+    with pytest.raises(ExportError, match="gesperrt"):
+        save_ship(ship(), ships, "Alpha")
+
+
+def test_a_failing_cleanup_after_a_failed_write_keeps_the_error(ships, monkeypatch):
+    monkeypatch.setattr(os, "fsync", no_space)
+    monkeypatch.setattr(Path, "unlink", denied)
+    with pytest.raises(ExportError, match="nicht geschrieben"):
+        save_ship(ship(), ships, "Alpha")
+
+
+def test_no_local_path_in_the_message(tmp_path):
+    with pytest.raises(ExportError) as error:
+        save_ship(ship(), tmp_path / "fehlt", "Alpha")
+    assert str(tmp_path) not in str(error.value)

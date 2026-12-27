@@ -3,6 +3,7 @@
 import ctypes
 import io
 import json
+import logging
 import os
 import re
 import secrets
@@ -12,7 +13,6 @@ import subprocess
 import sys
 import threading
 import time
-import traceback
 import warnings
 from collections.abc import Sequence
 from dataclasses import dataclass, replace
@@ -34,10 +34,16 @@ SHIPS_DIR = REPO_DIR / ".work" / "ships"
 KEEP_JOBS = 20
 MAX_UPLOAD = 20 * 1024 * 1024
 MAX_PIXELS = 40_000_000
+AI_TIMEOUT = 600  # seconds; a normal run takes about one minute
 IMAGE_FORMATS = ("PNG", "JPEG", "WEBP", "BMP")
 _JOB_ID = re.compile(r"[0-9a-f]{16}")
 _WORKER = (sys.executable, "-m", "avogen.build.worker")
 _BUILDING = "Blöcke und Farben bauen"
+_AI_BUSY = (
+    "Die KI ist gerade belegt: Die App oder „mise run ship“ erzeugt schon ein Schiff. "
+    "Bitte warten."
+)
+_log = logging.getLogger(__name__)
 
 
 class JobError(RuntimeError):
@@ -141,8 +147,12 @@ class JobStore:
 
     def __init__(
         self, folder: Path = JOBS_DIR, command: Sequence[str] = _WORKER, resolution: int = 512,
+        ai_timeout: float = AI_TIMEOUT, lock_file: Path | None = None,
     ):
         self.folder = folder
+        self.ai_timeout = ai_timeout
+        # shared by all processes that use the GPU: the server and "mise run ship"
+        self.lock_file = lock_file or folder.parent / "ai.lock"
         self.command = list(command)
         self.resolution = resolution
         self._jobs: dict[str, Job] = {}
@@ -180,6 +190,13 @@ class JobStore:
                 raise JobError(503, "Der Server wird beendet.")
             if self.busy():
                 raise JobError(409, "Es läuft schon ein Auftrag. Bitte warten oder abbrechen.")
+            ai_lock = _AiLock(self.lock_file)
+            try:
+                if not ai_lock.acquire():
+                    raise JobError(409, _AI_BUSY)
+            except OSError as error:
+                _log.exception("Sperrdatei %s", self.lock_file)
+                raise JobError(500, "Der Auftrag konnte nicht starten.") from error
             job_id = secrets.token_hex(8)
             job = self._jobs[job_id] = Job(job_id, self.folder / job_id)
         try:
@@ -192,13 +209,15 @@ class JobStore:
                     raise JobError(503, "Der Server wird beendet.")
                 job.step = "KI starten"
                 job.worker = _Process(
-                    [*self.command, str(job.folder)], job.folder / "worker.log")
+                    [*self.command, str(job.folder)], job.folder / "worker.log", ai_lock)
         except Exception as error:
+            ai_lock.release()
             with self._lock:
                 del self._jobs[job_id]
             shutil.rmtree(job.folder, ignore_errors=True)
             if isinstance(error, OSError):
-                raise JobError(500, f"Der Auftrag konnte nicht starten. ({error})") from error
+                _log.exception("Auftrag %s konnte nicht starten", job_id)
+                raise JobError(500, "Der Auftrag konnte nicht starten.") from error
             raise
         threading.Thread(target=self._watch, args=(job,), daemon=True).start()
         return job_id
@@ -246,8 +265,8 @@ class JobStore:
                 check_newest()
                 raise JobError(422, str(error)) from error
             except Exception as error:
-                traceback.print_exc()
-                raise JobError(500, f"Das Schiff konnte nicht gebaut werden. ({error})") from error
+                _log.exception("Blockbau von Auftrag %s", job.id)
+                raise JobError(500, "Das Schiff konnte nicht gebaut werden.") from error
             with self._lock:
                 check_newest()
                 job.result = result
@@ -271,6 +290,11 @@ class JobStore:
         """Follow the worker of a job, then build the first ship."""
         try:
             error, done = None, False
+            timed_out = threading.Event()
+            timer = threading.Timer(
+                self.ai_timeout, lambda: (timed_out.set(), job.worker.kill()))
+            timer.daemon = True
+            timer.start()
             for line in job.worker.lines():
                 try:
                     event = json.loads(line)
@@ -282,16 +306,25 @@ class JobStore:
                     with self._lock:
                         job.step = step
             code = job.worker.wait()
+            timer.cancel()
             with self._lock:
                 if job.cancel:
                     return
+                if timed_out.is_set() and (code or not done):
+                    self._fail(job, (
+                        "Die KI-Verarbeitung hat zu lange gedauert (mehr als "
+                        f"{self.ai_timeout / 60:.0f} Minuten) und wurde abgebrochen."))
+                    return
                 if error or code or not done:
+                    _log.error("KI-Lauf fehlgeschlagen, siehe %s", job.folder / "worker.log")
                     self._fail(job, error or (
-                        "Die KI-Verarbeitung ist unerwartet abgebrochen. "
-                        f"Einzelheiten: {job.folder / 'worker.log'}"))
+                        "Die KI-Verarbeitung ist unerwartet abgebrochen. Einzelheiten stehen "
+                        "im Protokoll des Auftrags (worker.log)."))
                     return
                 job.ai_done, job.step = True, _BUILDING
             with self._build_lock:
+                if job.cancel:
+                    return
                 result = self._build(job, BuildOptions())
             with self._lock:
                 if not job.cancel:
@@ -299,9 +332,10 @@ class JobStore:
         except BuildError as error:
             self._fail(job, str(error))
         except Exception as error:  # the job must never stay "running"
-            traceback.print_exc()
+            _log.exception("Auftrag %s", job.id)
             job.worker.kill()
-            self._fail(job, f"Unerwarteter Fehler: {error}")
+            job.worker.wait()
+            self._fail(job, "Unerwarteter Fehler beim Erzeugen des Schiffs.")
 
     def _fail(self, job: Job, message: str) -> None:
         with self._lock:
@@ -324,13 +358,47 @@ class JobStore:
                 self._jobs.pop(folder.name, None)
 
 
+class _AiLock:
+    """One AI run at a time across processes; the system releases it if a process dies."""
+
+    def __init__(self, path: Path):
+        self.path = path
+        self._file = None
+
+    def acquire(self) -> bool:
+        """False if another holder has it."""
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        file = os.open(self.path, os.O_RDWR | os.O_CREAT)
+        try:
+            if os.name == "nt":
+                import msvcrt
+
+                msvcrt.locking(file, msvcrt.LK_NBLCK, 1)
+            else:
+                import fcntl
+
+                fcntl.flock(file, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError:
+            os.close(file)
+            return False
+        self._file = file
+        return True
+
+    def release(self) -> None:
+        if self._file is not None:
+            os.close(self._file)  # closing releases the lock
+            self._file = None
+
+
 class _Process:
     """A process whose whole tree can be ended.
 
     On Windows it runs in a job object, which also ends the tree if this process dies.
     """
 
-    def __init__(self, command: list[str], log: Path):
+    def __init__(self, command: list[str], log: Path, ai_lock: _AiLock):
+        """ai_lock is released when the whole tree is gone."""
+        self._ai_lock = ai_lock
         self._lock = threading.Lock()
         self._job = None
         windows = os.name == "nt"
@@ -375,6 +443,7 @@ class _Process:
             if self._job is not None:
                 _windows.close_job(self._job)
                 self._job = None
+        self._ai_lock.release()
 
 
 class _Windows:

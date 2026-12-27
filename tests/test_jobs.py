@@ -67,15 +67,16 @@ def make(fake, tmp_path):
     ships.mkdir()
     stores = []
 
-    def make(mode="done", ships_dir=ships):
+    def make(mode="done", ships_dir=ships, jobs_dir=None, **limits):
         script, mesh = fake
         store = jobs.JobStore(
-            tmp_path / "jobs", [sys.executable, str(script), mode, str(mesh)], resolution=48)
+            jobs_dir or tmp_path / "jobs", [sys.executable, str(script), mode, str(mesh)],
+            resolution=48, **limits)
         stores.append(store)
         api = TestClient(
             server.create_app(ships_dir, jobs=store), base_url="http://127.0.0.1",
             headers=ORIGIN)
-        api.store, api.ships, api.folder = store, ships, tmp_path / "jobs"
+        api.store, api.ships, api.folder = store, ships, store.folder
         return api
 
     yield make
@@ -392,3 +393,155 @@ def test_ship_task_writes_the_xml(make, tmp_path, capsys):
     jobs.run_ship(api.store, image, tmp_path / "out")
     assert [p.name for p in (tmp_path / "out").iterdir()] == ["Mein Schiff.xml"]
     assert "Mein Schiff.xml" in capsys.readouterr().out
+
+
+def link_to(link, target):
+    if os.name == "nt":
+        import _winapi
+
+        _winapi.CreateJunction(str(target), str(link))
+    else:
+        os.symlink(target, link, target_is_directory=True)
+
+
+def test_a_link_named_like_a_job_survives_pruning(make, tmp_path):
+    api = make()
+    api.folder.mkdir()
+    target = tmp_path / "wichtig"
+    target.mkdir()
+    (target / "datei.txt").write_text("bleibt")
+    link_to(api.folder / ("e" * 16), target)
+    for n in range(25):
+        (api.folder / f"{n:016x}").mkdir()
+        os.utime(api.folder / f"{n:016x}", (1000 + n, 1000 + n))
+    os.utime(target, (1, 1))  # the oldest of all
+
+    done_job(api)
+
+    assert (api.folder / ("e" * 16) / "datei.txt").read_text() == "bleibt"
+    assert (target / "datei.txt").read_text() == "bleibt"
+
+
+def until_building(api, job):
+    end = time.monotonic() + 10
+    while api.get(f"/api/jobs/{job}").json()["step"] != "Blöcke und Farben bauen":
+        assert time.monotonic() < end
+        time.sleep(0.01)
+
+
+def assert_stays_cancelled(api, job):
+    assert api.get(f"/api/jobs/{job}").json()["state"] == "cancelled"
+    assert api.get(f"/api/jobs/{job}/ship").status_code == 409
+    assert api.post(f"/api/jobs/{job}/export", json={"name": "a"}).status_code == 409
+
+
+def test_cancel_during_the_block_build(make, monkeypatch):
+    api = make()
+    build = jobs.build_ship
+    started, release, finished = threading.Event(), threading.Event(), threading.Event()
+
+    def slow(*args):
+        started.set()
+        assert release.wait(10)
+        try:
+            return build(*args)
+        finally:
+            finished.set()
+
+    monkeypatch.setattr(jobs, "build_ship", slow)
+    job = upload(api).json()["id"]
+    assert started.wait(10)
+
+    assert api.delete(f"/api/jobs/{job}").json()["state"] == "cancelled"
+    release.set()
+    assert finished.wait(10)
+    time.sleep(0.2)
+
+    assert_stays_cancelled(api, job)
+
+
+def test_a_cancelled_job_does_not_start_to_build(make, monkeypatch):
+    api = make()
+    built = []
+    monkeypatch.setattr(jobs, "build_ship", lambda *args: built.append(args))
+    with api.store._build_lock:
+        job = upload(api).json()["id"]
+        until_building(api, job)
+        api.delete(f"/api/jobs/{job}")
+    time.sleep(0.3)
+
+    assert built == []
+    assert_stays_cancelled(api, job)
+
+
+def test_the_ai_has_a_time_limit(make):
+    api = make("sleep", ai_timeout=1.5)
+    job = upload(api).json()["id"]
+    processes = pids(api, job)
+
+    status = finish(api, job)
+
+    assert status["state"] == "failed" and "zu lange" in status["message"]
+    gone(processes)
+    assert upload(api).status_code == 200
+
+
+def test_only_one_ai_run_across_processes(make, tmp_path):
+    first = make("sleep", jobs_dir=tmp_path / "jobs")
+    second = make("done", jobs_dir=tmp_path / "other")  # as "mise run ship" next to the app
+    job = upload(first).json()["id"]
+    processes = pids(first, job)
+
+    response = upload(second)
+    assert response.status_code == 409 and "mise run ship" in response.json()["detail"]
+    with pytest.raises(jobs.JobError, match="mise run ship"):
+        second.store.create(picture())
+
+    first.delete(f"/api/jobs/{job}")
+    gone(processes)
+    done_job(second)
+
+
+def test_a_dead_process_releases_the_lock(tmp_path):
+    path = tmp_path / "ai.lock"
+    holder = subprocess.Popen(
+        [sys.executable, "-c",
+         "import sys, time; from pathlib import Path; from avogen.app.jobs import _AiLock\n"
+         "lock = _AiLock(Path(sys.argv[1])); print(lock.acquire(), flush=True); time.sleep(60)",
+         str(path)], stdout=subprocess.PIPE, text=True)
+    try:
+        assert holder.stdout.readline().strip() == "True"
+        assert not jobs._AiLock(path).acquire()
+    finally:
+        subprocess.run(["taskkill", "/T", "/F", "/PID", str(holder.pid)], capture_output=True) \
+            if os.name == "nt" else holder.kill()
+        holder.wait()
+        holder.stdout.close()
+    lock = jobs._AiLock(path)
+    end = time.monotonic() + 5
+    while not lock.acquire():
+        assert time.monotonic() < end
+        time.sleep(0.05)
+    lock.release()
+
+
+def test_messages_name_no_local_paths(make, tmp_path, monkeypatch):
+    def broken(*args):
+        raise OSError(f"kaputt: {tmp_path}")
+
+    api = make("crash")
+    job = upload(api).json()["id"]
+    messages = [finish(api, job)["message"]]
+
+    api = make()
+    job = done_job(api)
+    with monkeypatch.context() as patch:
+        patch.setattr(jobs, "build_ship", broken)
+        messages.append(api.post(f"/api/jobs/{job}/build", json={}).json()["detail"])
+        messages.append(finish(api, upload(api).json()["id"])["message"])
+    with monkeypatch.context() as patch:
+        patch.setattr(jobs, "_Process", broken)
+        messages.append(upload(api).json()["detail"])
+
+    assert all(m and str(tmp_path) not in m and "kaputt" not in m for m in messages), messages
+    assert upload(api).status_code == 200  # the lock was released
