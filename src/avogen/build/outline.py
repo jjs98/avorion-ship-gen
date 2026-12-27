@@ -6,9 +6,11 @@ regions fill the plate without gaps or overlaps. Every slanted edge gets a right
 on each of its sides, the rest of a region is rectilinear and split into rectangles.
 """
 
+import math
 from dataclasses import dataclass
 
 import numpy as np
+from scipy.spatial import cKDTree
 
 from avogen.build import merge
 
@@ -17,7 +19,13 @@ _SNAP = 1.5
 # an edge whose run across an axis is below this share of its run along it is made straight
 _STRAIGHT = 0.09
 # slopes that span no more lattice units than this become steps
-_TINY = 2
+_TINY = 4
+# share of the tolerance that a slanted segment may miss its pixels by
+_SLOPE_FIT = 0.6
+# factor on the tolerance for borders between two colours
+_COLOUR_EPS = 2.0
+# edges compared with all others at once
+_ROWS = 256
 
 
 @dataclass
@@ -35,9 +43,13 @@ def decompose(labels: np.ndarray, pitch, eps: float, below: np.ndarray | None = 
     chains = _chains(np.pad(labels, 1, constant_values=-1))
     size = np.round(labels.shape / pitch)
     # small closed loops get less tolerance, so that a small box keeps its corners
-    limits = [
-        min(eps, max(1.5, 0.2 * np.ptp(nodes, axis=0).min())) if closed else eps
-        for nodes, _, _, closed in chains]
+    # borders between colours are less exact than the outline: more tolerance, calmer lines
+    limits = []
+    for nodes, first, second, closed in chains:
+        limit = eps * _COLOUR_EPS if first >= 0 and second >= 0 else eps
+        if closed:
+            limit = min(limit, max(1.5, 0.2 * np.ptp(nodes, axis=0).min()))
+        limits.append(limit)
     for attempt in range(4):
         lines = [
             _simplify(chain[0], chain[3], limit) for chain, limit in zip(chains, limits)]
@@ -112,7 +124,10 @@ def _rdp(points: np.ndarray, eps: float) -> np.ndarray:
         else:
             error = np.hypot(q[:, 0], q[:, 1])
         k = int(error.argmax())
-        if error[k] > eps:
+        # slopes must fit better than straight walls, or notches of a box become wedges
+        run = np.abs(d)
+        slanted = run.min() > _STRAIGHT * run.max()
+        if error[k] > (eps * _SLOPE_FIT if slanted else eps):
             k += a + 1
             keep[k] = True
             stack += [(a, k), (k, b)]
@@ -187,9 +202,8 @@ def _vector(chains, lines, pitch, below, size):
     segments = [(int(index[a]), int(index[b]), f, s) for a, b, f, s in segments]
     moved = unique.copy()
     if below is not None and len(below):
-        distance = np.hypot(*(unique[:, None] - below[None]).transpose(2, 0, 1))
-        nearest = distance.argmin(1)
-        close = distance[np.arange(len(unique)), nearest] <= _SNAP
+        distance, nearest = cKDTree(below).query(unique)
+        close = distance <= _SNAP
         moved[close] = below[nearest[close]]
     _straighten(moved, segments, below)
 
@@ -203,6 +217,7 @@ def _vector(chains, lines, pitch, below, size):
     for edge in [e for e in edges if _tiny(e)]:
         _step(edges, edge)
     _uncross(edges)
+    edges = _node(edges)
     failed = _cross(edges)
     if failed:
         return None, failed
@@ -221,11 +236,14 @@ def _vector(chains, lines, pitch, below, size):
         rects += [(low, high, label) for low, high in _rectangles(border)]
 
     shapes = []
-    for (n, label), (c, sign) in triangles.items():
+    for (n, label), (_, sign) in triangles.items():
         a, b = edges[n][:2]
         low = (min(a[0], b[0]), min(a[1], b[1]))
         high = (max(a[0], b[0]), max(a[1], b[1]))
         shapes.append((low, high, sign, label))
+    # crossing tests miss borders that touch or run along each other
+    if not _sound(edges, rects, shapes):
+        return None, list(range(len(chains)))
     vertices = np.unique(np.array([p for e in edges for p in e[:2]]), axis=0)
     return Shapes(rects, shapes, vertices), []
 
@@ -264,18 +282,106 @@ def _straighten(points: np.ndarray, segments, below) -> None:
             points[members, axis] = value
 
 
-def _cross(edges) -> list[int]:
-    """Chains of the edges that cross another one in its inner part."""
+def _crossing(edges) -> np.ndarray:
+    """Pairs (i, j) of edges that cross each other in their inner parts."""
     p = np.array([e[0] for e in edges], np.int64)
     q = np.array([e[1] for e in edges], np.int64)
     d = q - p
 
-    def side(point):
-        r = point[None, :] - p[:, None]
-        return np.sign(d[:, None, 0] * r[..., 1] - d[:, None, 1] * r[..., 0])
+    def splits(rows):
+        # whether the ends of j lie on both sides of each edge i of the rows
+        sides = []
+        for point in (p, q):
+            r = point[None, :] - p[rows, None]
+            sides.append(np.sign(d[rows, None, 0] * r[..., 1] - d[rows, None, 1] * r[..., 0]))
+        return sides[0] * sides[1] < 0
 
-    split = side(p) * side(q) < 0  # [i, j]: the ends of j lie on both sides of i
-    return sorted({edges[i][4] for i in np.flatnonzero((split & split.T).any(1))})
+    def split_by(rows):
+        # whether the ends of each edge i of the rows lie on both sides of j
+        sides = []
+        for point in (p, q):
+            r = point[rows, None] - p[None, :]
+            sides.append(np.sign(d[None, :, 0] * r[..., 1] - d[None, :, 1] * r[..., 0]))
+        return sides[0] * sides[1] < 0
+
+    # in blocks of rows: all pairs at once take much memory with thousands of edges
+    found = [np.empty((0, 2), int)]
+    for first in range(0, len(edges), _ROWS):
+        rows = np.arange(first, min(first + _ROWS, len(edges)))
+        both = np.argwhere(splits(rows) & split_by(rows))
+        found.append(both + (first, 0))
+    return np.concatenate(found)
+
+
+def _cross(edges) -> list[int]:
+    """Chains of the edges that cross another one in its inner part."""
+    return sorted({edges[i][4] for i in np.unique(_crossing(edges)[:, 0])})
+
+
+def _merged_intervals(intervals) -> list | None:
+    """Sorted union of intervals that may touch; None if two of them overlap."""
+    result: list = []
+    for low, high in sorted(i for i in intervals if i[1] - i[0] > 1e-9):
+        if result and low < result[-1][1] - 1e-9:
+            return None
+        if result and low <= result[-1][1] + 1e-9:
+            result[-1] = (result[-1][0], high)
+        else:
+            result.append((low, high))
+    return result
+
+
+def _sound(edges, rects, triangles) -> bool:
+    """Whether the pieces of every label fill exactly the polygon that its edges enclose,
+    and no two pieces overlap.
+
+    Compared along two vertical lines in every slab between neighbouring x coordinates: inside
+    a slab all borders are straight and must not cross.
+    """
+    segments = np.array([(*a, *b) for a, b, *_ in edges], float).reshape(-1, 4)
+    sides = [(first, second) for _, _, first, second, *_ in edges]
+    labels = sorted({l for pair in sides for l in pair if l >= 0})
+    boxes = np.array([(*low, *high) for low, high, _ in rects], float).reshape(-1, 4)
+    corners = np.array([(*low, *high, *sign) for low, high, sign, _ in triangles], float)
+    corners = corners.reshape(-1, 6)
+    xs = np.unique(np.concatenate(
+        [segments[:, 0], segments[:, 2], boxes[:, 0], boxes[:, 2], corners[:, 0], corners[:, 2]]))
+    x0, y0, x1, y1 = segments.T
+
+    for left, right in zip(xs, xs[1:]):
+        for x in (left + (right - left) / 3, right - (right - left) / 3):
+            spanning = np.flatnonzero((np.minimum(x0, x1) < x) & (x < np.maximum(x0, x1)))
+            heights = y0[spanning] + (x - x0[spanning]) / (x1[spanning] - x0[spanning]) * (
+                y1[spanning] - y0[spanning])
+            crossed = sorted(zip(heights.tolist(), spanning.tolist()))
+
+            pieces = [
+                (label, (box[1], box[3]))
+                for box, (_, _, label) in zip(boxes, rects) if box[0] < x < box[2]]
+            for (ax, ay, bx, by, su, sv), (*_, label) in zip(corners, triangles):
+                if ax < x < bx:
+                    # share of the height left of the side that carries the right angle
+                    share = (x - ax) / (bx - ax)
+                    length = (by - ay) * (1 - share if su > 0 else share)
+                    pieces.append(
+                        (label, (ay, ay + length) if sv > 0 else (by - length, by)))
+
+            everything = _merged_intervals([i for _, i in pieces])
+            for label in [*labels, None]:  # None: the outline of the plate
+                if label is None:
+                    border = [h for h, n in crossed if (sides[n][0] < 0) != (sides[n][1] < 0)]
+                    mine = everything
+                else:
+                    border = [h for h, n in crossed
+                              if (sides[n][0] == label) != (sides[n][1] == label)]
+                    mine = _merged_intervals([i for l, i in pieces if l == label])
+                if len(border) % 2 or mine is None:
+                    return False
+                wanted = _merged_intervals(zip(border[::2], border[1::2]))
+                if wanted is None or len(wanted) != len(mine) or any(
+                        abs(u - v) > 1e-6 for a, b in zip(wanted, mine) for u, v in zip(a, b)):
+                    return False
+    return True
 
 
 def _inside(point, border: np.ndarray) -> bool:
@@ -352,9 +458,10 @@ def _triangles(edges):
                 found[n, label] = c, sign
         if not bad:
             return edges, found, []
+        failed = sorted({edges[n][4] for n in bad})
         for edge in [edges[n] for n in sorted(bad)]:
             _split(edges, edge)
-    return edges, {}, sorted({edges[n][4] for n in bad})
+    return edges, {}, failed
 
 
 def _split(edges: list, edge) -> None:
@@ -380,23 +487,44 @@ def _split(edges: list, edge) -> None:
 def _uncross(edges: list) -> None:
     """Where two edges cross, lead the longer one through the nearer end of the other one."""
     for _ in range(20):
-        p = np.array([e[0] for e in edges])
-        q = np.array([e[1] for e in edges])
-        d = q - p
-
-        def side(point):
-            r = point[None, :] - p[:, None]
-            return np.sign(d[:, None, 0] * r[..., 1] - d[:, None, 1] * r[..., 0])
-
-        split = side(p) * side(q) < 0
-        pairs = np.argwhere(split & split.T)
+        pairs = _crossing(edges)
         if not len(pairs):
             return
-        long, short = sorted(pairs[0], key=lambda n: -float(np.hypot(*d[n])))
+
+        def length(n):
+            return math.dist(*edges[n][:2])
+
+        long, short = sorted(pairs[0].tolist(), key=lambda n: -length(n))
         a, b = edges[long][:2]
         m = min(edges[short][:2], key=lambda e: abs(
-            float(d[long][0] * (e[1] - a[1]) - d[long][1] * (e[0] - a[0]))))
+            (b[0] - a[0]) * (e[1] - a[1]) - (b[1] - a[1]) * (e[0] - a[0])))
         edges[long:long + 1] = [(a, m, *edges[long][2:]), (m, b, *edges[long][2:])]
+
+
+def _node(edges: list) -> list:
+    """Split the edges at vertices that lie on them; edges that then coincide become one.
+
+    Borders that were rounded onto each other leave a region without width between them.
+    """
+    points = np.unique(np.array([p for e in edges for p in e[:2]]), axis=0)
+    together: dict = {}
+    for a, b, first, second, chain in edges:
+        r = points - a
+        dx, dy = b[0] - a[0], b[1] - a[1]
+        along = r[:, 0] * dx + r[:, 1] * dy
+        on = (r[:, 0] * dy == r[:, 1] * dx) & (along > 0) & (along < dx * dx + dy * dy)
+        inner = points[on][np.argsort(along[on])]
+        path = [a, *map(tuple, inner.tolist()), b]
+        for p, q in zip(path, path[1:]):
+            # a label has this edge on its border if it is on an odd number of sides
+            labels = {first} ^ {second}
+            entry = together.setdefault(frozenset((p, q)), [p, q, set(), chain])
+            entry[2] ^= labels
+    result = []
+    for p, q, labels, chain in together.values():
+        pairs = sorted(labels)
+        result += [(p, q, *pairs[i:i + 2], chain) for i in range(0, len(pairs), 2)]
+    return result
 
 
 def _tiny(edge) -> bool:
@@ -407,7 +535,17 @@ def _tiny(edge) -> bool:
 def _step(edges: list, edge) -> None:
     a, b = edge[:2]
     at = edges.index(edge)
-    for m in ((a[0], b[1]), (b[0], a[1])):
+
+    def straight_on(m):
+        # how many neighbouring edges the step continues without a corner
+        count = 0
+        for end, other in ((a, b), (b, a)):
+            axis = 0 if m[0] == end[0] else 1
+            count += any(
+                e is not edge and end in e[:2] and e[0][axis] == e[1][axis] for e in edges)
+        return count
+
+    for m in sorted(((a[0], b[1]), (b[0], a[1])), key=straight_on, reverse=True):
         halves = [(a, m, *edge[2:]), (m, b, *edge[2:])]
         if not _cross_with(halves, edges[:at] + edges[at + 1:]):
             edges[at:at + 1] = halves

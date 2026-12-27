@@ -4,11 +4,14 @@ import numpy as np
 import pytest
 import trimesh
 from PIL import Image
+from scipy import ndimage
 
 from avogen.blockshapes import block_vertices, shape_of
 from avogen.build import colors as coloring
+from avogen.build import merge, outline, plates, solver
 from avogen.build.camera import Camera
-from avogen.build.hull import MAX_BLOCKS, HullOptions, build_ship, check_ship
+from avogen.build.hull import GLOW_TYPES, MAX_BLOCKS, HullOptions, build_ship, check_ship
+from avogen.shipfile import Block
 
 LENGTH = 30.0
 
@@ -197,7 +200,7 @@ def rugged():
 
 @pytest.mark.parametrize("detail", [300, 800, 1500])
 def test_detail_controls_the_block_count(detail):
-    result = build(rugged(), detail=detail, resolution=192)
+    result = build(rugged(), detail=detail, resolution=256)
     assert len(result.ship.blocks) == pytest.approx(detail, rel=0.2)
 
 
@@ -209,3 +212,130 @@ def test_the_block_limit_holds():
 def test_the_same_mesh_gives_the_same_ship():
     first, second = (build(rugged(), detail=500, symmetry="auto").ship for _ in range(2))
     assert first == second
+
+
+def random_labels(seed, size=48):
+    """Ragged regions of three colours: borders that meet, touch and collapse."""
+    rng = np.random.default_rng(seed)
+    first, second = (ndimage.gaussian_filter(rng.standard_normal((size, size)), 2)
+                     for _ in range(2))
+    return np.where(first > 0, (second > 0.02).astype(int) + 2 * (second < -0.02), -1)
+
+
+def piece_polygons(shapes):
+    """(label, corners counter-clockwise) of all pieces of one plate."""
+    result = []
+    for (x0, y0), (x1, y1), label in shapes.rects:
+        result.append((label, [(x0, y0), (x1, y0), (x1, y1), (x0, y1)]))
+    for (x0, y0), (x1, y1), (su, sv), label in shapes.triangles:
+        missing = (x1 if su > 0 else x0, y1 if sv > 0 else y0)
+        corners = [(x0, y0), (x1, y0), (x1, y1), (x0, y1)]
+        result.append((label, [c for c in corners if c != missing]))
+    return result
+
+
+def overlapping(shapes):
+    pieces = piece_polygons(shapes)
+    return sum(
+        merge.common_area(a, b) > 1e-6
+        for i, (_, a) in enumerate(pieces) for _, b in pieces[i + 1:])
+
+
+def test_colour_borders_that_touch_never_overlap():
+    for seed in range(20):
+        shapes = outline.decompose(random_labels(seed), (3, 3), 3.3)
+        assert shapes.rects and overlapping(shapes) == 0, seed
+
+
+def test_the_fallback_to_cells_fills_every_label():
+    labels = random_labels(3)
+    shapes = outline._cells(labels, np.array((3.0, 3.0)))
+    assert not shapes.triangles and overlapping(shapes) == 0
+    assert {label for *_, label in shapes.rects} == {0, 1, 2}
+    area = sum((x1 - x0) * (y1 - y0) for (x0, y0), (x1, y1), _ in shapes.rects)
+    assert area * 9 == pytest.approx((labels >= 0).sum(), rel=0.15)
+
+
+def test_many_separate_parts_are_all_connected():
+    # 125 cubes, each above the crumb limit
+    cubes = join(*(
+        box((1, 1, 1), (2 * x, 2 * y, 2 * z))
+        for x in range(5) for y in range(5) for z in range(5)))
+    ship = build(cubes, layers="vertical", resolution=192, detail=1500).ship
+    low, high = bounds(ship)
+    assert high - low == pytest.approx(LENGTH, rel=0.05)
+
+
+def noisy():
+    mesh = trimesh.creation.icosphere(subdivisions=4)
+    mesh.vertices *= 1 + np.random.default_rng(0).uniform(-0.04, 0.04, (len(mesh.vertices), 1))
+    mesh.apply_scale((3, 2, 4))
+    return mesh
+
+
+def painted(mesh, colours, paint):
+    """An analysis of the image that sees the whole surface, coloured by paint(points)."""
+    points, faces = trimesh.sample.sample_surface(mesh, 40_000, seed=0)
+    points = np.asarray(points)
+    return coloring.ImageColors(
+        points, mesh.face_normals[faces], paint(points), colours,
+        Camera(0.0, 0.0, 0.0, 1.0), (), ())
+
+
+def volume(ship):
+    return sum(np.prod(b.size) * (0.5 if shape_of(b.type) == "Edge" else 1) for b in ship.blocks)
+
+
+THREE = [(200, 200, 200), (200, 0, 0), (0, 0, 200)]
+
+
+@pytest.mark.parametrize("layers", ["vertical", "sideways", "lengthwise"])
+def test_three_colours_on_a_noisy_shape_leave_no_gap_or_overlap(layers):
+    mesh = noisy()
+    analysis = painted(mesh, THREE, lambda p: np.digitize(p[:, 2] + 0.4 * p[:, 0], (-1, 1.5)))
+    image = Image.new("RGBA", (8, 8))
+    # build checks that no two blocks overlap
+    colored = build(mesh, image, analysis, layers=layers, detail=300).ship
+    plain = build(mesh, layers=layers, detail=300).ship
+    assert len({b.color for b in colored.blocks}) == 3
+    assert volume(colored) == pytest.approx(volume(plain), rel=0.06)
+
+
+def test_glowing_colour_becomes_glowing_blocks():
+    mesh = box((4, 1, 8))
+    analysis = painted(mesh, [(60, 60, 60), (0, 255, 255)], lambda p: (p[:, 2] > 2).astype(int))
+    analysis.glow = (1,)
+    ship = build(mesh, Image.new("RGBA", (8, 8)), analysis, layers="vertical").ship
+    glowing = [b for b in ship.blocks if b.type in GLOW_TYPES.values()]
+    assert glowing and len(glowing) < len(ship.blocks)
+    assert {b.color for b in glowing} == {"ff00ffff"}
+
+
+def test_colours_are_mirrored_on_a_symmetric_ship():
+    mesh = box((4, 1, 8))
+    # seen on one side only
+    analysis = painted(
+        mesh, [(200, 200, 200), (200, 0, 0)], lambda p: ((p[:, 0] > 0.8) & (p[:, 2] > 0)).astype(int))
+    result = build(mesh, Image.new("RGBA", (8, 8)), analysis, symmetry="on", layers="vertical")
+    assert len({b.color for b in result.ship.blocks}) == 2
+    assert mirrored_corners(result.ship, 1) == mirrored_corners(result.ship, -1)
+
+
+def test_colours_that_need_too_many_blocks_give_one_colour_and_a_note():
+    mesh = box((4, 1, 8))
+    # large squares of a checkerboard: at least 32 blocks
+    analysis = painted(
+        mesh, [(200, 200, 200), (200, 0, 0)],
+        lambda p: ((np.floor(p[:, 0]) + np.floor(p[:, 2])) % 2).astype(int))
+    result = build(mesh, Image.new("RGBA", (8, 8)), analysis, detail=1, layers="vertical")
+    assert len(result.ship.blocks) == 1 and len({b.color for b in result.ship.blocks}) == 1
+    assert any("einfarbig" in note for note in result.notes)
+
+
+@pytest.mark.parametrize("axis", [0, 1, 2])
+def test_wedges_on_the_lattice_match_their_blocks(axis):
+    for signs in ((1, 1), (1, -1), (-1, 1), (-1, -1)):
+        piece = ((0, 0, 0), (2, 3, 4), (axis, *signs), 0)
+        look, up = plates._orientations()[piece[2]]
+        block = Block(0, -1, (0, 0, 0), (2, 3, 4), solver.HULL_TYPES["Edge"], 0, look, up, "")
+        assert sorted(plates._vertices(piece)) == sorted(block_vertices(block))
