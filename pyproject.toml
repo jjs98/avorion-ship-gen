@@ -7,6 +7,35 @@ dependencies = []
 
 [dependency-groups]
 dev = ["pytest"]
+ai = [
+    "torch==2.6.0",
+    "torchvision==0.21.0",
+    "diffusers==0.33.1",
+    "transformers==4.51.3",
+    "huggingface_hub==0.30.2",
+    "peft==0.15.2",
+    # TripoSG pins numpy==1.22.3; newer packages need a later release.
+    "numpy>=1.26,<2",
+    "einops",
+    "opencv-python",
+    "trimesh",
+    "omegaconf",
+    "scikit-image",
+    "jaxtyping",
+    "typeguard",
+    "pymeshlab",
+    "timm",
+    "kornia",
+]
+
+[tool.uv.sources]
+torch = { index = "pytorch-cu124" }
+torchvision = { index = "pytorch-cu124" }
+
+[[tool.uv.index]]
+name = "pytorch-cu124"
+url = "https://download.pytorch.org/whl/cu124"
+explicit = true
 
 [build-system]
 requires = ["uv_build>=0.14.0,<0.15"]
@@ -14,4 +43,7 @@ build-backend = "uv_build"
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-markers = ["game: startet den echten AvorionServer"]
+markers = [
+    "game: startet den echten AvorionServer",
+    "ai: braucht GPU, TripoSG und die Abhängigkeitsgruppe ai",
+]

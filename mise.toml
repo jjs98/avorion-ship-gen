@@ -2,13 +2,28 @@
 python = "3.10"
 uv = "0.14.0"
 
+[env]
+HF_HUB_DISABLE_TELEMETRY = "1"
+
 [tasks.setup]
 description = "Python-Umgebung einrichten"
-run = "uv sync"
+# --inexact: a plain sync would uninstall the packages of the group "ai".
+run = "uv sync --inexact"
+
+[tasks.setup-ai]
+description = "KI-Umgebung einrichten (Pakete, TripoSG-Code, Modelle)"
+run = [
+  "uv sync --inexact --group ai",
+  "uv run --group ai python -m avogen.shape.setup",
+]
+
+[tasks.test-ai]
+description = "Tests mit GPU und KI-Paketen ausführen"
+run = "uv run --group ai pytest -q -m ai"
 
 [tasks.test]
 description = "Tests ausführen"
-run = "uv run pytest -q -m \"not game\""
+run = "uv run pytest -q -m \"not game and not ai\""
 
 [tasks.test-game]
 description = "Tests mit dem echten Avorion-Server ausführen"
