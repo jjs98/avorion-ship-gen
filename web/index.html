@@ -1,0 +1,68 @@
+<!doctype html>
+<html lang="de">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <link rel="icon" href="data:,">
+  <title>Schiffsansicht</title>
+</head>
+<body>
+  <aside class="list" aria-label="Schiffe">
+    <h1>Schiffe</h1>
+    <input id="search" type="search" placeholder="Suchen" aria-label="Schiff suchen">
+    <p id="list-note" class="note" role="status"></p>
+    <ul id="ships"></ul>
+    <button type="button" id="reload">Liste neu laden</button>
+  </aside>
+
+  <main>
+    <div class="toolbar">
+      <div class="group" role="group" aria-label="Darstellung" id="views">
+        <button type="button" data-view="hull" aria-pressed="true">Hülle</button>
+        <button type="button" data-view="interior" aria-pressed="false">Innenleben</button>
+        <button type="button" data-view="types" aria-pressed="false">Blocktypen</button>
+        <button type="button" data-view="section" aria-pressed="false">Schnitt</button>
+      </div>
+      <div class="group" role="group" aria-label="Blickrichtung" id="directions">
+        <button type="button" data-direction="front">Vorn</button>
+        <button type="button" data-direction="side">Seite</button>
+        <button type="button" data-direction="top">Oben</button>
+        <button type="button" data-direction="default">Ansicht zurücksetzen</button>
+      </div>
+      <label><input type="checkbox" id="edges" checked> Kantenlinien</label>
+      <div class="section" id="section" hidden>
+        <div class="group" role="group" aria-label="Schnittachse" id="axes">
+          <button type="button" data-axis="0" aria-pressed="false">x</button>
+          <button type="button" data-axis="1" aria-pressed="false">y</button>
+          <button type="button" data-axis="2" aria-pressed="true">z</button>
+        </div>
+        <input type="range" id="cut" min="0" max="1000" value="500" aria-label="Lage der Schnittebene">
+      </div>
+    </div>
+    <div class="stage">
+      <canvas id="scene" tabindex="0"
+        aria-label="3D-Ansicht. Pfeiltasten drehen, Plus und Minus zoomen, Eingabe wählt den Block in der Mitte, Escape hebt die Wahl auf."></canvas>
+      <p id="message" class="message" role="status"></p>
+    </div>
+    <p class="hint">Ziehen dreht, rechte Maustaste verschiebt, Mausrad zoomt. Klick wählt einen Block.</p>
+  </main>
+
+  <aside class="info" aria-label="Auskunft">
+    <section id="ship-info" hidden>
+      <h2 id="ship-name"></h2>
+      <dl id="ship-facts"></dl>
+    </section>
+    <section id="block-info" aria-live="polite" hidden>
+      <h2>Block</h2>
+      <p id="block-none" class="note">Kein Block gewählt.</p>
+      <dl id="block-facts"></dl>
+    </section>
+    <section id="legend-box" hidden>
+      <h2>Blockgruppen</h2>
+      <ul id="legend"></ul>
+    </section>
+  </aside>
+
+  <script type="module" src="/src/main.ts"></script>
+</body>
+</html>

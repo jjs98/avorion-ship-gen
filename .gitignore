@@ -3,3 +3,5 @@
 __pycache__/
 .pytest_cache/
 .superpowers/
+web/node_modules/
+web/dist/

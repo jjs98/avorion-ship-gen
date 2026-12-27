@@ -1,14 +1,15 @@
 [tools]
 python = "3.10"
 uv = "0.14.0"
+node = "26"
 
 [env]
 HF_HUB_DISABLE_TELEMETRY = "1"
 
 [tasks.setup]
-description = "Python-Umgebung einrichten"
+description = "Python- und Web-Umgebung einrichten"
 # --inexact: a plain sync would uninstall the packages of the group "ai".
-run = "uv sync --inexact"
+run = ["uv sync --inexact", "npm ci --prefix web"]
 
 [tasks.setup-ai]
 description = "KI-Umgebung einrichten (Pakete, TripoSG-Code, Modelle, three.js)"
@@ -39,7 +40,17 @@ run = "uv run python -m avogen.calibration.shapes"
 
 [tasks.app]
 description = "Schiffe auf http://127.0.0.1:8770/ ansehen"
-run = "uv run python -m avogen.app.server"
+# builds the web page first if it has not been built yet
+run = ["test -f web/dist/index.html || npm run build --prefix web", "uv run python -m avogen.app.server"]
+run_windows = ["if not exist web\\dist\\index.html npm run build --prefix web", "uv run python -m avogen.app.server"]
+
+[tasks.web-build]
+description = "Oberfläche nach web/dist bauen (mit Typprüfung)"
+run = "npm run build --prefix web"
+
+[tasks.web-test]
+description = "Tests der Oberfläche ausführen"
+run = "npm test --prefix web"
 
 [tasks.shapes]
 description = "3D-Formen aus den Bildern in .work/images erzeugen"
