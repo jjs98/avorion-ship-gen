@@ -1,0 +1,75 @@
+import sys
+from types import SimpleNamespace
+
+import pytest
+
+from avogen.shape import setup
+
+REPO_FILES = {"config.json": 2, "vae/model.safetensors": 10}
+
+
+@pytest.fixture
+def target(tmp_path, monkeypatch):
+    monkeypatch.setattr(setup, "MODELS_DIR", tmp_path)
+    monkeypatch.setattr(setup, "MODELS", {"Model": ("org/model", "rev2")})
+    return tmp_path / "Model"
+
+
+def fake_hub(monkeypatch, downloaded, reachable=True):
+    """Replace huggingface_hub; the download writes `downloaded` and returns normally."""
+    calls = []
+
+    def snapshot_download(repo_id, revision, local_dir):
+        calls.append("download")
+        for name, size in downloaded.items():
+            path = local_dir / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(b"x" * size)
+        return str(local_dir)
+
+    class HfApi:
+        def repo_info(self, repo_id, revision, files_metadata):
+            calls.append("repo_info")
+            if not reachable:
+                raise ConnectionError("offline")
+            siblings = [SimpleNamespace(rfilename=n, size=s) for n, s in REPO_FILES.items()]
+            return SimpleNamespace(siblings=siblings)
+
+    hub = SimpleNamespace(HfApi=HfApi, snapshot_download=snapshot_download)
+    monkeypatch.setitem(sys.modules, "huggingface_hub", hub)
+    return calls
+
+
+@pytest.mark.parametrize(
+    "downloaded",
+    [{"config.json": 2}, {"config.json": 2, "vae/model.safetensors": 4}],
+    ids=["missing", "too short"],
+)
+def test_incomplete_download_writes_no_marker(target, monkeypatch, downloaded):
+    target.mkdir()
+    (target / setup.MARKER).write_text("rev1", encoding="utf-8")
+    fake_hub(monkeypatch, downloaded)
+
+    with pytest.raises(setup.SetupError, match="unvollständig.*vae/model.safetensors"):
+        setup.fetch_models()
+
+    assert not (target / setup.MARKER).exists()
+
+
+def test_unreachable_hub_writes_no_marker(target, monkeypatch):
+    fake_hub(monkeypatch, REPO_FILES, reachable=False)
+
+    with pytest.raises(setup.SetupError, match="Model"):
+        setup.fetch_models()
+
+    assert not (target / setup.MARKER).exists()
+
+
+def test_complete_download_is_marked_and_then_skipped(target, monkeypatch):
+    calls = fake_hub(monkeypatch, REPO_FILES)
+    setup.fetch_models()
+    assert (target / setup.MARKER).read_text(encoding="utf-8") == "rev2"
+
+    calls.clear()
+    setup.fetch_models()
+    assert calls == []

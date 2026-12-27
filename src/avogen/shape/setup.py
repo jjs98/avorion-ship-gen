@@ -1,6 +1,7 @@
 """Fetch the TripoSG code and the model weights at fixed revisions."""
 
 import subprocess
+import sys
 from pathlib import Path
 
 REPO_DIR = Path(__file__).resolve().parents[3]
@@ -17,6 +18,10 @@ MODELS = {
 }
 # Written after a finished download, so that a complete model is not checked again.
 MARKER = ".revision"
+
+
+class SetupError(RuntimeError):
+    """A model could not be downloaded completely."""
 
 
 def _git(*args: str) -> None:
@@ -47,6 +52,19 @@ def fetch_code() -> None:
     _git("checkout", "--quiet", "--detach", "FETCH_HEAD")
 
 
+def _incomplete_files(target: Path, repo_id: str, revision: str) -> list[str]:
+    """Return the files of the repo that are missing or have the wrong size."""
+    from huggingface_hub import HfApi
+
+    info = HfApi().repo_info(repo_id, revision=revision, files_metadata=True)
+    return [
+        file.rfilename
+        for file in info.siblings
+        if not (target / file.rfilename).is_file()
+        or (target / file.rfilename).stat().st_size != file.size
+    ]
+
+
 def fetch_models() -> None:
     """Download the models that are missing or incomplete."""
     # Only available with the dependency group "ai".
@@ -59,10 +77,28 @@ def fetch_models() -> None:
             print(f"Modell {name} ist vorhanden.")
             continue
         print(f"Lade Modell {name} ...")
-        snapshot_download(repo_id, revision=revision, local_dir=target)
+        marker.unlink(missing_ok=True)
+        # With local_dir, snapshot_download only warns if the Hub is unreachable
+        # and returns a partial folder, so the files are checked afterwards.
+        try:
+            snapshot_download(repo_id, revision=revision, local_dir=target)
+            incomplete = _incomplete_files(target, repo_id, revision)
+        except OSError as error:
+            raise SetupError(
+                f"Modell {name} konnte nicht geladen oder geprüft werden. "
+                f"Internetverbindung prüfen und erneut starten. ({error})"
+            ) from error
+        if incomplete:
+            raise SetupError(
+                f"Modell {name} ist unvollständig, es fehlen oder sind zu kurz: "
+                f"{', '.join(incomplete)}. Internetverbindung prüfen und erneut starten."
+            )
         marker.write_text(revision, encoding="utf-8")
 
 
 if __name__ == "__main__":
-    fetch_code()
-    fetch_models()
+    try:
+        fetch_code()
+        fetch_models()
+    except SetupError as error:
+        sys.exit(str(error))
