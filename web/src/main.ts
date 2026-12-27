@@ -19,13 +19,17 @@ const flags = { glow: "glow", flip_front: "flip-front", flip_up: "flip-up" } as 
 const number = new Intl.NumberFormat("de-DE", { maximumFractionDigits: 2 });
 const dimensions = (size: number[]) => size.map((v) => number.format(v)).join(" × ");
 
-const hidden = new Set<string>();
-const display: Display = { view: "hull", edges: true, hidden, axis: 2, cut: 0.5 };
-
 type Tab = "create" | "library";
+
+// hidden block groups per tab, and the ship they were chosen for
+const hiddenGroups: Record<Tab, Set<string>> = { create: new Set(), library: new Set() };
+const hiddenFor: Partial<Record<Tab, string>> = {};
+const display: Display = { view: "hull", edges: true, hidden: hiddenGroups.create, axis: 2, cut: 0.5 };
 
 let list: ShipList | undefined;
 let catalog: Catalog | undefined;
+let catalogRequest: Promise<Catalog> | undefined;
+let catalogError: string | undefined;
 let tab: Tab = "create";
 let libraryShip: Ship | undefined;
 let libraryMessage = "";
@@ -55,6 +59,29 @@ function write(id: string, text: string): void {
 }
 
 const shownShip = () => (tab === "create" ? generator.state.ship : libraryShip);
+
+/** One request for all; after a failure the error stays until retryCatalog. */
+function loadCatalog(): Promise<Catalog> {
+  if (!catalogRequest) {
+    catalogRequest = getCatalog().then((loaded) => (catalog = loaded), (error: Error) => {
+      catalogError = error.message;
+      throw error;
+    });
+    // whoever asked first: redraw with the ship or with the error
+    const redraw = () => {
+      drawPanel();
+      drawStage();
+    };
+    void catalogRequest.then(redraw, redraw);
+  }
+  return catalogRequest;
+}
+
+// only on an action of the user
+function retryCatalog(): void {
+  if (!catalogError) return;
+  catalogRequest = catalogError = undefined;
+}
 
 try {
   viewer = new Viewer(element<HTMLCanvasElement>("scene"), showBlock);
@@ -122,6 +149,7 @@ function showLegend(): void {
   const blocks = shownShip()?.blocks ?? [];
   element("legend-box").hidden = display.view === "hull" || !blocks.length;
   if (!catalog) return;
+  const hidden = hiddenGroups[tab];
   const counts = new Map<string, number>();
   for (const block of blocks) {
     const group = groupOf(typeInfo(block.type, catalog).group).id;
@@ -155,7 +183,7 @@ function showLegend(): void {
 function stageMessage(): string {
   if (!viewer) return "Der Browser kann keine 3D-Grafik (WebGL) darstellen.";
   const ship = shownShip();
-  if (ship && !catalog) return "Die Blockdaten werden geladen …";
+  if (ship && !catalog) return catalogError ?? "Die Blockdaten werden geladen …";
   if (ship) return ship.blocks.length ? "" : "Das Schiff hat keine Blöcke.";
   if (tab === "library") return libraryMessage;
   const { phase, building } = generator.state;
@@ -170,18 +198,17 @@ function drawStage(): void {
   const key = (tab === "create" ? state.shipJob : current) ?? "";
   write("rebuilding", tab === "create" && state.building && ship ? "Wird neu gebaut …" : "");
 
-  if (ship && !catalog) {
-    void getCatalog().then((loaded) => {
-      catalog = loaded;
-      drawStage();
-    }, (error: Error) => write("message", error.message));
-  }
+  // a failure is shown by stageMessage
+  if (ship && !catalog) loadCatalog().catch(() => {});
   const next = ship && catalog ? { tab, ship, key } : undefined;
   if (next?.ship !== drawn?.ship || next?.tab !== drawn?.tab) {
     const pose = viewer?.pose();
     if (drawn && pose) poses[drawn.tab] = { key: drawn.key, pose };
     drawn = next;
     if (next) {
+      if (hiddenFor[next.tab] !== next.key) hiddenGroups[next.tab].clear();
+      hiddenFor[next.tab] = next.key;
+      display.hidden = hiddenGroups[next.tab];
       // the same ship keeps its camera, a new one is framed
       const kept = poses[next.tab];
       viewer?.setShip(next.ship.blocks, catalog!, display, kept?.key === next.key ? kept.pose : undefined);
@@ -204,7 +231,7 @@ function drawStage(): void {
 }
 
 async function openShip(name: string): Promise<void> {
-  if (name !== current) hidden.clear();
+  retryCatalog();
   current = name;
   request.abort(); // a late answer for another ship must not win
   const own = (request = new AbortController());
@@ -213,7 +240,7 @@ async function openShip(name: string): Promise<void> {
   drawStage();
   delete poses.library; // a picked ship is framed again
   try {
-    catalog ??= await getCatalog();
+    await loadCatalog();
     const loaded = await getShip(name, own.signal);
     if (own.signal.aborted) return;
     libraryShip = loaded;
@@ -226,8 +253,9 @@ async function openShip(name: string): Promise<void> {
 
 async function loadList(): Promise<void> {
   element("list-note").textContent = "Liste wird geladen …";
+  retryCatalog();
   try {
-    catalog ??= await getCatalog();
+    await loadCatalog();
     list = await getShips();
     showList();
     // once a ship was picked, the message is not the list's to change
@@ -275,6 +303,7 @@ function drawPanel(): void {
   const state = generator.state;
   const { phase, settings, ship } = state;
   const working = phase === "uploading" || phase === "running";
+  const focused = document.activeElement as HTMLElement | null;
 
   showPreview(state);
   write("file-name", state.file?.name ?? (state.fileName ? `Auftrag: ${state.fileName}` : ""));
@@ -316,19 +345,37 @@ function drawPanel(): void {
   element("rebuild").hidden = !state.buildError;
 
   if (exportName.value !== state.exportName) exportName.value = state.exportName;
-  element<HTMLButtonElement>("export").disabled = !canExport(state);
+  // nothing is exported that cannot be looked at
+  element<HTMLButtonElement>("export").disabled = !canExport(state) || !catalog || !viewer;
   write("exported", state.exporting
     ? "Wird exportiert …"
     : state.exported
       ? `Gespeichert als „${state.exported}“. Im Spiel im Baumodus unter den gespeicherten Schiffen zu finden.`
       : "");
   write("export-error", state.exportError ?? "");
+  keepFocus(focused);
+}
+
+// where the keyboard focus goes when its button is hidden or disabled
+const NEIGHBOURS: Record<string, string[]> = {
+  generate: ["cancel", "choose"],
+  cancel: ["generate", "choose"],
+  reconnect: ["cancel", "generate", "choose"],
+  rebuild: ["detail", "choose"],
+  export: ["export-name", "choose"],
+};
+
+function keepFocus(focused: HTMLElement | null): void {
+  const usable = (target: HTMLElement) => !target.matches(":disabled") && !target.closest("[hidden]");
+  if (!focused || !(focused.id in NEIGHBOURS) || usable(focused)) return;
+  NEIGHBOURS[focused.id].map((id) => element(id)).find(usable)?.focus({ preventScroll: true });
 }
 
 const tabButtons = [...element("tabs").querySelectorAll("button")];
 
 function selectTab(button: HTMLButtonElement): void {
   tab = button.dataset.tab as Tab;
+  retryCatalog();
   for (const other of tabButtons) {
     other.setAttribute("aria-selected", String(other === button));
     other.tabIndex = other === button ? 0 : -1;
@@ -417,9 +464,8 @@ window.addEventListener("drop", (event) => {
 });
 
 element("generate").addEventListener("click", () => {
-  hidden.clear();
+  retryCatalog();
   void generator.start();
-  element("cancel").focus(); // the pressed button is disabled now
 });
 element("cancel").addEventListener("click", () => void generator.cancel());
 element("reconnect").addEventListener("click", () => generator.reconnect());

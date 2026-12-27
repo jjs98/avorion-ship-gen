@@ -24,7 +24,7 @@ body {
 h1, h2 { margin: 0 0 8px; font-size: 15px; font-weight: 600; overflow-wrap: anywhere; }
 ul { margin: 0; padding: 0; list-style: none; }
 
-aside { display: flex; flex-direction: column; gap: 10px; padding: 12px; background: var(--panel); min-width: 0; }
+aside { position: relative; display: flex; flex-direction: column; gap: 10px; padding: 12px; background: var(--panel); min-width: 0; }
 main { display: flex; flex-direction: column; min-width: 0; height: 80vh; }
 
 @media (min-width: 900px) {
@@ -67,7 +67,7 @@ button.primary:not(:disabled) { border-color: var(--accent); background: var(--a
 .panel { display: flex; flex-direction: column; gap: 10px; flex: 1 0 auto; }
 #panel-library { flex: 1; min-height: 0; }
 .panel p { margin: 0; overflow-wrap: anywhere; }
-.panel p:empty { display: none; }
+.panel p:empty:not([role]) { display: none; }
 .panel.drag { outline: 2px dashed var(--accent); outline-offset: 4px; }
 .panel section, .panel fieldset, .panel form { display: flex; flex-direction: column; gap: 8px; }
 .panel fieldset { margin: 0; padding: 0; border: 0; min-width: 0; }
@@ -92,7 +92,6 @@ button.primary:not(:disabled) { border-color: var(--accent); background: var(--a
   font-size: 12px;
   pointer-events: none;
 }
-.badge:empty { display: none; }
 
 #ships { flex: 1; overflow-y: auto; min-height: 60px; }
 #ships button { width: 100%; margin-bottom: 3px; text-align: left; overflow-wrap: anywhere; }
@@ -121,11 +120,22 @@ canvas:focus-visible { outline-offset: -2px; }
   text-align: center;
   overflow-wrap: anywhere;
 }
-.message:empty { display: none; }
 
 .hint { margin: 0; padding: 5px 10px; color: var(--muted); font-size: 12px; }
 .note { margin: 0; color: var(--muted); overflow-wrap: anywhere; }
-.note:empty { display: none; }
+.note:empty:not([role]) { display: none; }
+
+/* empty live regions take no room but stay known to screen readers */
+[role="status"]:empty, [role="alert"]:empty {
+  position: absolute !important;
+  width: 1px !important;
+  height: 1px !important;
+  margin: 0 !important;
+  padding: 0 !important;
+  border: 0 !important;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
 
 dl { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 3px 10px; margin: 0; }
 dt { color: var(--muted); }
@@ -136,3 +146,22 @@ dd { margin: 0; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
 #legend button[aria-pressed="false"] { opacity: 0.45; text-decoration: line-through; }
 .swatch { width: 12px; height: 12px; border-radius: 3px; flex: none; }
 .count { margin-left: auto; font-variant-numeric: tabular-nums; }
+
+/* narrow: the ship stays on top while the settings below are used */
+@media (max-width: 899.98px) {
+  body { display: flex; flex-direction: column; }
+  main {
+    order: -1;
+    position: sticky;
+    top: 0;
+    z-index: 1;
+    height: 45vh;
+    min-height: 280px;
+    background: var(--bg);
+    border-bottom: 1px solid var(--line);
+  }
+  .toolbar { gap: 4px 8px; padding: 6px 8px; font-size: 13px; }
+  .toolbar button { padding: 2px 7px; }
+  .hint { display: none; }
+  aside :focus { scroll-margin-top: max(45vh, 280px); }
+}

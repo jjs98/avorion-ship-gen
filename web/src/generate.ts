@@ -106,7 +106,12 @@ export class Generator {
     try {
       ({ id } = await this.api.create(file));
     } catch (error) {
-      this.set({ ...before, cancelling: false, error: (error as Error).message });
+      // a failed first build may have been made good during the upload
+      const made = before.phase === "failed" && this.state.shipJob === this.job;
+      this.set({
+        ...before, ...(made && { phase: "ready" as const }),
+        cancelling: false, error: (error as Error).message,
+      });
       return;
     }
     this.dispose();
@@ -215,9 +220,18 @@ export class Generator {
     this.newest++;
     clearTimeout(this.pollTimer);
     clearTimeout(this.buildTimer);
+    this.unbuilt = false;
   }
 
   private unbuilt = false; // restored settings the server may not have built
+  private jobError?: string; // why the job failed, to tell it from other errors
+
+  // a job whose first build failed is done once there is a ship
+  private recovered(): Partial<GeneratorState> {
+    if (this.state.phase !== "failed") return {}; // during an upload the phase belongs to that
+    const { error } = this.state;
+    return { phase: "ready", error: error === this.jobError ? undefined : error };
+  }
 
   private async poll(generation: number): Promise<void> {
     const current = () => generation === this.generation && this.state.phase === "running";
@@ -251,10 +265,12 @@ export class Generator {
 
   private finish(status: JobStatus, ship?: GeneratedShip): void {
     clearTimeout(this.pollTimer);
+    this.jobError = status.state === "failed"
+      ? status.message ?? "Das Erzeugen ist fehlgeschlagen." : undefined;
     this.set({
       phase: status.state === "done" ? "ready" : status.state === "failed" ? "failed" : "cancelled",
       step: status.step,
-      error: status.state === "failed" ? status.message ?? "Das Erzeugen ist fehlgeschlagen." : undefined,
+      error: this.jobError,
       cancelling: false, connectionLost: false, notice: undefined,
       ...(ship && { ship, shipJob: this.job }),
     });
@@ -282,12 +298,7 @@ export class Generator {
     try {
       const ship = await this.api.build(job, this.state.settings);
       if (newest !== this.newest) return;
-      // a job whose first build failed is done now; during an upload the phase belongs to that
-      const recovered = this.state.phase === "failed";
-      this.set({
-        ship, shipJob: job, building: false, unsure: false,
-        ...(recovered && { phase: "ready" as const, error: undefined }),
-      });
+      this.set({ ship, shipJob: job, building: false, unsure: false, ...this.recovered() });
       this.save();
     } catch (error) {
       if (newest !== this.newest) return;
@@ -302,7 +313,7 @@ export class Generator {
       }
       if (newest !== this.newest) return;
       this.set({
-        ...(ship && { ship, shipJob: job }),
+        ...(ship && { ship, shipJob: job, ...this.recovered() }),
         building: false, unsure, buildError: (error as Error).message,
       });
     }

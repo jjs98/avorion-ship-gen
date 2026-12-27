@@ -373,3 +373,82 @@ describe("reload", () => {
     expect(state().phase).toBe("idle");
   });
 });
+
+describe("a second job while the first is busy", () => {
+  const second = async () => {
+    api.create.mockResolvedValueOnce({ id: "job2" });
+    api.ship.mockResolvedValueOnce(ship("second"));
+    generator.pick(image("Zwei.png"));
+    await generator.start();
+    await wait();
+  };
+
+  it("drops the pending build of the first", async () => {
+    await ready();
+    const old = deferred<GeneratedShip>();
+    api.build.mockReturnValueOnce(old.promise);
+    generator.change({ detail: 900 });
+    await wait(400);
+    await second();
+    old.resolve(ship("old"));
+    await wait();
+    expect(state().ship?.name).toBe("second");
+    expect(state().shipJob).toBe("job2");
+    expect(state().building).toBe(false);
+    expect(state().settings).toEqual(DEFAULT_SETTINGS);
+  });
+
+  it("keeps the pending export of the first apart, but still reports it saved", async () => {
+    await ready();
+    const answer = deferred<{ name: string }>();
+    api.export.mockReturnValueOnce(answer.promise);
+    const saved = vi.fn();
+    generator.onExported = saved;
+    const done = generator.export();
+    await second();
+    answer.resolve({ name: "Frachter" });
+    await done;
+    expect(saved).toHaveBeenCalledTimes(1);
+    expect(state().exported).toBeUndefined();
+    expect(state().exporting).toBe(false);
+    expect(state().exportName).toBe("Zwei");
+    expect(canExport(state())).toBe(true);
+  });
+
+  it("does not rebuild it because restored settings of an earlier job were unbuilt", async () => {
+    store.value = JSON.stringify({ job: "gone", built: false });
+    api.status.mockRejectedValueOnce(new ApiError("weg", 404));
+    generator.restore();
+    await wait();
+    await ready();
+    await wait(1000);
+    expect(api.build).not.toHaveBeenCalled();
+    expect(JSON.parse(store.value!).built).toBe(true);
+  });
+
+  it("ends as ready when it is refused while a failed first build is rebuilt", async () => {
+    api.status.mockResolvedValue(status("failed", "Blöcke und Farben bauen", "Kein Schiff."));
+    await ready();
+    const upload = deferred<{ id: string }>();
+    api.create.mockReturnValueOnce(upload.promise);
+    generator.change({ detail: 1000 });
+    const started = generator.start();
+    await wait(400);
+    upload.reject(new ApiError("Die KI ist gerade belegt.", 409));
+    await started;
+    expect(state().phase).toBe("ready");
+    expect(state().error).toBe("Die KI ist gerade belegt.");
+    expect(canExport(state())).toBe(true);
+  });
+
+  it("keeps the refusal when the rebuild answers after it", async () => {
+    api.status.mockResolvedValue(status("failed", "Blöcke und Farben bauen", "Kein Schiff."));
+    await ready();
+    api.create.mockRejectedValueOnce(new ApiError("Die KI ist gerade belegt.", 409));
+    generator.change({ detail: 1000 });
+    await generator.start();
+    await wait(400);
+    expect(state().phase).toBe("ready");
+    expect(state().error).toBe("Die KI ist gerade belegt.");
+  });
+});
