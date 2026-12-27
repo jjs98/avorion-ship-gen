@@ -4,17 +4,19 @@ import re
 from pathlib import Path
 
 _WORKSHOP_ID = re.compile(r'workshopid\s*=\s*"(\d+)"')
+# Lua strings (kept, a "--" inside is no comment), block comments, line comments
+_STRING_OR_COMMENT = re.compile(
+    r""" ("(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*') | --\[(=*)\[.*?(?:\]\2\]|\Z) | --[^\n]* """,
+    re.DOTALL | re.VERBOSE,
+)
 
 
 def active_mods(modconfig: Path) -> list[str]:
     """Return the workshop ids of all mods listed in modconfig, in file order.
 
-    Lines commented out with `--` are ignored.
+    Comments (`--` and `--[[ ]]`) are ignored. Mods listed only with a path, without a
+    workshopid, are not returned.
     """
-    ids = []
     text = Path(modconfig).read_text(encoding="utf-8", errors="replace")
-    for line in text.splitlines():
-        for match in _WORKSHOP_ID.finditer(line):
-            if "--" not in line[: match.start()]:
-                ids.append(match.group(1))
-    return ids
+    code = _STRING_OR_COMMENT.sub(lambda match: match[1] or " ", text)
+    return _WORKSHOP_ID.findall(code)

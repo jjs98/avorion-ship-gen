@@ -1,3 +1,4 @@
+import subprocess
 import sys
 from types import SimpleNamespace
 
@@ -73,3 +74,19 @@ def test_complete_download_is_marked_and_then_skipped(target, monkeypatch):
     calls.clear()
     setup.fetch_models()
     assert calls == []
+
+
+@pytest.mark.parametrize(
+    "failure",
+    [subprocess.CalledProcessError(128, "git"), FileNotFoundError("git")],
+    ids=["git fails", "git missing"],
+)
+def test_failing_git_call_gives_setup_error(tmp_path, monkeypatch, failure):
+    def run(*args, **kwargs):
+        raise failure
+
+    monkeypatch.setattr(setup, "TRIPOSG_DIR", tmp_path / "TripoSG")
+    monkeypatch.setattr(setup.subprocess, "run", run)
+
+    with pytest.raises(setup.SetupError, match="TripoSG-Code konnte nicht geladen werden"):
+        setup.fetch_code()

@@ -1,3 +1,5 @@
+import pytest
+
 from avogen.calibration.mods import active_mods
 
 
@@ -22,3 +24,21 @@ def test_no_mods_returns_empty_list(tmp_path):
     f = tmp_path / "modconfig.lua"
     f.write_text("scriptCachingEnabled = true\nmods = \n{\n}")
     assert active_mods(f) == []
+
+
+@pytest.mark.parametrize(
+    "lua, ids",
+    [
+        ('--[[ {workshopid = "1"} ]]\n{workshopid = "2"}', ["2"]),
+        ('--[[\n{workshopid = "1"},\n{workshopid = "3"},\n]]\n{workshopid = "2"}', ["2"]),
+        ('--[[ {workshopid = "1"} ]] {workshopid = "2"}', ["2"]),
+        ('--[[\n{workshopid = "1"}\n]] {workshopid = "2"} -- {workshopid = "3"}', ["2"]),
+        ('-- --[[\n{workshopid = "2"}', ["2"]),
+        ('{path = "a--[[b", workshopid = "2"}', ["2"]),
+    ],
+    ids=["one line", "multi line", "code after", "code after end", "in line comment", "in string"],
+)
+def test_block_comments_are_ignored(tmp_path, lua, ids):
+    f = tmp_path / "modconfig.lua"
+    f.write_text(lua)
+    assert active_mods(f) == ids

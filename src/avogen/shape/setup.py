@@ -42,22 +42,31 @@ MARKER = ".revision"
 
 
 class SetupError(RuntimeError):
-    """A model could not be downloaded completely."""
+    """A download or the TripoSG checkout failed."""
 
 
 def _git(*args: str) -> None:
-    subprocess.run(["git", "-C", str(TRIPOSG_DIR), *args], check=True)
+    try:
+        subprocess.run(["git", "-C", str(TRIPOSG_DIR), *args], check=True)
+    except (OSError, subprocess.CalledProcessError) as error:
+        raise SetupError(
+            "TripoSG-Code konnte nicht geladen werden. Prüfen, ob git installiert ist "
+            f"und die Internetverbindung steht, dann erneut starten. ({error})"
+        ) from error
 
 
 def _code_complete() -> bool:
     # Without its own .git, git would answer for the surrounding project repository.
     if not (TRIPOSG_DIR / ".git").exists():
         return False
-    head = subprocess.run(
-        ["git", "-C", str(TRIPOSG_DIR), "rev-parse", "HEAD"],
-        capture_output=True,
-        text=True,
-    )
+    try:
+        head = subprocess.run(
+            ["git", "-C", str(TRIPOSG_DIR), "rev-parse", "HEAD"],
+            capture_output=True,
+            text=True,
+        )
+    except OSError:
+        return False  # git is missing; the following _git call reports it
     return head.stdout.strip() == TRIPOSG_COMMIT
 
 

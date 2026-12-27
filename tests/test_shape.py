@@ -1,11 +1,15 @@
+import sys
 import threading
 import urllib.request
+from contextlib import nullcontext
+from types import SimpleNamespace
 
 import numpy as np
 import pytest
 import trimesh
 from PIL import Image
 
+from avogen.shape import cutout as cutout_module
 from avogen.shape import triposg
 from avogen.shape.cutout import ShapeError, check_cutout, cutout, has_usable_alpha
 from avogen.shape.gallery import make_server, write_gallery
@@ -116,3 +120,73 @@ def test_example_image_gives_mesh(tmp_path):
     r = image_to_mesh(src, tmp_path / "o.glb")
     assert r.faces > 1000 and r.peak_vram_gb < 15
     assert trimesh.load(tmp_path / "o.glb", force="mesh").extents.min() > 0
+
+
+def test_opaque_alpha_gets_the_background_removed(monkeypatch):
+    removed = rgba((20, 20, 80, 80))
+    calls = []
+    monkeypatch.setattr(cutout_module, "_remove_background", lambda rgb: calls.append(rgb) or removed)
+    assert cutout(rgba((0, 0, 100, 100))) is removed
+    assert [image.mode for image in calls] == ["RGB"]
+
+
+def fake_triposg(monkeypatch, sample=None, error=None):
+    """Replace torch and the TripoSG pipeline, so that _generate runs without a GPU."""
+
+    class Pipeline:
+        device = "cpu"
+
+        @classmethod
+        def from_pretrained(cls, *args, **kwargs):
+            return cls()
+
+        def to(self, *args):
+            return self
+
+        def __call__(self, **kwargs):
+            if error:
+                raise error
+            return SimpleNamespace(samples=[sample])
+
+    torch = SimpleNamespace(
+        float16=None,
+        no_grad=nullcontext,
+        Generator=lambda device: SimpleNamespace(manual_seed=lambda seed: None),
+    )
+    monkeypatch.setitem(sys.modules, "torch", torch)
+    for name in ("triposg", "triposg.pipelines"):
+        monkeypatch.setitem(sys.modules, name, SimpleNamespace())
+    monkeypatch.setitem(
+        sys.modules,
+        "triposg.pipelines.pipeline_triposg",
+        SimpleNamespace(TripoSGPipeline=Pipeline),
+    )
+
+
+@pytest.mark.parametrize(
+    "kwargs",
+    [
+        {"error": AttributeError("'NoneType' object has no attribute 'astype'")},
+        {"sample": (np.zeros((3, 3)), np.zeros((0, 3), int))},
+        {"sample": (None, None)},
+    ],
+    ids=["pipeline fails", "no faces", "no vertices"],
+)
+def test_empty_mesh_is_a_shape_error(monkeypatch, kwargs):
+    fake_triposg(monkeypatch, **kwargs)
+    with pytest.raises(ShapeError, match=triposg.NO_SHAPE):
+        triposg._generate(rgba((20, 20, 80, 80)), seed=1)
+
+
+def test_other_attribute_errors_are_not_hidden(monkeypatch):
+    fake_triposg(monkeypatch, error=AttributeError("something else"))
+    with pytest.raises(AttributeError, match="something else"):
+        triposg._generate(rgba((20, 20, 80, 80)), seed=1)
+
+
+@pytest.mark.parametrize("result", ["Error: no object", None])
+def test_failed_preparation_is_a_shape_error(monkeypatch, result):
+    fake = SimpleNamespace(prepare_image=lambda *args, **kwargs: result)
+    monkeypatch.setitem(sys.modules, "image_process", fake)
+    with pytest.raises(ShapeError, match="nicht vorbereitet"):
+        triposg._prepare(rgba((20, 20, 80, 80)))
