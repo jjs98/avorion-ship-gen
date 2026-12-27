@@ -6,29 +6,31 @@ Ziel: aus einem Bild oder einer Beschreibung ein flugfähiges Avorion-Schiff erz
 
 - **Geht:** gespeicherte Schiffe im Browser ansehen.
 - **Geht:** Blockwerte, Kosten, Slots und Blockformen im Spiel messen.
-- **Versuch:** aus einem Bild eine 3D-Form erzeugen (noch kein Schiff).
-- **Geplant:** Form in Blöcke, Farben und Export; Innenleben, Vorgaben und Klassen; Text zu Bild.
+- **Geht:** aus einem Bild ein farbiges Blockschiff erzeugen und nach Avorion exportieren (nur die Hülle, noch ohne Antrieb).
+- **Geplant:** Innenleben, Vorgaben und Klassen; Text zu Bild.
 
-Schiffe werden nur gelesen, nie verändert.
+Vorhandene Schiffe werden nie verändert oder überschrieben.
 
 ## Voraussetzungen
 
 - [mise](https://mise.jdx.dev)
 - Avorion (ein anderer Spielordner als der voreingestellte: Umgebungsvariable `AVORION_DIR`)
-- Nur für die 3D-Formen: NVIDIA-Grafikkarte, git und rund 15 GB Platz
+- Zum Erzeugen: NVIDIA-Grafikkarte, git und rund 15 GB Platz
 
 ## Einrichten
 
 ```
 mise install
 mise run setup
+mise run setup-ai   # nur zum Erzeugen
 ```
 
 ## Befehle
 
 | Befehl | Zweck |
 |---|---|
-| `mise run app` | Schiffe auf http://127.0.0.1:8770/ ansehen |
+| `mise run app` | Schiffe auf http://127.0.0.1:8770/ erzeugen und ansehen |
+| `mise run ship -- <Bild>` | Schiff ohne Oberfläche erzeugen, Ergebnis in `.work/ships` |
 | `mise run web-build` | Oberfläche neu bauen (nach Änderungen nötig) |
 | `mise run calibrate` | Blockwerte, Kosten und Slots messen, schreibt nach `data/` |
 | `mise run calibrate-shapes` | Blockformen und Ausrichtung messen, schreibt nach `data/` |
@@ -38,9 +40,18 @@ mise run setup
 | `mise run test`, `mise run web-test` | Tests (Python, Oberfläche) |
 | `mise run test-game`, `mise run test-ai` | Tests mit Avorion-Server bzw. GPU |
 
+## Schiffe erzeugen
+
+`mise run app` starten, im Reiter **Erzeugen** ein Bild wählen oder hineinziehen. Nach etwa einer Minute steht das Schiff.
+
+- **Gute Bilder:** ein einzelnes Schiff, schräg von vorn oben, ganz im Bild, ruhiger Hintergrund.
+- **Einstellen:** Detailgrad (ungefähre Blockzahl), Symmetrie, Länge, Leuchtblöcke, Bug/Heck und oben/unten tauschen. Jede Änderung baut das Schiff in wenigen Sekunden neu.
+- **Exportieren:** speichert nach `%APPDATA%\Avorion\ships`. Gibt es den Namen schon, wird „(2)“ angehängt.
+- **Grenzen:** Dünne Teile wie Antennen gehen oft verloren. Eine Farbe, die so dunkel ist wie die Schattenseite, kann verschwinden. Die im Bild unsichtbare Seite ist geraten.
+
 ## Schiffe ansehen
 
-`mise run app` starten und die Seite im Browser öffnen. Links ein Schiff wählen.
+`mise run app` starten und im Reiter **Meine Schiffe** ein Schiff wählen.
 
 - **Ansichten:** Hülle, Innenleben (Hülle durchsichtig), Blocktypen, Schnitt (Achse und Regler).
 - **Maus:** Ziehen dreht, rechte Taste verschiebt, Mausrad zoomt, Klick zeigt Angaben zum Block.

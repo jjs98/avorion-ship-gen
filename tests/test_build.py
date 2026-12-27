@@ -13,7 +13,8 @@ from avogen.blockshapes import block_vertices, shape_of
 from avogen.build.hull import (
     MAX_BLOCKS, BuildError, HullOptions, build_cells, cells_to_ship, check_ship,
 )
-from avogen.shipfile import Block, Ship, read_ship, write_ship
+from avogen.calibration.probes import measure_plans
+from avogen.shipfile import Block, Ship, read_ship, ship_to_xml, write_ship
 
 FIXTURES = Path(__file__).parent / "fixtures"
 MESHES = Path(__file__).resolve().parents[1] / ".work" / "shapes-eigene" / "meshes"
@@ -362,3 +363,17 @@ def test_real_shape(name):
     assert time.perf_counter() - start <= 15
     assert cells.iou >= 0.90
     assert check_ship(ship) == []
+
+
+@pytest.mark.game
+def test_game_loads_a_built_ship_completely():
+    _, ship = build(trimesh.creation.icosphere(subdivisions=3), detail=300)
+    [record] = measure_plans([{"id": "ship", "xml": ship_to_xml(ship)}])
+
+    points = [np.asarray(block_vertices(block), float) for block in ship.blocks]
+    size = np.ptp(np.concatenate(points), axis=0)
+    volume = sum(ConvexHull(p).volume for p in points)
+    stats = record["stats"]
+    assert [stats["width"], stats["height"], stats["length"]] == pytest.approx(size, rel=1e-3)
+    # a block the game drops or turns differently would change the volume
+    assert stats["volume"] == pytest.approx(volume, rel=1e-3)
