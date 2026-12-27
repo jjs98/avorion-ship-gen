@@ -1,7 +1,6 @@
 """Build a hull from a mesh: fitted block grid, one shape per cell, large blocks, block tree."""
 
 import math
-import time
 from dataclasses import dataclass
 from typing import Literal
 
@@ -28,10 +27,10 @@ _SURFACE_WEIGHT = 3.0
 # the smallest spacing is a third of the largest
 _SMAX, _REFERENCE_DETAIL = 12, 800
 _RUNS = 8
+# above this, memory and time get out of hand
+MAX_RESOLUTION = 768
 # finer grids are not tried: time and memory grow with the number of cells
 _MAX_CELLS = 1_500_000
-# no further search for the block count after this many seconds
-_SEARCH_SECONDS = 8.0
 
 
 @dataclass
@@ -57,7 +56,8 @@ class BuildError(RuntimeError):
 
 def build_cells(mesh, options: HullOptions) -> Cells:
     """Fit a block grid to the mesh with about options.detail blocks after merging."""
-    started = time.perf_counter()
+    if not 16 <= options.resolution <= MAX_RESOLUTION:
+        raise ValueError(f"resolution muss zwischen 16 und {MAX_RESOLUTION} liegen")
     triangles = _triangles(mesh)
     raster = occupancy.rasterise(
         triangles, options.resolution, options.symmetry, SYMMETRY_THRESHOLD)
@@ -90,7 +90,7 @@ def build_cells(mesh, options: HullOptions) -> Cells:
     volume = math.prod(side.stop - side.start for side in box)
     finest = max(3, math.ceil(1.5 * (volume / _MAX_CELLS) ** (1 / 3)))
     first = max(finest, round(_SMAX * scale * math.sqrt(_REFERENCE_DETAIL / detail)))
-    _, labels, cuts, samples = _search(attempt, first, finest, detail, started)
+    _, labels, cuts, samples = _search(attempt, first, finest, detail)
     middle = [n / 2 for n in raster.inside.shape]
     return Cells(
         labels=labels - 1,
@@ -103,16 +103,21 @@ def build_cells(mesh, options: HullOptions) -> Cells:
 
 def _triangles(mesh) -> np.ndarray:
     triangles = np.asarray(getattr(mesh, "triangles", np.empty((0, 3, 3))), float)
-    triangles = triangles[np.isfinite(triangles).all((1, 2))] if len(triangles) else triangles
     if len(triangles) == 0:
         raise BuildError("Die Form ist leer.")
-    extent = np.ptp(triangles.reshape(-1, 3), axis=0)
-    if not extent.min() > 1e-6 * extent.max():
+    if not np.isfinite(triangles).all():
+        raise BuildError("Die Form enthält ungültige Koordinaten.")
+    # measured along the principal axes, so that a tilted sheet counts as flat
+    points = triangles.reshape(-1, 3)
+    centred = points - points.mean(0)
+    axes = np.linalg.eigh(centred.T @ centred)[1]
+    extent = np.ptp(centred @ axes, axis=0)
+    if not (extent.min() > 1e-5 * extent.max() and np.ptp(points, axis=0).min() > 0):
         raise BuildError("Die Form ist flach und hat kein Volumen.")
     return triangles
 
 
-def _search(attempt, first: int, finest: int, detail: int, started: float):
+def _search(attempt, first: int, finest: int, detail: int):
     """Change the largest cut spacing until the number of blocks is close to detail."""
     spacing = first
     exponent = 1.7  # block count ~ spacing ** -exponent
@@ -132,8 +137,7 @@ def _search(attempt, first: int, finest: int, detail: int, started: float):
             # finer cuts did not add blocks: the shape is too simple for this many
             useless = spacing < last and count < min(detail, last_count * 1.1)
         tried[spacing] = count
-        if runs and (abs(count / detail - 1) <= 0.1 or useless or len(tried) >= _RUNS
-                     or time.perf_counter() - started > _SEARCH_SECONDS):
+        if runs and (abs(count / detail - 1) <= 0.1 or useless or len(tried) >= _RUNS):
             break
         if len(tried) >= 2 * _RUNS:
             break
@@ -256,7 +260,8 @@ def cells_to_ship(
     labels = cells.labels + 1
     if colors is None:
         colors = np.zeros_like(labels)
-    elif colors.shape != labels.shape or colors.max(initial=-1) >= max(len(palette), 1):
+    elif (colors.shape != labels.shape or colors.min(initial=-1) < -1
+          or colors.max(initial=-1) >= max(len(palette), 1)):
         raise ValueError("colors passt nicht zu den Zellen oder zur Palette")
     merged = _merged(labels, colors, cells.symmetric)
     if not merged:
@@ -318,7 +323,8 @@ def check_ship(ship: Ship) -> list[str]:
     roots = [b for b in blocks if b.parent == -1]
     if len(roots) != 1:
         errors.append(f"Der Baum braucht genau eine Wurzel, nicht {len(roots)}.")
-    extent = max(abs(v) for b in blocks for v in (*b.lower, *b.upper) if math.isfinite(v))
+    coordinates = (v for b in blocks for v in (*b.lower, *b.upper) if math.isfinite(v))
+    extent = max(map(abs, coordinates), default=0.0)
     tolerance = max(extent, 1.0) * 1e-6
 
     children: dict[int, list[int]] = {}
@@ -342,6 +348,8 @@ def check_ship(ship: Ship) -> list[str]:
         errors.append(f"{len(by_id) - len(seen)} Blöcke hängen nicht am Baum.")
 
     ids = list(shapes)
+    if not ids:
+        return errors
     lower = np.array([shapes[i][0] for i in ids])
     upper = np.array([shapes[i][1] for i in ids])
     for n, i in enumerate(ids):

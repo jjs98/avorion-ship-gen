@@ -7,6 +7,7 @@ from pathlib import Path
 import numpy as np
 import pytest
 import trimesh
+from scipy.spatial import ConvexHull
 
 from avogen.blockshapes import block_vertices, shape_of
 from avogen.build.hull import (
@@ -42,6 +43,46 @@ def corners(ship, mirrored=False):
         for b in ship.blocks)
 
 
+def ship_iou(ship, parts, length=30.0, steps=80):
+    """IoU of the emitted blocks with the union of convex parts, sampled in ship coordinates."""
+    bounds = trimesh.util.concatenate(parts).bounds
+    scale = length / (bounds[1, 2] - bounds[0, 2])
+    half = np.ptp(bounds, axis=0) / 2 * scale * 1.05
+    # off centre, so that no point lies exactly on a face
+    axes = [(np.arange(steps) + 0.5013) / steps * 2 * h - h for h in half]
+
+    def union(solids):
+        found = np.zeros((steps,) * 3, bool)
+        for vertices in solids:
+            planes = ConvexHull(np.asarray(vertices, float)).equations
+            # only the points in the bounds of the solid
+            near = tuple(
+                slice(*np.searchsorted(axis, (low, high)))
+                for axis, low, high in zip(axes, np.min(vertices, 0), np.max(vertices, 0)))
+            points = np.stack(
+                np.meshgrid(*(axis[n] for axis, n in zip(axes, near)), indexing="ij"), -1)
+            found[near] |= (points @ planes[:, :3].T + planes[:, 3] <= 0).all(-1)
+        return found
+
+    solid = union((part.vertices - bounds.mean(0)) * scale for part in parts)
+    built = union(block_vertices(b) for b in ship.blocks)
+    return (solid & built).sum() / (solid | built).sum()
+
+
+def ramp():
+    # cross section: right isosceles triangle in y/z, so the slope has 45 degrees
+    points = [(x, y, z) for x in (-1, 1) for y, z in ((0, 0), (2, 0), (0, 2))]
+    return trimesh.convex.convex_hull(points)
+
+
+def slanted():
+    """Asymmetric solid with slopes in several directions."""
+    return trimesh.convex.convex_hull([
+        (-1.5, 0, 0), (1, 0, 0), (-1.5, 0, 4), (1, 0, 4),
+        (-1, 1.5, 0.5), (0, 1, 0.5), (-1, 0.6, 3), (0.4, 0.4, 2.5),
+    ])
+
+
 def test_fixture_matches_block_vertices():
     generator = runpy.run_path(str(FIXTURES / "make_block_vertices.py"))
     data = json.loads((FIXTURES / "block_vertices.json").read_text())
@@ -57,11 +98,22 @@ def test_box_becomes_one_block():
 
 
 def test_ramp_becomes_wedges_not_stairs():
-    # cross section: right isosceles triangle in y/z, so the slope has 45 degrees
-    points = [(x, y, z) for x in (-1, 1) for y, z in ((0, 0), (2, 0), (0, 2))]
-    cells, ship = build(trimesh.convex.convex_hull(points))
+    cells, ship = build(ramp())
     assert "Edge" in shapes(ship) and cells.iou > 0.95
+    assert ship_iou(ship, [ramp()]) > 0.95
     assert check_ship(ship) == []
+
+
+def test_slopes_in_several_directions_are_emitted_correctly():
+    cells, ship = build(slanted(), symmetry="off", detail=300)
+    good = ship_iou(ship, [slanted()])
+    assert good > 0.93 and check_ship(ship) == []
+
+    swapped = Ship([b if b.type == 1 else replace(b, look=b.up, up=b.look) for b in ship.blocks])
+    assert ship_iou(swapped, [slanted()]) < good - 0.03
+    largest = max(ship.blocks, key=lambda b: np.prod(b.size))
+    missing = Ship([b for b in ship.blocks if b is not largest])
+    assert ship_iou(missing, [slanted()]) < good - 0.03
 
 
 def test_flat_wall_has_no_wedges():
@@ -72,13 +124,16 @@ def test_flat_wall_has_no_wedges():
 
 @pytest.mark.parametrize("symmetry", ["auto", "off"])
 def test_two_separate_hulls_are_connected(symmetry):
-    mesh = trimesh.util.concatenate([box((1, 1, 6), (-2, 0, 0)), box((1, 1, 6), (2, 0, 0))])
-    _, ship = build(mesh, symmetry=symmetry)
+    parts = [box((1, 1, 6), (-2, 0, 0)), box((1, 1, 6), (2, 0, 0))]
+    _, ship = build(trimesh.util.concatenate(parts), symmetry=symmetry)
     assert check_ship(ship) == []
     low = min(b.lower[0] for b in ship.blocks)
     high = max(b.upper[0] for b in ship.blocks)
-    for side in (low, high):
-        assert any(side in (b.lower[0], b.upper[0]) and b.size[2] > 25 for b in ship.blocks)
+    assert high - low == pytest.approx(25, rel=0.03)
+    long = [b for b in ship.blocks if b.size[2] > 25]
+    assert any(b.upper[0] < 0 for b in long) and any(b.lower[0] > 0 for b in long)
+    # the bridge adds a little to the two hulls
+    assert ship_iou(ship, parts) > 0.85
 
 
 def test_crumbs_are_dropped():
@@ -87,11 +142,31 @@ def test_crumbs_are_dropped():
     assert shapes(ship) == ["Box"]
 
 
+def test_small_part_above_the_crumb_limit_is_kept():
+    # 0.3 % of the volume
+    mesh = trimesh.util.concatenate([box((2, 1, 8)), box((0.37, 0.37, 0.37), (0, 1.5, 0))])
+    _, ship = build(mesh)
+    assert check_ship(ship) == []
+    # the main box alone is 3.75 high
+    height = max(b.upper[1] for b in ship.blocks) - min(b.lower[1] for b in ship.blocks)
+    assert height > 7
+
+
 def test_open_mesh_still_gives_a_solid():
     sphere = trimesh.creation.icosphere(subdivisions=3)
     sphere.update_faces(np.arange(len(sphere.faces)) != 7)
     cells, ship = build(sphere, detail=300, resolution=128)
     assert cells.iou > 0.9 and check_ship(ship) == []
+
+
+def test_box_with_a_missing_side_is_still_filled():
+    full = box((2, 1, 4))
+    for side in ((1, 0, 0), (0, 1, 0), (0, 0, 1)):
+        mesh = full.copy()
+        mesh.update_faces(~np.isclose(mesh.face_normals @ side, 1))
+        assert len(mesh.faces) == 10
+        _, ship = build(mesh, symmetry="off")
+        assert ship_iou(ship, [full]) > 0.95 and check_ship(ship) == []
 
 
 def test_symmetry_auto_on_off():
@@ -167,6 +242,24 @@ def test_check_ship_finds_faults():
     says("Wurzel", root, replace(good, parent=-1))
     says("fehlt", root, replace(good, parent=7))
     says("doppelt", root, replace(good, id=0))
+    nan = float("nan")
+    says("Koordinate", root, replace(good, upper=(nan, 1, 1)))
+    says("Koordinate", replace(root, lower=(nan,) * 3, upper=(nan,) * 3))
+    # two blocks that are each other's parent
+    third = block(2, 1, (2, 0, 0), (3, 1, 1))
+    says("nicht am Baum", root, replace(good, parent=2), third)
+
+
+def chain(count, color=lambda i: WHITE):
+    return Ship([
+        replace(block(i, i - 1, (i, 0, 0), (i + 1, 1, 1)), color=color(i)) for i in range(count)
+    ])
+
+
+def test_check_ship_limits_colours_and_blocks():
+    assert check_ship(chain(5, lambda i: f"ff00000{i}")) == []
+    assert any("Farben" in e for e in check_ship(chain(6, lambda i: f"ff00000{i}")))
+    assert any("Zu viele" in e for e in check_ship(chain(MAX_BLOCKS + 1)))
 
 
 def edge_with_face(z, points):
@@ -192,26 +285,60 @@ def test_touching_needs_a_common_area():
 
 
 def test_overlap_uses_the_exact_shape():
-    # a wedge and its complement fill one box without overlapping
+    def overlaps(a, b):
+        return any("überlappen" in error for error in check_ship(Ship([a, b])))
+
+    # the default wedge drops the corners at low x and high y; its complement is that half
     wedge = block(0, -1, (0, 0, 0), (1, 1, 1), type=100)
-    others = [
-        block(1, 0, (0, 0, 0), (1, 1, 1), type=100, look=look, up=up)
-        for look in range(6) for up in range(6) if look // 2 != up // 2
-    ]
-    errors = [check_ship(Ship([wedge, other])) for other in others]
-    # some orientations fill the other half of the box, others cut into the wedge
-    assert any(not any("überlappen" in e for e in found) for found in errors)
-    assert any(any("überlappen" in e for e in found) for found in errors)
+    rest = {(0, 0, 0), (0, 0, 1), (0, 1, 0), (0, 1, 1), (1, 1, 0), (1, 1, 1)}
+    complement = next(
+        other for look in range(6) for up in range(6) if look // 2 != up // 2
+        for other in [block(1, 0, (0, 0, 0), (1, 1, 1), type=100, look=look, up=up)]
+        if set(block_vertices(other)) == rest)
+    assert not overlaps(wedge, complement)
+    assert overlaps(wedge, replace(wedge, id=1, parent=0))
+
+
+def tilted_sheet():
+    sheet = trimesh.Trimesh([(0, 0, 0), (2, 0, 0), (2, 1, 3), (0, 1, 3)], [(0, 1, 2), (0, 2, 3)])
+    sheet.apply_transform(trimesh.transformations.rotation_matrix(0.7, (1, 2, 3)))
+    return sheet
+
+
+def nan_mesh():
+    mesh = box((1, 1, 1))
+    vertices = np.array(mesh.vertices)
+    vertices[0, 0] = np.nan
+    return trimesh.Trimesh(vertices, mesh.faces, process=False)
 
 
 @pytest.mark.parametrize("mesh", [
     trimesh.Trimesh(),
     box((1, 1, 0)),
+    tilted_sheet(),
+    nan_mesh(),
     trimesh.Trimesh([(0, 0, 0), (1, 0, 0), (0, 1, 0), (0, 0, 1)], [(0, 1, 2)]),
-], ids=["empty", "flat", "no volume"])
+], ids=["empty", "flat", "tilted sheet", "nan", "no volume"])
 def test_empty_mesh_is_an_error(mesh):
     with pytest.raises(BuildError, match="Form"):
         build(mesh)
+
+
+def test_impossible_arguments_are_rejected():
+    with pytest.raises(ValueError, match="resolution"):
+        build(box((2, 1, 4)), resolution=4096)
+    cells, _ = build(box((2, 1, 4)))
+    with pytest.raises(ValueError, match="colors"):
+        cells_to_ship(cells, np.full(cells.labels.shape, -2), [WHITE], HullOptions())
+
+
+def test_same_mesh_gives_the_same_ship(monkeypatch):
+    mesh = trimesh.creation.icosphere(subdivisions=3)
+    first = build(mesh, detail=500, resolution=128)[1]
+    # a slow machine must not stop the search earlier
+    clock = iter(range(0, 10**9, 1000))
+    monkeypatch.setattr(time, "perf_counter", lambda: next(clock))
+    assert build(mesh, detail=500, resolution=128)[1] == first
 
 
 @pytest.mark.parametrize("factor", [1e-6, 1e5])
