@@ -57,6 +57,10 @@ class HullOptions:
     length: float = 30.0  # length of the ship along z
     resolution: int = 512  # raster steps along the longest side
     glow: bool = True  # bright, saturated colours become glowing blocks
+    # "plates": large flat faces (plates.py); "cells": one shape per grid cell
+    style: Literal["plates", "cells"] = "plates"
+    # plate axis: vertical = y, sideways = x, lengthwise = z
+    layers: Literal["auto", "vertical", "sideways", "lengthwise"] = "auto"
 
 
 @dataclass
@@ -307,6 +311,10 @@ def build_ship(
     has about the wanted number of blocks and keeps the limit. analysis is that of an
     earlier result for the same mesh and image.
     """
+    if options.style == "plates":
+        from avogen.build import plates  # plates imports this module
+
+        return plates.build(mesh, image_rgba, options, analysis)
     fitter = _Fitter(mesh, options)
     if image_rgba is None:
         cells = fitter.fit(options.detail)
@@ -381,7 +389,11 @@ def cells_to_ship(
         )
         blocks.append(block)
         shapes.append((block.lower, block.upper, block_vertices(block)))
+    return link(blocks, shapes)
 
+
+def link(blocks: list[Block], shapes: list) -> Ship:
+    """Make the blocks, given with their (lower, upper, vertices), a tree."""
     tree = merge.spanning_tree(shapes)
     if len(tree) != len(blocks):
         raise BuildError("Die Blöcke hängen nicht zusammen.")

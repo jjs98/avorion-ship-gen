@@ -26,6 +26,8 @@ export interface BuildSettings {
   flip_up: boolean;
   glow: boolean;
   turn: boolean;
+  style: "plates" | "cells";
+  layers: "auto" | "vertical" | "sideways" | "lengthwise";
 }
 
 export interface GeneratedShip extends Ship {

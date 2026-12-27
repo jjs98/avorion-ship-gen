@@ -67,6 +67,8 @@ class BuildOptions(BaseModel):
     flip_up: bool = False
     glow: bool = True
     turn: bool = False  # swap length and width of the 3D shape
+    style: Literal["plates", "cells"] = "plates"
+    layers: Literal["auto", "vertical", "sideways", "lengthwise"] = "auto"
 
 
 @dataclass
@@ -92,7 +94,7 @@ class _Cache:
     turn: bool
     mesh: trimesh.Trimesh
     image: Image.Image
-    options: tuple  # (detail, symmetry, glow) of the result
+    options: tuple  # (detail, symmetry, glow, style, layers) of the result
     result: BuildResult  # unflipped, at the default length
 
 
@@ -316,12 +318,15 @@ class JobStore:
                 image = cutout.convert("RGBA")
         else:
             mesh, image = cache.mesh, cache.image
-        key = (options.detail, options.symmetry, options.glow)
+        # the plate axis means nothing to the cells
+        layers = options.layers if options.style == "plates" else "auto"
+        key = (options.detail, options.symmetry, options.glow, options.style, layers)
         if cache and cache.options == key:
             result = cache.result
         else:
             result = build_ship(mesh, image, HullOptions(
                 detail=options.detail, symmetry=options.symmetry, glow=options.glow,
+                style=options.style, layers=layers,
                 resolution=self.resolution), cache.result.analysis if cache else None)
             with self._lock:
                 if job.id == self._newest and not job.dropped:

@@ -70,6 +70,7 @@ button.primary:not(:disabled) { border-color: var(--accent); background: var(--a
 .panel p:empty:not([role]) { display: none; }
 .panel.drag { outline: 2px dashed var(--accent); outline-offset: 4px; }
 .panel section, .panel fieldset, .panel form { display: flex; flex-direction: column; gap: 8px; }
+#layers-field { display: flex; flex-direction: column; gap: 8px; }
 .panel fieldset { margin: 0; padding: 0; border: 0; min-width: 0; }
 .panel fieldset:disabled { opacity: 0.45; }
 .panel h2 { margin: 6px 0 0; }

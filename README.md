@@ -45,9 +45,9 @@ mise run setup-ai   # nur zum Erzeugen
 `mise run app` starten, im Reiter **Erzeugen** ein Bild wählen oder hineinziehen. Nach etwa einer Minute steht das Schiff.
 
 - **Gute Bilder:** ein einzelnes Schiff, schräg von vorn oben, ganz im Bild, ruhiger Hintergrund.
-- **Einstellen:** Detailgrad (ungefähre Blockzahl), Symmetrie, Länge, Leuchtblöcke, längs/quer (wenn das Schiff quer liegt), Bug/Heck und oben/unten tauschen. Jede Änderung baut das Schiff in wenigen Sekunden neu.
+- **Einstellen:** Detailgrad (ungefähre Blockzahl), Bauweise (**Glatte Platten**: große ebene Flächen und lange Kanten, Voreinstellung; **Feine Keile**: Zellraster mit allen Keilformen), bei Platten die Plattenrichtung (automatisch, waagerecht, senkrecht, quer), Symmetrie, Länge, Leuchtblöcke, längs/quer (wenn das Schiff quer liegt), Bug/Heck und oben/unten tauschen. Jede Änderung baut das Schiff in wenigen Sekunden neu.
 - **Exportieren:** speichert nach `%APPDATA%\Avorion\ships`. Gibt es den Namen schon, wird „(2)“ angehängt.
-- **Grenzen:** Dünne Teile wie Antennen gehen oft verloren. Eine Farbe, die so dunkel ist wie die Schattenseite, kann verschwinden. Die im Bild unsichtbare Seite ist geraten.
+- **Grenzen:** Dünne Teile wie Antennen gehen oft verloren. Bei glatten Platten werden sanfte Schrägen quer zur Platte zu Stufen, und einfache Formen erreichen den gewählten Detailgrad nicht (mehr Blöcke bringen dort nichts). Eine Farbe, die so dunkel ist wie die Schattenseite, kann verschwinden. Die im Bild unsichtbare Seite ist geraten.
 
 Ohne Oberfläche: `mise run ship -- <Bild>`; den Pfad zum Bild relativ zum Projektordner oder absolut angeben.
 

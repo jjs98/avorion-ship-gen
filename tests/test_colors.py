@@ -81,7 +81,7 @@ def mask_of(image):
 
 
 def options(**values):
-    return HullOptions(**{"resolution": 96, "detail": 250, **values})
+    return HullOptions(**{"resolution": 96, "detail": 250, "style": "cells", **values})
 
 
 def rgb(color):

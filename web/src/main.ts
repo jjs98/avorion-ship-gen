@@ -12,6 +12,8 @@ const file = element<HTMLInputElement>("file");
 const preview = element<HTMLImageElement>("preview");
 const detail = element<HTMLInputElement>("detail");
 const symmetry = element<HTMLSelectElement>("symmetry");
+const style = element<HTMLSelectElement>("style");
+const layers = element<HTMLSelectElement>("layers");
 const length = element<HTMLInputElement>("length");
 const exportName = element<HTMLInputElement>("export-name");
 const flags = { glow: "glow", turn: "turn", flip_front: "flip-front", flip_up: "flip-up" } as const;
@@ -333,6 +335,9 @@ function drawPanel(): void {
   write("detail-value", `ca. ${number.format(settings.detail)} Blöcke`);
   detail.value = String(settings.detail);
   symmetry.value = settings.symmetry;
+  style.value = settings.style;
+  layers.value = settings.layers;
+  element("layers-field").hidden = settings.style !== "plates";
   // not while typing
   if (document.activeElement !== length) {
     length.value = String(settings.length);
@@ -474,6 +479,12 @@ element("rebuild").addEventListener("click", () => generator.change({}));
 detail.addEventListener("input", () => generator.change({ detail: Number(detail.value) }));
 symmetry.addEventListener("change", () => {
   generator.change({ symmetry: symmetry.value as "auto" | "on" | "off" });
+});
+style.addEventListener("change", () => {
+  generator.change({ style: style.value as "plates" | "cells" });
+});
+layers.addEventListener("change", () => {
+  generator.change({ layers: layers.value as "auto" | "vertical" | "sideways" | "lengthwise" });
 });
 length.addEventListener("input", () => {
   const valid = length.checkValidity();

@@ -633,6 +633,23 @@ def test_length_and_flips_answer_from_the_cache_like_a_full_build(make, monkeypa
     assert turned != post({}) and turned == fresh({"turn": True})
 
 
+def test_style_and_plate_axis_build_again(make):
+    api = make()
+    job = done_job(api)
+
+    def post(body):
+        response = api.post(f"/api/jobs/{job}/build", json=body)
+        assert response.status_code == 200
+        return response.json()
+
+    plates = post({})
+    for body in ({"style": "cells"}, {"layers": "lengthwise"}):
+        assert post(body) != plates
+        assert api.store._cache.options[3:] == (body.get("style", "plates"),
+                                                body.get("layers", "auto"))
+    assert api.post(f"/api/jobs/{job}/build", json={"style": "smooth"}).status_code == 422
+
+
 def test_only_the_newest_job_is_cached(make):
     api = make()
     first = done_job(api)
