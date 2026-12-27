@@ -59,7 +59,7 @@ local function step()
         local input = include("avocal_input")
         for _, name in ipairs(input.types) do records.try(name, probeType, name) end
         for _, entry in ipairs(input.plans) do records.try(entry.id, probePlan, entry) end
-        if not input.ships or #input.ships == 0 then return finish() end
+        if #(input.ships or {}) + #(input.scans or {}) == 0 then return finish() end
         Galaxy():loadSector(sectorX, sectorY)
         state = "loading"
     elseif state == "loading" and Galaxy():sectorLoaded(sectorX, sectorY) then

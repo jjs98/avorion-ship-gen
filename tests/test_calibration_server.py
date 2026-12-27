@@ -1,11 +1,16 @@
+import json
+import random
 import subprocess
 import sys
 
 import pytest
 
+from avogen.blockshapes import block_vertices
+from avogen.calibration import shapes
 from avogen.calibration.probes import cube_probe
 from avogen.calibration.server import (
     GALAXY,
+    REPO_DIR,
     WORK_DIR,
     CalibrationError,
     parse_records,
@@ -102,3 +107,24 @@ def test_server_reports_block_type():
     for log in logs:
         assert "Backup creation enabled" not in log
         assert "Backup creation disabled" in log
+
+
+@pytest.mark.game
+def test_game_shows_every_hull_shape_as_block_vertices_predicts():
+    block_types = json.loads((REPO_DIR / "data" / "block_types.json").read_text())
+    # another size than the one the shapes were measured with
+    half = (3, 7, 5)
+    blocks = {}
+    for shape, name in shapes.SHAPE_TYPES.items():
+        if shape == "Box":
+            continue
+        look, up = random.choice([o for o in shapes.ORIENTATIONS if o != (1, 3)])
+        blocks[f"{shape}/{look}/{up}"] = shapes.single_block(block_types[name], look, up, half)
+
+    hits, errors = shapes.scan(blocks, half)
+
+    assert not errors
+    cast = shapes.rays(half)
+    for key, block in blocks.items():
+        expected = shapes.hit_distances(block_vertices(block), cast)
+        assert hits[key] == pytest.approx(expected, abs=shapes.TOLERANCE), key

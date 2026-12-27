@@ -17,22 +17,50 @@ end
 -- updates between creating the ships and reading them; the sector updates about twice a second
 local settleUpdates = 3
 
-local ships = {}
+local ships, scans = {}, {}
 local updates = 0
 
 local function create()
     local faction = Galaxy():createFaction("AvoCal", Sector():getCoordinates())
-    for i, entry in ipairs(include("avocal_input").ships) do
+    local input = include("avocal_input")
+    local cell = 0
+    local function add(list, entry)
+        local index = cell
+        cell = cell + 1
         records.try(entry.id, function()
             local position = Matrix()
-            position.translation = gridPosition(i - 1)
+            position.translation = gridPosition(index)
             local ship = Sector():createShip(faction, "", LoadPlanFromString(entry.xml), position)
             ship.invincible = true
             -- without a crew the ship only reaches a fraction of its speed
             ship.crew = ship.idealCrew
-            ships[#ships + 1] = {id = entry.id, entity = ship}
+            list[#list + 1] = {id = entry.id, entity = ship}
         end)
     end
+    for _, entry in ipairs(input.ships or {}) do add(ships, entry) end
+    for _, entry in ipairs(input.scans or {}) do add(scans, entry) end
+end
+
+-- distance from the origin of each ray to the point it hits, -1 if it hits nothing
+local function scan(entity, rays)
+    -- rays would stop at the shield of a shield generator
+    entity.shieldDurability = 0
+    local centre = entity.translationf
+    local hits = {}
+    for i, r in ipairs(rays) do
+        local origin = vec3(centre.x + r[1], centre.y + r[2], centre.z + r[3])
+        -- twice the distance to the centre: far enough to pass the whole block
+        local length = 2 * math.sqrt(r[1] * r[1] + r[2] * r[2] + r[3] * r[3])
+        local ray = Ray(origin, vec3(r[4] * length, r[5] * length, r[6] * length))
+        ray.planeIntersectionThickness = 0
+        local hit, point = Sector():intersectBeamRay(ray)
+        hits[i] = -1
+        if hit and point then
+            local x, y, z = point.x - origin.x, point.y - origin.y, point.z - origin.z
+            hits[i] = math.sqrt(x * x + y * y + z * z)
+        end
+    end
+    return hits
 end
 
 -- A value that cannot be read stays out of the record, Python stores it as null.
@@ -55,6 +83,13 @@ local function measure()
                 if readable then fields[name] = value end
             end
             records.emit("ship", fields)
+        end)
+    end
+    local rays = include("avocal_input").rays
+    for _, ship in ipairs(scans) do
+        records.try(ship.id, function()
+            if not valid(ship.entity) then error("ship was removed before it could be read") end
+            records.emit("scan", {id = ship.id, hits = scan(ship.entity, rays)})
         end)
     end
 end

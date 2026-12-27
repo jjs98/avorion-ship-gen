@@ -71,9 +71,10 @@ Die Grenzen 4 bis 15 aus der Spec sind das Bauwissen des Spielers, keine Eigensc
 | Messschiffe gehörten einer KI-Fraktion, Schwierigkeit Veteran. Ein exportiertes Schiff im Spiel vergleichen | Plan 3, 4 |
 | Einheiten von Tempo und Drehraten sind im Spiel nicht geprüft | Plan 4 |
 | Beschleunigung wich zwischen Vorversuch (9,62) und Messreihe (8,94) ab, Ursache unbekannt | Plan 4 |
-| Blocktyp 0 hat keinen Namen, kommt aber in vier von fünf Schiffen vor | Plan 2 |
+| Blocktyp 0 hat keinen Namen, kommt aber in vier von fünf Schiffen vor. Form gemessen: Quader. Masse und Preis über den Volumenfaktor sind nur an Hull geprüft | Plan 4 |
 | Preis von Gerüstblöcken folgt keiner geklärten Regel; Generator verzichtet darauf | Plan 4 |
-| Schrägen und Ecken (Blocktypen 100, 101, …) und die Codes `look`/`up` sind nicht geeicht, nur achsparallele Quader mit `look=1`, `up=3` | Plan 3, 4 |
+| Schrägen und Ecken: Form und Ausrichtung (`look`/`up`) sind gemessen (`data/block_shapes.json`, `mise run calibrate-shapes`). Masse und Preis über den Volumenfaktor sind nur an Hull geprüft | Plan 3, 4 |
+| Holo-Blöcke und Portal lassen sich nicht abtasten und gelten als Quader, auch die schrägen Holo-Formen | Plan 2 |
 
 **Version und Mods:** Gemessen wurde mit 2.6. Die Galaxie „Galaxyyy" lief zuletzt mit 2.5.11 und hat 29 aktive Mods. Eine Stichwortsuche fand keinen, der offensichtlich Blockwerte ändert; geprüft ist das nicht.
 

@@ -33,6 +33,10 @@ run = "uv run pytest -q -m game"
 description = "Blockwerte, Kosten und Slots im Spiel messen"
 run = "uv run python -m avogen.calibration.probes"
 
+[tasks.calibrate-shapes]
+description = "Form und Ausrichtung der Blocktypen im Spiel messen"
+run = "uv run python -m avogen.calibration.shapes"
+
 [tasks.shapes]
 description = "3D-Formen aus den Bildern in .work/images erzeugen"
 run = "uv run --group ai python -m avogen.shape.triposg"

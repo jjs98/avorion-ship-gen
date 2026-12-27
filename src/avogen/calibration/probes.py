@@ -40,6 +40,7 @@ BASE_STATS = ("energyYield", "storableEnergy")
 # blocks of the check plans, not cubes: one block alone, and both as a two-block ship
 CHECK_BLOCKS = (((0, 0, 0), (3, 5, 10)), ((3, 0, 0), (7, 4, 4)))
 MAX_FIT_ERROR = 1e-4
+GRID_CELLS = 343  # places for ships in the sector, see gridPosition in the sector script
 # caveats for everyone who uses the measured values
 NOTES = [
     "fits for thrusterPower and gyroPower hold the SUM over x/y/z, not a per-axis value",
@@ -169,13 +170,22 @@ def measure() -> None:
     _print_summary(cubes, fits, ships, thresholds)
 
 
-def _probe(types=(), plans=(), ships=()) -> list[dict]:
+def _probe(types=(), plans=(), ships=(), scans=(), rays=(), **run_options) -> list[dict]:
+    """Run the game once. scans are ships at which only the rays (origin, direction) are cast."""
+    if len(ships) + len(scans) > GRID_CELLS:
+        raise CalibrationError(f"Höchstens {GRID_CELLS} Schiffe je Lauf, nicht {len(ships) + len(scans)}.")
+
     def entries(items):
         # Lua long brackets, so that neither XML nor ids need escaping
         return ",".join(f"{{id=[==[{i['id']}]==],xml=[==[{i['xml']}]==]}}" for i in items)
 
     names = ",".join(f"[==[{name}]==]" for name in types)
-    return run_probe(f"return {{types={{{names}}},plans={{{entries(plans)}}},ships={{{entries(ships)}}}}}")
+    lines = ",".join("{%s}" % ",".join(map(repr, (*origin, *direction))) for origin, direction in rays)
+    return run_probe(
+        f"return {{types={{{names}}},plans={{{entries(plans)}}},ships={{{entries(ships)}}},"
+        f"scans={{{entries(scans)}}},rays={{{lines}}}}}",
+        **run_options,
+    )
 
 
 def _check_errors(records: list[dict]) -> None:
