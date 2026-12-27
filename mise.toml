@@ -8,4 +8,8 @@ run = "uv sync"
 
 [tasks.test]
 description = "Tests ausführen"
-run = "uv run pytest -q"
+run = "uv run pytest -q -m \"not game\""
+
+[tasks.test-game]
+description = "Tests mit dem echten Avorion-Server ausführen"
+run = "uv run pytest -q -m game"
