@@ -84,3 +84,21 @@ def test_too_many_ships_for_the_grid_is_an_error():
     scans = [{"id": str(i), "xml": ""} for i in range(344)]
     with pytest.raises(CalibrationError, match="343"):
         probes._probe(scans=scans)
+
+
+def test_only_the_known_types_are_unmeasurable_and_every_shape_matches_its_name():
+    measured = json.loads(SHAPES.read_text())
+    holo = {"190", "191", "192", "193", "194", "199", "200", "203"}
+    assert set(measured["unfitted"]) == holo | {"500"}
+    assert set(measured["assumed"]) == holo | {"500"}
+    names = {0: "Typ 0", **{type_id: name for name, type_id in json.loads(TYPES.read_text()).items()}}
+    by_name = ("TwistedCorner1", "TwistedCorner2", "FlatCorner", "InnerCorner", "OuterCorner", "Corner", "Edge")
+    for type_id, name in names.items():
+        expected = next((shape for shape in by_name if shape in name), "Box")
+        assert measured["types"][str(type_id)] == expected, name
+
+
+def test_wrong_number_of_hits_is_an_error(monkeypatch):
+    monkeypatch.setattr(probes, "_probe", lambda **kwargs: [{"kind": "scan", "id": "a", "hits": [1.0]}])
+    with pytest.raises(CalibrationError, match="Strahlen"):
+        shapes.scan({"a": shapes.single_block(1)}, shapes.HALF)

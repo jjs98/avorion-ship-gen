@@ -3,7 +3,7 @@
 import itertools
 import json
 
-from avogen.blockshapes import DEFAULT_LOOK, DEFAULT_UP, SHAPES_FILE, rotation_from_axes
+from avogen.blockshapes import DEFAULT_LOOK, DEFAULT_UP, SHAPES_FILE, rotation_from_axes, shape_from_name
 from avogen.calibration import probes
 from avogen.calibration.server import CalibrationError
 from avogen.shipfile import Block, Ship, Vec3, ship_to_xml
@@ -34,9 +34,11 @@ TOLERANCE = 0.03
 SCAN_TIMEOUT_S = 180
 NOTES = [
     "corners are numbered 4x + 2y + z (0 = lower, 1 = upper coordinate) at look=1, up=3",
-    "volume_factors is the volume the game reports / box volume; costs and mass follow it. "
+    "volume_factors is the volume the game reports / box volume; costs and mass follow it "
+    "(checked on Hull shapes only). "
     "For TwistedCorner1, TwistedCorner2 and FlatCorner the game reports 1/4, "
     "the shapes themselves have 1/6, 1/6 and 1/3",
+    "assumed lists the types that cannot be measured; their shape is taken from their name",
 ]
 
 
@@ -86,17 +88,21 @@ def best_fit(hits: list[float], cast: list, corner_sets, half) -> tuple[tuple[in
 
 def scan(blocks: dict[str, Block], half) -> tuple[dict[str, list[float]], dict[str, str]]:
     """Cast rays(half) at every block in the game; returns hits and error messages by id."""
+    cast = rays(half)
     entries = [{"id": key, "xml": ship_to_xml(Ship([block]))} for key, block in blocks.items()]
     hits, errors = {}, {}
     for start in range(0, len(entries), probes.GRID_CELLS):
         records = probes._probe(
-            scans=entries[start:start + probes.GRID_CELLS], rays=rays(half), timeout_s=SCAN_TIMEOUT_S
+            scans=entries[start:start + probes.GRID_CELLS], rays=cast, timeout_s=SCAN_TIMEOUT_S
         )
         hits.update({r["id"]: r["hits"] for r in records if r["kind"] == "scan"})
         errors.update({r["id"]: r["message"] for r in records if r["kind"] == "error"})
     missing = [key for key in blocks if key not in hits and key not in errors]
     if missing:
         raise CalibrationError(f"Ohne Messergebnis: {', '.join(missing[:10])}")
+    wrong = [key for key, distances in hits.items() if len(distances) != len(cast)]
+    if wrong:
+        raise CalibrationError(f"Trefferzahl passt nicht zu {len(cast)} Strahlen: {', '.join(wrong[:10])}")
     return hits, errors
 
 
@@ -123,11 +129,13 @@ def measure() -> None:
     hits, errors = scan({**turned, **blocks}, HALF)
 
     corners = _shape_corners(hits, errors)
-    types, unfitted = {}, {}
+    types, unfitted, assumed = {}, {}, []
     cast = rays(HALF)
     for key in blocks:
         if key in errors:
-            types[key], unfitted[key] = "Box", {
+            types[key] = shape_from_name(names[int(key)])
+            assumed.append(key)
+            unfitted[key] = {
                 "name": names[int(key)],
                 # without the script path the game puts in front
                 "error": errors[key].rsplit(": ", 1)[-1],
@@ -139,8 +147,8 @@ def measure() -> None:
         if share < 1:
             unfitted[key] = {"name": names[int(key)], "closest": shape, "fit": round(share, 4)}
 
-    _write(corners, types, volume_factors, unfitted)
-    print(f"{len(types)} Blocktypen gemessen, {len(unfitted)} ohne passende Form (als Box geführt):")
+    _write(corners, types, volume_factors, unfitted, assumed)
+    print(f"{len(types)} Blocktypen gemessen, {len(unfitted)} ohne passende Messung:")
     for key, entry in unfitted.items():
         print(f"  {key} {entry}")
 
@@ -182,7 +190,7 @@ def _shape_corners(hits: dict, errors: dict) -> dict[str, list[int]]:
     return {shape: list(found) for shape, found in corners.items()}
 
 
-def _write(corners, types, volume_factors, unfitted) -> None:
+def _write(corners, types, volume_factors, unfitted, assumed) -> None:
     data = {
         "notes": NOTES,
         "axes": AXES,
@@ -190,6 +198,7 @@ def _write(corners, types, volume_factors, unfitted) -> None:
         "types": types,
         "volume_factors": volume_factors,
         "unfitted": unfitted,
+        "assumed": assumed,
     }
     probes._write_json(SHAPES_FILE, data)
 

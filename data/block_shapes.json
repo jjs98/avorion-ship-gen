@@ -1,7 +1,8 @@
 {
  "notes": [
   "corners are numbered 4x + 2y + z (0 = lower, 1 = upper coordinate) at look=1, up=3",
-  "volume_factors is the volume the game reports / box volume; costs and mass follow it. For TwistedCorner1, TwistedCorner2 and FlatCorner the game reports 1/4, the shapes themselves have 1/6, 1/6 and 1/3"
+  "volume_factors is the volume the game reports / box volume; costs and mass follow it (checked on Hull shapes only). For TwistedCorner1, TwistedCorner2 and FlatCorner the game reports 1/4, the shapes themselves have 1/6, 1/6 and 1/3",
+  "assumed lists the types that cannot be measured; their shape is taken from their name"
  ],
  "axes": [
   [
@@ -194,19 +195,19 @@
   "187": "InnerCorner",
   "188": "OuterCorner",
   "190": "Box",
-  "191": "Box",
-  "192": "Box",
-  "193": "Box",
-  "194": "Box",
+  "191": "Edge",
+  "192": "Corner",
+  "193": "InnerCorner",
+  "194": "OuterCorner",
   "195": "TwistedCorner1",
   "196": "TwistedCorner2",
   "197": "TwistedCorner1",
   "198": "TwistedCorner2",
-  "199": "Box",
-  "200": "Box",
+  "199": "TwistedCorner1",
+  "200": "TwistedCorner2",
   "201": "FlatCorner",
   "202": "FlatCorner",
-  "203": "Box",
+  "203": "FlatCorner",
   "500": "Box",
   "510": "Box",
   "511": "Edge",
@@ -479,5 +480,16 @@
    "name": "Portal",
    "error": "ship was removed before it could be read"
   }
- }
+ },
+ "assumed": [
+  "190",
+  "191",
+  "192",
+  "193",
+  "194",
+  "199",
+  "200",
+  "203",
+  "500"
+ ]
 }

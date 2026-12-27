@@ -9,6 +9,10 @@ from avogen.shipfile import Block, Vec3
 SHAPES_FILE = Path(__file__).resolve().parents[2] / "data" / "block_shapes.json"
 # orientation in which the file lists the corners of the shapes
 DEFAULT_LOOK, DEFAULT_UP = 1, 3
+# parts of type names, the longer ones before "Corner"
+_NAMED_SHAPES = (
+    "TwistedCorner1", "TwistedCorner2", "FlatCorner", "InnerCorner", "OuterCorner", "Corner", "Edge",
+)
 
 
 @functools.cache
@@ -19,6 +23,11 @@ def _data() -> dict:
 def shape_of(type_id: int) -> str:
     """Name of the shape of a block type; unknown types are boxes."""
     return _data()["types"].get(str(type_id), "Box")
+
+
+def shape_from_name(name: str) -> str:
+    """Shape that the name of a block type says, for types that cannot be measured."""
+    return next((shape for shape in _NAMED_SHAPES if shape in name), "Box")
 
 
 def rotation(look: int, up: int) -> tuple[Vec3, Vec3, Vec3]:
