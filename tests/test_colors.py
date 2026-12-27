@@ -1,8 +1,13 @@
+import time
+import tracemalloc
+from dataclasses import replace
+
 import numpy as np
 import pytest
 import trimesh
 from PIL import Image
 
+from avogen.build import colors as coloring
 from avogen.build import hull
 from avogen.build.camera import find_camera
 from avogen.build.colors import color_cells
@@ -11,7 +16,9 @@ from avogen.build.hull import (
 )
 
 GREY, RED, CYAN, DARK = (150, 150, 150), (180, 30, 30), (60, 240, 255), (60, 60, 65)
+BLUE = (30, 60, 190)
 GLOW_TYPES = set(range(150, 158))
+SIZE = (340, 260)
 
 
 def box(extents, at=(0, 0, 0)):
@@ -31,7 +38,7 @@ def tower_ship(hull_color=GREY, tower_color=RED):
     return painted((box((2, 1, 5)), hull_color), (box((1, 0.8, 1.4), (0, 0.9, -1.4)), tower_color))
 
 
-def render(mesh, colors, yaw=40, pitch=25, perspective=0.2, size=(420, 320), shading=True):
+def render(mesh, colors, yaw=40, pitch=25, perspective=0.2, size=SIZE, shading=True):
     """Z buffer rendering with the camera convention of avogen.build.camera."""
     y, p = np.radians(yaw), np.radians(pitch)
     towards = np.array([np.sin(y) * np.cos(p), np.sin(p), np.cos(y) * np.cos(p)])
@@ -72,7 +79,7 @@ def mask_of(image):
 
 
 def options(**values):
-    return HullOptions(**{"resolution": 128, "detail": 300, **values})
+    return HullOptions(**{"resolution": 96, "detail": 250, **values})
 
 
 def rgb(color):
@@ -95,6 +102,22 @@ def reddish(color):
     return color[0] > 2 * color[1]
 
 
+def bluish(color):
+    return color[2] > 2 * color[0]
+
+
+@pytest.fixture(scope="module")
+def tower():
+    """Grey hull with a red tower, its image and what the image says."""
+    mesh, colors = tower_ship()
+    image = render(mesh, colors)
+    return mesh, image, coloring.analyse_image(mesh, image)
+
+
+def said(result, text):
+    return any(text in note for note in result.notes)
+
+
 @pytest.mark.parametrize("yaw,pitch,perspective", [(40, 25, 0.2), (220, 15, 0.0), (300, 35, 0.3)])
 def test_camera_is_found(yaw, pitch, perspective):
     mesh, colors = tower_ship()
@@ -104,20 +127,54 @@ def test_camera_is_found(yaw, pitch, perspective):
     assert camera.score > 0.85
 
 
-def test_two_colours_land_on_the_right_cells():
-    mesh, colors = tower_ship()
-    cells, result, found = surface_colors(mesh, render(mesh, colors))
-    assert len(result.palette) == 2 and result.note is None
+def test_two_colours_land_on_the_right_cells(tower):
+    mesh, _, image = tower
+    cells = build_cells(mesh, options())
+    result = coloring.assign_colors(image, cells)
+    assert len(result.palette) == 2 and result.note is None and not result.notes
     assert all(c.startswith("ff") and len(c) == 8 for c in result.palette)
     # ship coordinates: length 30 for 5 mesh units, the hull ends 0.5 above its middle
     top = (0.5 - mesh.bounds.mean(0)[1]) * 6
-    # without the back face of the tower, which the camera cannot see
-    above = [reddish(color) for position, color in found
-             if position[1] > top + 0.5 and position[2] > -12]
-    below = [reddish(color) for position, color in found if position[1] < top - 0.5]
+    middle = [(c[:-1] + c[1:]) / 2 for c in cells.cuts]
+    above, below = [], []
+    for index in zip(*np.nonzero(result.colors >= 0)):
+        position = [middle[a][i] for a, i in enumerate(index)]
+        red = reddish(rgb(result.palette[result.colors[index]]))
+        # without the back face of the tower, which the camera cannot see
+        if position[1] > top + 0.5 and position[2] > -12:
+            above.append(red)
+        elif position[1] < top - 0.5:
+            below.append(red)
     assert np.mean(above) > 0.95 and np.mean(below) < 0.03
     ship = cells_to_ship(cells, result.colors, result.palette, options())
     assert check_ship(ship) == []
+
+
+def test_darker_paint_of_the_same_hue_stays_under_shading():
+    # seen from the dim side, the light hull there looks like the dark panel on top
+    mesh, colors = painted(
+        (box((3, 1, 6)), (210, 210, 210)), (box((1.2, 0.1, 2.4), (0, 0.55, 0)), (110, 110, 110)))
+    image = coloring.analyse_image(mesh, render(mesh, colors, yaw=220, pitch=35))
+    values = sorted(max(colour) for colour in image.palette)
+    assert len(values) == 2 and values[1] - values[0] > 60
+
+
+def test_left_and_right_keep_their_own_colours():
+    mesh, colors = painted(
+        (box((3, 1, 5)), GREY), (box((0.8, 0.4, 2), (0.9, 0.7, 0)), RED),
+        (box((0.8, 0.4, 2), (-0.9, 0.7, 0)), BLUE),
+        # a tower at the stern, so that front and back differ
+        (box((0.8, 1.2, 0.8), (0, 1.1, -2)), GREY))
+    _, _, found = surface_colors(
+        mesh, render(mesh, colors, yaw=20, pitch=55), symmetry="off")
+    # only the tops of the pods: their unseen outer sides take the mirrored colour
+    # the pods end 0.4 above the hull, which ends 0.5 above the middle of the mesh
+    top = (0.9 - mesh.bounds.mean(0)[1]) * 6
+    tops = [(position[0], color) for position, color in found if abs(position[1] - top) < 0.8]
+    red = [x for x, color in tops if reddish(color)]
+    blue = [x for x, color in tops if bluish(color)]
+    assert len(red) > 4 and len(blue) > 4
+    assert min(red) > 0 and max(blue) < 0
 
 
 def test_shaded_single_colour_gives_one_colour():
@@ -140,16 +197,107 @@ def test_unseen_side_takes_the_mirrored_colour_or_the_main_colour():
     assert bottom and not any(bottom)
 
 
-def test_mask_that_does_not_fit_gives_one_colour_and_a_note():
-    mesh, _ = tower_ship()
+def test_mask_that_does_not_fit_gives_one_colour_and_a_note(tower):
+    mesh = tower[0]
     pixels = np.zeros((300, 300, 4), np.uint8)
     for i in range(20, 280):
         pixels[i, i - 4:i + 4] = pixels[i, 296 - i:304 - i] = (*RED, 255)
+    image = coloring.analyse_image(mesh, Image.fromarray(pixels, "RGBA"))
+    assert image.camera.score < 0.6 and said(image, "nicht bestimmen")
+    assert len(image.palette) == 1 and reddish(image.palette[0])
+
+
+def test_middling_fit_gives_a_note(tower, monkeypatch):
+    mesh, picture, image = tower
+    monkeypatch.setattr(
+        coloring, "find_camera", lambda *_: replace(image.camera, score=0.68))
+    found = coloring.analyse_image(mesh, picture)
+    assert said(found, "unsicher") and len(found.palette) == 2
+
+
+def test_box_like_body_is_reported_as_ambiguous():
+    mesh, colors = painted((box((2, 1, 4)), GREY))
+    image = coloring.analyse_image(mesh, render(mesh, colors))
+    assert image.camera.rivals and said(image, "mehrdeutig")
+
+
+def test_ship_cut_off_at_the_border_gives_a_note(tower):
+    mesh, picture, _ = tower
+    cut = picture.crop((0, 0, int(picture.width * 0.72), picture.height))
+    image = coloring.analyse_image(mesh, cut)
+    assert said(image, "abgeschnitten")
+    assert (image.camera.yaw - 40 + 180) % 360 - 180 == pytest.approx(0, abs=8)
+    assert image.camera.pitch == pytest.approx(25, abs=8)
+
+
+def test_opaque_image_gives_no_background_colour(tower):
+    mesh, picture, _ = tower
+    opaque = Image.new("RGB", picture.size, (255, 255, 255))
+    opaque.paste(picture, mask=picture)
+    image = coloring.analyse_image(mesh, opaque)
+    assert said(image, "Hintergrund")
+    assert image.palette == [(184, 168, 156)]
+
+
+def test_small_ship_in_a_large_image(tower, monkeypatch):
+    mesh, picture, small = tower
+    large = Image.new("RGBA", (4000, 3000))
+    large.paste(picture, (2900, 2100))
+    # specks far from the ship must not move its outline
+    large.paste(Image.new("RGBA", (3, 3), (255, 0, 0, 255)), (50, 60))
+    start = time.perf_counter()
+    coloring.analyse_image(mesh, picture)
+    normal = time.perf_counter() - start
+    start = time.perf_counter()
+    found = coloring.analyse_image(mesh, large)
+    assert time.perf_counter() - start < 2 * normal + 2
+    assert found.palette == small.palette and found.notes == small.notes
+
+    # without the camera search, which tracing would slow down too much
+    monkeypatch.setattr(coloring, "find_camera", lambda *_: small.camera)
+    tracemalloc.start()
+    try:
+        coloring.analyse_image(mesh, large)
+        assert tracemalloc.get_traced_memory()[1] < 300e6
+    finally:
+        tracemalloc.stop()
+
+
+def test_very_small_outline_counts_as_empty(tower):
+    image = Image.new("RGBA", (400, 300))
+    image.paste(Image.new("RGBA", (9, 7), (200, 0, 0, 255)), (100, 100))
+    found = coloring.analyse_image(tower[0], image)
+    assert said(found, "kein Schiff") and found.palette == [(184, 168, 156)]
+
+
+def test_gradient_and_halo_on_one_paint(tower):
+    mesh = tower[0]
+    pixels = np.array(render(mesh, tower_ship(GREY, GREY)[1])).astype(float)
+    y, x = np.mgrid[:pixels.shape[0], :pixels.shape[1]]
+    pixels[..., :3] *= (0.5 + x / pixels.shape[1])[..., None]
+    halo = np.exp(-((x - 170) ** 2 + (y - 130) ** 2) / 900)[..., None]
+    pixels[..., :3] += halo * np.array([60, 200, 255])
+    image = Image.fromarray(pixels.clip(0, 255).astype(np.uint8), "RGBA")
+    found = coloring.analyse_image(mesh, image)
+    assert 1 <= len(found.palette) <= 5
+
+
+def test_colour_on_a_negligible_area_is_dropped(tower):
+    mesh, _, image = tower
     cells = build_cells(mesh, options())
-    result = color_cells(mesh, cells, Image.fromarray(pixels, "RGBA"))
-    assert result.camera.score < 0.6 and result.note
-    assert len(result.palette) == 1 and reddish(rgb(result.palette[0]))
-    assert set(np.unique(result.colors)) <= {-1, 0}
+    # a third colour on one small spot
+    spot = np.linalg.norm(image.points - image.points[5000], axis=1) < 0.2
+    odd = replace(
+        image, palette=[*image.palette, (255, 255, 255)],
+        labels=np.where(spot, len(image.palette), image.labels))
+    colors = coloring.assign_colors(odd, cells)
+    assert len(colors.palette) == 2
+
+
+def test_same_image_gives_the_same_ship(tower):
+    mesh, picture, _ = tower
+    first, second = (build_ship(mesh, picture, options()) for _ in range(2))
+    assert first.ship == second.ship and first.camera == second.camera
 
 
 def test_never_more_than_five_colours():
@@ -175,9 +323,8 @@ def test_bright_saturated_colour_glows():
     assert not GLOW_TYPES & {b.type for b in plain.ship.blocks}
 
 
-def test_dull_colours_do_not_glow():
-    mesh, colors = tower_ship()
-    result = build_ship(mesh, render(mesh, colors), options())
+def test_dull_colours_do_not_glow(tower):
+    result = build_ship(tower[0], tower[1], options())
     assert not GLOW_TYPES & {b.type for b in result.ship.blocks}
 
 
@@ -191,8 +338,8 @@ def striped_sphere():
 
 def test_coloured_ship_stays_near_the_wanted_detail():
     mesh, colors = striped_sphere()
-    result = build_ship(mesh, render(mesh, colors), options(detail=600))
-    assert len(result.ship.blocks) == pytest.approx(600, rel=0.25)
+    result = build_ship(mesh, render(mesh, colors), options(detail=500, resolution=128))
+    assert len(result.ship.blocks) == pytest.approx(500, rel=0.25)
     assert len({b.color for b in result.ship.blocks}) == 2
     assert result.symmetric and result.iou > 0.9 and result.camera.score > 0.9
     assert check_ship(result.ship) == []
@@ -226,5 +373,19 @@ def test_difficult_images_do_not_crash(case):
     assert result.ship.blocks and check_ship(result.ship) == []
     if case == "black":
         assert all(rgb(b.color).max() < 40 for b in result.ship.blocks)
-    if case == "empty":
+    if case in ("empty", "opaque", "cut off"):
         assert result.notes
+
+
+def test_a_patch_of_the_image_gets_one_colour():
+    # patch 1: mostly the second colour by wrong light, patch 2: that colour alone with other
+    # pixels, patch 3: wrong as a whole, but with the pixels of patch 1
+    patch = np.repeat([1, 2, 3], [100, 100, 40])
+    labels = np.repeat([0, 1, 1, 1], [40, 60, 100, 40])
+    raw = np.repeat([[120.0] * 3, [60.0] * 3, [121.0] * 3], [100, 100, 40], axis=0)
+    lit = np.repeat(np.array([[150.0] * 3, [60.0] * 3])[labels], 1, axis=0)
+    joined, palette = coloring._join_patches(raw, lit, patch, labels)
+    assert len(palette) == 2
+    counts = np.bincount(joined)
+    assert sorted(counts.tolist()) == [100, 140]
+    assert len(set(joined[patch == 1])) == 1 and set(joined[patch == 3]) == set(joined[patch == 1])

@@ -324,7 +324,7 @@ def build_ship(mesh, image_rgba: Image.Image | None, options: HullOptions) -> Bu
                 break
         request = max(1, round(request * wanted / count))
 
-    notes = [image.note] if image.note else []
+    notes = list(image.notes)
     if best is None:
         # even coarse grids break into too many colour patches
         cells = fitter.fit(wanted)

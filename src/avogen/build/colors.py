@@ -11,18 +11,32 @@ import trimesh
 from PIL import Image
 from scipy import ndimage
 
-from avogen.build.camera import Camera, find_camera, outline_box, project, to_pixels, view_axes
+from avogen.build.camera import (
+    Camera, cut_sides, find_camera, outline_box, project, to_pixels, view_axes,
+)
 
 if TYPE_CHECKING:
     from avogen.build.hull import Cells
 
-# below this overlap of the outlines the camera is not trusted
-MIN_SCORE = 0.6
+# below this overlap of the outlines the camera is not trusted, below the second it is doubted
+MIN_SCORE, _SURE_SCORE = 0.6, 0.75
+# longer side of the image that is analysed, and the smallest ship in it that counts
+_MAX_SIDE, _MIN_SIDE, _MIN_PIXELS = 1024, 16, 200
+# parts of the mask smaller than this share of the largest one are specks
+_SPECK = 0.005
+# colours on less than this share of the surface are dropped
+_MIN_AREA_SHARE = 0.003
 _SAMPLES = 60_000
 # points of the depth buffer that decides which samples the camera sees
 _DEPTH_SAMPLES = 300_000
 # log brightness that a sample may differ from the light model before it is doubted
 _MISFIT = 0.15
+# largest difference between neighbouring pixels of one flat patch of the image
+_FLAT = 12
+# a patch takes the most frequent colour of the image that holds this share of it
+_PATCH_SHARE = 0.25
+# patches whose pixels differ by no more than this have the same shade of the same paint
+_SAME_PIXEL = 2
 # samples seen by the camera that are needed to take colours from them
 _MIN_VISIBLE = 50
 # colours closer than this (CIELAB, lightness weighted down) are one colour
@@ -41,6 +55,16 @@ _NO_CAMERA_NOTE = (
     "Das Schiff ist einfarbig in der Hauptfarbe des Bildes."
 )
 _EMPTY_NOTE = "Im Bild ist kein Schiff zu sehen. Das Schiff hat die Standardfarbe."
+_OPAQUE_NOTE = (
+    "Das Bild hat keinen freigestellten Hintergrund. Das Schiff hat die Standardfarbe."
+)
+_CUT_NOTE = "Das Schiff ist am Bildrand abgeschnitten. Die Farben können verschoben sein."
+_UNSURE_NOTE = (
+    "Die Blickrichtung des Bildes ist unsicher. Farben können an der falschen Stelle sitzen."
+)
+_AMBIGUOUS_NOTE = (
+    "Die Blickrichtung des Bildes ist mehrdeutig. Farben können auf der falschen Seite sitzen."
+)
 
 
 @dataclass
@@ -48,8 +72,12 @@ class ColorResult:
     colors: np.ndarray  # index into palette per cell, -1 where any colour fits
     palette: list[str]  # "ffrrggbb", the most frequent first
     camera: Camera
-    note: str | None
+    notes: tuple[str, ...]  # what the user should know, in German
     glow: tuple[int, ...] = ()  # palette indices that should light up
+
+    @property
+    def note(self) -> str | None:
+        return " ".join(self.notes) or None
 
 
 @dataclass
@@ -61,7 +89,7 @@ class ImageColors:
     labels: np.ndarray  # palette index per point
     palette: list[tuple[int, int, int]]
     camera: Camera
-    note: str | None
+    notes: tuple[str, ...]
     glow: tuple[int, ...]
 
 
@@ -74,32 +102,76 @@ def color_cells(
 
 def analyse_image(mesh, image_rgba: Image.Image, max_colors: int = 5) -> ImageColors:
     """Find the camera and the colours of the surface points it sees."""
-    pixels = np.asarray(image_rgba.convert("RGBA"))
-    image, mask = pixels[..., :3].astype(float), pixels[..., 3] > 127
-    camera = find_camera(mesh, mask)
+    image, mask, problem = _cut_to_ship(image_rgba)
     none = np.empty((0, 3))
 
-    def plain(rgb, note):
+    def plain(rgb, camera, *notes):
         colour = tuple(int(v) for v in np.round(rgb))
-        return ImageColors(none, none, np.empty(0, int), [colour], camera, note, ())
+        return ImageColors(none, none, np.empty(0, int), [colour], camera, notes, ())
 
-    if not mask.any():
-        return plain(_FALLBACK_RGB, _EMPTY_NOTE)
+    if problem:
+        return plain(_FALLBACK_RGB, Camera(0.0, 0.0, 0.0, 0.0), problem)
+    camera = find_camera(mesh, mask)
+    notes = (_CUT_NOTE,) if any(cut_sides(mask)) else ()
     if camera.score < MIN_SCORE:
-        return plain(np.median(image[mask], axis=0), _NO_CAMERA_NOTE)
+        return plain(np.median(image[mask], axis=0), camera, *notes, _NO_CAMERA_NOTE)
+    if camera.score < _SURE_SCORE:
+        notes += (_UNSURE_NOTE,)
+    if camera.rivals:
+        notes += (_AMBIGUOUS_NOTE,)
 
     points, faces = trimesh.sample.sample_surface(mesh, _SAMPLES, seed=0)
     points = np.asarray(points)
     normals = np.asarray(mesh.face_normals)[faces]
     if mesh.volume < 0:  # faces wound inside out
         normals = -normals
-    visible, rgb, near = _visible_colors(mesh, points, normals, image, mask, camera)
+    visible, rgb, near, patch = _visible_colors(mesh, points, normals, image, mask, camera)
     if visible.sum() < _MIN_VISIBLE:
-        return plain(np.median(image[mask], axis=0), _NO_CAMERA_NOTE)
+        return plain(np.median(image[mask], axis=0), camera, *notes, _NO_CAMERA_NOTE)
     points, normals, rgb = points[visible], normals[visible], rgb[visible]
     lit = _without_shading(rgb, normals, near[visible])
-    labels, palette = _join_shades(rgb, lit, *_palette(lit, max_colors))
-    return ImageColors(points, normals, labels, palette, camera, None, _glowing(labels, palette))
+    labels, palette = _join_patches(rgb, lit, patch[visible], _palette(lit, max_colors)[0])
+    glow = _glowing(labels, palette)
+    return ImageColors(points, normals, labels, palette, camera, notes, glow)
+
+
+def _cut_to_ship(image_rgba: Image.Image):
+    """(colours, mask, problem): the image cut to the ship, at most _MAX_SIDE pixels long.
+
+    The mask is the alpha channel without specks. With a problem there is nothing to analyse.
+    """
+    rgba = image_rgba.convert("RGBA")
+    alpha = rgba.getchannel("A").point(lambda a: 255 if a > 127 else 0)
+    if alpha.getextrema() == (255, 255):
+        return None, None, _OPAQUE_NOTE
+    box = alpha.getbbox()
+    if box is None:
+        return None, None, _EMPTY_NOTE
+    parts, _ = ndimage.label(np.asarray(alpha.crop(box)) > 0, np.ones((3, 3)))
+    sizes = np.bincount(parts.ravel())
+    sizes[0] = 0
+    kept = sizes >= _SPECK * sizes.max()
+    kept[0] = False
+    mask = kept[parts]
+    ys, xs = np.nonzero(mask)
+    left, top = box[0] + int(xs.min()), box[1] + int(ys.min())
+    right, bottom = box[0] + int(xs.max()) + 1, box[1] + int(ys.max()) + 1
+    longer = max(right - left, bottom - top)
+    if longer < _MIN_SIDE or len(xs) < _MIN_PIXELS:
+        return None, None, _EMPTY_NOTE
+
+    # a margin, so that the mask only reaches the border where the image cuts the ship off
+    margin = max(4, longer // 20)
+    area = (
+        max(left - margin, 0), max(top - margin, 0),
+        min(right + margin, rgba.width), min(bottom + margin, rgba.height))
+    whole = Image.new("L", rgba.size)
+    whole.paste(Image.fromarray(mask.astype(np.uint8) * 255), box[:2])
+    shrink = min(1.0, _MAX_SIDE / max(area[2] - area[0], area[3] - area[1]))
+    size = (round((area[2] - area[0]) * shrink), round((area[3] - area[1]) * shrink))
+    colours = rgba.crop(area).resize(size, Image.NEAREST)
+    cut = whole.crop(area).resize(size, Image.NEAREST)
+    return np.asarray(colours)[..., :3].astype(float), np.asarray(cut) > 0, None
 
 
 def _directions(normals: np.ndarray) -> np.ndarray:
@@ -108,13 +180,17 @@ def _directions(normals: np.ndarray) -> np.ndarray:
 
 
 def _visible_colors(mesh, points, normals, image, mask, camera):
-    """Which points the camera sees, the pixel colour at every point and the surface
-    directions that appear around that pixel (N x 6)."""
+    """Which points the camera sees, the pixel colour at every point, the surface directions
+    that appear around that pixel (N x 6) and the flat patch of the image that the pixel
+    belongs to (0 for none)."""
     centre = mesh.bounds.mean(0)
     dense, faces = trimesh.sample.sample_surface(mesh, _DEPTH_SAMPLES, seed=1)
     dense = np.asarray(dense) - centre
     radius = max(float(np.linalg.norm(dense, axis=1).max()), 1e-12)
     box = outline_box(mask)
+    cut = cut_sides(mask)
+    # sizes on the image relate to the ship
+    longer = int(max(box[2] - box[0], box[3] - box[1]))
 
     def pixels(view, x, y):
         column = np.clip(np.floor(x).astype(int), 0, mask.shape[1] - 1)
@@ -125,12 +201,12 @@ def _visible_colors(mesh, points, normals, image, mask, camera):
     dense_view = project(dense, camera, radius)
     view = project(points - centre, camera, radius)
     count = len(dense)
-    x, y = to_pixels(np.concatenate([dense_view, view]), box, camera)
+    x, y = to_pixels(np.concatenate([dense_view, view]), box, camera, cut)
     dense_row, dense_column = pixels(dense_view, x[:count], y[:count])
     row, column = pixels(view, x[count:], y[count:])
 
     # depth buffer on a coarse raster
-    coarse = max(2, max(mask.shape) // 350)
+    coarse = max(2, longer // 350)
     depth = np.full((mask.shape[0] // coarse + 1, mask.shape[1] // coarse + 1), -np.inf)
     np.maximum.at(depth, (dense_row // coarse, dense_column // coarse), dense_view[:, 2])
     front = view[:, 2] > depth[row // coarse, column // coarse] - 0.02 * radius
@@ -143,19 +219,29 @@ def _visible_colors(mesh, points, normals, image, mask, camera):
     if mesh.volume < 0:
         normal = -normal
     seen[dense_row[order], dense_column[order]] = _directions(normal)
-    reach = 2 * max(3, max(mask.shape) // 150) + 1
+    reach = 2 * max(3, longer // 150) + 1
     near = np.stack(
         [ndimage.maximum_filter(seen == k, reach)[row, column] for k in range(6)], 1)
 
+    # pixels of like colour that hang together
+    spread = ndimage.maximum_filter(image, (3, 3, 1)) - ndimage.minimum_filter(image, (3, 3, 1))
+    patches, _ = ndimage.label(mask & (spread.max(-1) < _FLAT))
+    # the pixels of the edges around a patch belong to it
+    distance, (near_row, near_column) = ndimage.distance_transform_edt(
+        patches == 0, return_indices=True)
+    patches = np.where(distance <= max(2, longer // 300), patches[near_row, near_column], 0)
+
     # pixels at the outline are mixed with the background
-    inner = ndimage.binary_erosion(mask, iterations=max(1, max(mask.shape) // 500))
+    inner = ndimage.binary_erosion(mask, iterations=max(1, longer // 500))
     if inner.sum() < mask.sum() / 2:
         inner = mask
-    return facing & front & inner[row, column], image[row, column], near
+    seen_at = facing & front & inner[row, column]
+    return seen_at, image[row, column], near, patches[row, column]
 
 
-def _without_shading(rgb: np.ndarray, normals: np.ndarray, near: np.ndarray) -> np.ndarray:
+def _without_shading(rgb: np.ndarray, normals: np.ndarray, near: np.ndarray):
     """Remove the light from the colours.
+
 
     The logarithm of the brightness is fitted as a function of the surface direction within
     samples of like hue, with little weight for outliers. The outline of a mesh never matches
@@ -192,8 +278,8 @@ def _without_shading(rgb: np.ndarray, normals: np.ndarray, near: np.ndarray) -> 
     known = np.isin(np.arange(6), _directions(normals[used]))
     others = np.where(near & known, np.abs(albedo[:, None] - solution[:6]), np.inf)
     best = others.argmin(1)
-    replace = (misfit > _MISFIT) & (others[np.arange(len(best)), best] < _MISFIT / 2)
-    light = np.where(replace, solution[:6][best], light)
+    relit = (misfit > _MISFIT) & (others[np.arange(len(best)), best] < _MISFIT / 2)
+    light = np.where(relit, solution[:6][best], light)
     gain = np.exp(np.clip(np.percentile(light, 75) - light, -1.2, 1.2))
     return np.clip((rgb + 8) * gain[:, None] - 8, 0, 255)
 
@@ -250,30 +336,55 @@ def _palette(rgb: np.ndarray, max_colors: int):
     return rank[labels], palette
 
 
-def _join_shades(raw: np.ndarray, rgb: np.ndarray, labels: np.ndarray, palette):
-    """Drop colours whose pixels look like those of a more frequent colour.
+def _join_patches(raw: np.ndarray, rgb: np.ndarray, patch: np.ndarray, labels: np.ndarray):
+    """Give all samples of a flat patch of the image one colour.
 
-    Where mesh and image do not match, a sample gets the wrong light: beige turns white or
-    dark grey. Its pixels still are the ones that the beige samples have.
+    A patch of like pixels is one paint. Where mesh and image do not match, some of its
+    samples get the light of a wrong face and with it another colour: beige turns white or
+    dark grey. So the colour that is most frequent in the whole image (labels are ordered
+    that way) wins, if it has a fair share of the patch. A real second paint has its own
+    pixels and therefore its own patch. A patch may be wrong as a whole: it joins the more
+    frequent colour that has a patch of the very same pixels.
     """
-    pixels = np.round(raw / 6).astype(int)
-    target = list(range(len(palette)))
-    for k in range(1, len(palette)):  # the most frequent colour is first
-        own = pixels[labels == k]
-        for j in range(k):
-            if target[j] != j:
-                continue
-            levels, counts = np.unique(pixels[labels == j], axis=0, return_counts=True)
-            levels = levels[counts >= 0.02 * counts.sum()]
-            explained = (np.abs(own[:, None] - levels[None]).max(-1) <= 1).any(1)
-            if explained.mean() > 0.6:
-                target[k] = j
-                break
-    kept = sorted(set(target))
-    labels = np.searchsorted(kept, np.array(target)[labels])
+    count = labels.max() + 1
+    votes = np.bincount(patch * count + labels, minlength=(patch.max() + 1) * count)
+    votes = votes.reshape(-1, count)
+    fair = votes >= _PATCH_SHARE * votes.sum(1, keepdims=True)
+    labels = np.where((patch > 0) & fair.any(1)[patch], fair.argmax(1)[patch], labels)
+
+    # pixel colour of every patch, joined towards the more frequent colours
+    order = np.argsort(patch, kind="stable")
+    ids, starts = np.unique(patch[order], return_index=True)
+    groups = [g for i, g in zip(ids, np.split(order, starts[1:])) if i and len(g) >= 10]
+    if groups:
+        shade = np.array([np.median(raw[g], axis=0) for g in groups])
+        colour = np.array([np.bincount(labels[g]).argmax() for g in groups])
+        joined = colour.copy()
+        # from the rarest of the frequent colours up, so that the most frequent one wins
+        for k in range(count - 2, -1, -1):
+            # few distinct shades, however many patches there are
+            shades = np.unique(np.round(shade[colour == k]), axis=0)
+            if len(shades):
+                same = (np.abs(shade[:, None] - shades[None]).max(-1) <= _SAME_PIXEL).any(1)
+                joined[same & (colour > k)] = k
+        for g, k in zip(groups, joined):
+            labels[g] = k
+
+    # drop what has become rare, the most frequent colour first
+    counts = np.bincount(labels, minlength=count)
+    kept = [
+        int(k) for k in np.argsort(-counts, kind="stable")
+        if counts[k] >= _MIN_COLOUR_SHARE * len(labels)
+    ]
+    lab = _lab(rgb) * _LAB_WEIGHT
+    centres = np.array([np.median(lab[labels == k], 0) for k in kept])
+    nearest = np.stack([((lab - c) ** 2).sum(-1) for c in centres], -1).argmin(-1)
+    rank = np.full(count, -1)
+    rank[kept] = np.arange(len(kept))
+    labels = np.where(rank[labels] >= 0, rank[labels], nearest)
     palette = [
-        tuple(int(v) for v in np.round(np.median(rgb[labels == n], axis=0)))
-        for n in range(len(kept))
+        tuple(int(v) for v in np.round(np.median(rgb[labels == k], axis=0)))
+        for k in range(len(kept))
     ]
     return labels, palette
 
@@ -342,6 +453,13 @@ def assign_colors(image: ImageColors, cells: Cells) -> ColorResult:
         colors = np.where(colors < 0, mirrored, colors)
     colors = np.where(surface, np.where(colors < 0, 0, colors), -1)
 
+    # a colour on a negligible part of the surface is noise
+    dx, dy, dz = np.meshgrid(*(np.diff(c) for c in cells.cuts), indexing="ij")
+    size = np.where(surface, dx * dy + dy * dz + dx * dz, 0)
+    area = np.bincount(colors[surface], size[surface], len(image.palette))
+    negligible = np.flatnonzero(area < _MIN_AREA_SHARE * area.sum())
+    colors = np.where(np.isin(colors, negligible[negligible > 0]), 0, colors)
+
     # colours that no cell got are left out
     used = sorted({0} | set(colors[colors >= 0].tolist()))
     rank = np.full(len(image.palette) + 1, -1)
@@ -350,6 +468,6 @@ def assign_colors(image: ImageColors, cells: Cells) -> ColorResult:
         colors=rank[colors],
         palette=["ff%02x%02x%02x" % image.palette[k] for k in used],
         camera=image.camera,
-        note=image.note,
+        notes=image.notes,
         glow=tuple(int(rank[k]) for k in image.glow if rank[k] >= 0),
     )

@@ -1,20 +1,26 @@
 """Find the view from which a mesh has the outline of the ship in the image."""
 
 import itertools
-from dataclasses import astuple, dataclass, replace
+from dataclasses import dataclass, replace
 
 import numpy as np
 import trimesh
 from PIL import Image
 from scipy import ndimage
+from scipy.spatial import cKDTree
 
 # longest side of the rasters the outlines are compared on: search, then fine adjustment
 _RASTER, _FINE_RASTER = 96, 192
-_POINTS, _FINE_POINTS = 12_000, 40_000
+_POINTS, _FINE_POINTS = 8_000, 30_000
 _MAX_PERSPECTIVE = 0.6
 # views this close to the best one count as equally good; images are usually taken from above
 _TIE = 0.02
-_CANDIDATES = 6
+# views refined: the best ones and the best of other directions
+_CANDIDATES, _OTHERS, _OTHERS_MARGIN = 6, 4, 0.08
+# views further apart than this in degrees are different answers
+_DIFFERENT = 30.0
+# a mesh is its own mirror image if 98 % of the mirrored points are this close (share of its size)
+_MIRRORED = 0.02
 
 
 @dataclass
@@ -28,6 +34,8 @@ class Camera:
     zoom: float = 1.0
     shift_x: float = 0.0  # as shares of the longer side of the outline
     shift_y: float = 0.0
+    # other views that fit about as well and would colour the ship differently
+    rivals: tuple["Camera", ...] = ()
 
 
 def view_axes(yaw: float, pitch: float) -> np.ndarray:
@@ -45,19 +53,39 @@ def project(points: np.ndarray, camera: Camera, radius: float) -> np.ndarray:
     return view
 
 
+def cut_sides(mask: np.ndarray) -> tuple[bool, bool, bool, bool]:
+    """Whether the mask reaches the left, top, right and bottom border of the image."""
+    return tuple(bool(line.any()) for line in (mask[:, 0], mask[0], mask[:, -1], mask[-1]))
+
+
 def to_pixels(
-    projected: np.ndarray, box: np.ndarray, camera: Camera
+    projected: np.ndarray, box: np.ndarray, camera: Camera,
+    cut: tuple[bool, bool, bool, bool] = (False, False, False, False),
 ) -> tuple[np.ndarray, np.ndarray]:
-    """Fit the projected points into the box (x0, y0, x1, y1) of the outline in the image."""
+    """Fit the projected points into the box (x0, y0, x1, y1) of the outline in the image.
+
+    Where the image cuts the ship off (cut: left, top, right, bottom), the box says nothing
+    about the size, and the ship is aligned with the opposite side.
+    """
     # column by column, which numpy does much faster
     x, y = projected[:, 0], projected[:, 1]
     low, high = np.array([x.min(), y.min()]), np.array([x.max(), y.max()])
     size = np.maximum(high - low, 1e-12)
-    scale = ((box[2:] - box[:2]) / size).mean() * camera.zoom
+    ratio = (box[2:] - box[:2]) / size
+    whole = [not (cut[0] or cut[2]), not (cut[1] or cut[3])]
+    scale = (ratio[whole].mean() if any(whole) else ratio.max()) * camera.zoom
+    centre = (box[:2] + box[2:]) / 2
+    half = size * ratio.max() / 2 if not any(whole) else size * ratio[whole].mean() / 2
+    # in pixels, y points down
+    for axis in range(2):
+        if cut[axis] and not cut[axis + 2]:
+            centre[axis] = box[axis + 2] - half[axis]
+        elif cut[axis + 2] and not cut[axis]:
+            centre[axis] = box[axis] + half[axis]
     longer = max(box[2] - box[0], box[3] - box[1])
     middle = (low + high) / 2
-    x = (projected[:, 0] - middle[0]) * scale + (box[0] + box[2]) / 2 + camera.shift_x * longer
-    y = -(projected[:, 1] - middle[1]) * scale + (box[1] + box[3]) / 2 + camera.shift_y * longer
+    x = (projected[:, 0] - middle[0]) * scale + centre[0] + camera.shift_x * longer
+    y = -(projected[:, 1] - middle[1]) * scale + centre[1] + camera.shift_y * longer
     return x, y
 
 
@@ -74,6 +102,7 @@ class _Outline:
         points, _ = trimesh.sample.sample_surface(mesh, count, seed=0)
         self.points = np.asarray(points) - mesh.bounds.mean(0)
         self.radius = max(float(np.linalg.norm(self.points, axis=1).max()), 1e-12)
+        self.cut = cut_sides(mask)
         box = outline_box(mask)
         shrink = (raster - 8) / max(box[2] - box[0], box[3] - box[1])
         size = (max(1, round(mask.shape[1] * shrink)), max(1, round(mask.shape[0] * shrink)))
@@ -83,7 +112,8 @@ class _Outline:
 
     def __call__(self, camera: Camera) -> Camera:
         """The camera with its score."""
-        x, y = to_pixels(project(self.points, camera, self.radius), self.box, camera)
+        projected = project(self.points, camera, self.radius)
+        x, y = to_pixels(projected, self.box, camera, self.cut)
         column, row = np.floor(x).astype(int), np.floor(y).astype(int)
         height, width = self.target.shape
         inside = (column >= 0) & (column < width) & (row >= 0) & (row < height)
@@ -94,6 +124,33 @@ class _Outline:
         union = np.count_nonzero(image | self.target)
         score = np.count_nonzero(image & self.target) / union if union else 0.0
         return replace(camera, score=float(score))
+
+
+def _angle(a: Camera, b: Camera) -> float:
+    """Degrees between the directions towards two cameras."""
+    cosine = view_axes(a.yaw, a.pitch)[2] @ view_axes(b.yaw, b.pitch)[2]
+    return float(np.degrees(np.arccos(np.clip(cosine, -1, 1))))
+
+
+def _is_mirrored(points: np.ndarray) -> bool:
+    """Whether centred surface points look the same mirrored in x."""
+    points = points[::4]
+    distance = cKDTree(points).query(points * (-1, 1, 1))[0]
+    return bool(np.percentile(distance, 98) < _MIRRORED * np.ptp(points, axis=0).max())
+
+
+def _rivals(chosen: Camera, others: list[Camera], mirrored: bool) -> tuple[Camera, ...]:
+    """Different views that fit about as well as the chosen one.
+
+    Images are taken from above, so views from below do not count against one from above. A
+    mesh that is its own mirror image gets the same colours from the mirrored view.
+    """
+    return tuple(
+        c for c in others
+        if c.score >= chosen.score - _TIE
+        and _angle(c, chosen) > _DIFFERENT
+        and (c.pitch >= 0 or chosen.pitch < 0)
+        and not (mirrored and _angle(replace(c, yaw=-c.yaw), chosen) <= _DIFFERENT))
 
 
 def find_camera(mesh, mask: np.ndarray) -> Camera:
@@ -107,21 +164,30 @@ def find_camera(mesh, mask: np.ndarray) -> Camera:
          for pitch in range(-60, 81, 10)
          for perspective in (0.0, 0.25)),
         key=lambda c: -c.score)
-    refined = [_refine(rough, camera, 5.0, 0.6) for camera in coarse[:_CANDIDATES]]
+    starts = coarse[:_CANDIDATES]
+    for camera in coarse[_CANDIDATES:]:
+        if len(starts) >= _CANDIDATES + _OTHERS or camera.score < coarse[0].score - _OTHERS_MARGIN:
+            break
+        if all(_angle(camera, other) > _DIFFERENT for other in starts):
+            starts.append(camera)
+    refined = [_refine(rough, camera, 5.0, 0.6) for camera in starts]
     best = max(c.score for c in refined)
     chosen = max(
         (c for c in refined if c.score >= best - _TIE),
         key=lambda c: (c.pitch >= 0, c.score))
     fine = _Outline(mesh, mask, _FINE_RASTER, _FINE_POINTS)
     found = _refine(fine, fine(chosen), 2.5, 0.3)
-    return replace(found, yaw=found.yaw % 360)
+    rivals = _rivals(chosen, refined, _is_mirrored(rough.points))
+    return replace(found, yaw=found.yaw % 360, rivals=rivals)
 
 
 def _refine(outline: _Outline, camera: Camera, step: float, smallest: float) -> Camera:
     """Climb to the best score: angles step degrees, the other values in proportion."""
     units = np.array([1.0, 1.0, 0.01, 0.0, 0.004, 0.004, 0.004])
     while step > smallest:
-        values = np.array(astuple(camera))
+        values = np.array([
+            camera.yaw, camera.pitch, camera.perspective, camera.score,
+            camera.zoom, camera.shift_x, camera.shift_y])
         found = camera
         for move in _MOVES:
             moved = values + step * units * move
