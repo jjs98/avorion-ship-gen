@@ -28,6 +28,18 @@ EDGES = (2.0, 4.0, 8.0)
 SCALES = (1, 2, 4, 8)
 SHIP_VALUES = ("sockets", "max_velocity", "acceleration", "yaw", "pitch", "roll")
 SPEC_SOCKETS = (4, 5, 6, 8, 10, 12, 15)
+# The stat each block type contributes; thrusterPower and gyroPower are summed over the axes
+FIT_STATS = {
+    "Engine": "thrust", "Thruster": "thrusterPower", "Gyro": "gyroPower",
+    "InertiaDampener": "inertiaDampening", "ShieldGenerator": "shield",
+    "Generator": "energyYield", "EnergyContainer": "storableEnergy", "CargoBay": "cargoHold",
+    "Hangar": "hangarSpace", "TorpedoStorage": "torpedoSpace",
+}
+# every ship has these even without a block that provides them
+BASE_STATS = ("energyYield", "storableEnergy")
+# blocks of the check plans, not cubes: one block alone, and both as a two-block ship
+CHECK_BLOCKS = (((0, 0, 0), (3, 5, 10)), ((3, 0, 0), (7, 4, 4)))
+MAX_FIT_ERROR = 1e-4
 
 
 def read_block_type_names(enums_html: Path) -> dict[str, list[str]]:
@@ -51,6 +63,34 @@ def volume_exponent(edges: list[float], values: list[float]) -> float:
     """Slope of log(value) over log(volume) of cubes with the given edge lengths."""
     volumes = [math.log(edge**3) for edge in edges]
     return statistics.linear_regression(volumes, [math.log(v) for v in values]).slope
+
+
+def fit_box(edges: list[float], values: list[float], base: float = 0.0) -> tuple[float, float]:
+    """Fit value = base + k * (edge - t)**3 to cubes; t is the wall thickness that does not count."""
+    first, last = values[0] - base, values[-1] - base
+    ratio = (last / first) ** (1 / 3)
+    t = round((ratio * edges[0] - edges[-1]) / (ratio - 1), 6) + 0.0
+    return first / (edges[0] - t) ** 3, t
+
+
+def predict(sizes: list, k: float, t: float, base: float = 0.0) -> float:
+    """Value of a ship with blocks of these sizes: the base once, the wall thickness per block."""
+    return base + sum(k * (x - t) * (y - t) * (z - t) for x, y, z in sizes)
+
+
+def socket_thresholds(samples: list[tuple[float, int]]) -> list[dict]:
+    """Bracket the processing power needed for 2..15 sockets from (processingPower, sockets) pairs."""
+    thresholds = []
+    for sockets in range(2, 16):
+        at = min((power for power, n in samples if n >= sockets), default=None)
+        below = max((power for power, n in samples if n < sockets), default=None)
+        thresholds.append({
+            "sockets": sockets,
+            "processing_power": at,
+            "below": below,
+            "bracket_width": None if at is None or below is None else at - below,
+        })
+    return thresholds
 
 
 def measure_plans(plans: list[dict]) -> list[dict]:
@@ -81,25 +121,44 @@ def measure() -> None:
         ship = cube_probe(block_types[cube["type"]], cube["material"], cube["edge"])
         cube["xml"] = ship_to_xml(ship)
         cube["id"] = f"{cube['type']}/{cube['material']}/{cube['edge']:g}"
-    cube_records = _probe(plans=cubes)
-    _check_errors(cube_records)
-    plans = {r["id"]: r for r in cube_records if r["kind"] == "plan"}
+    checks = _check_plans(block_types)
+    records = _probe(plans=cubes + checks)
+    _check_errors(records)
+    plans = {r["id"]: r for r in records if r["kind"] == "plan"}
     for cube in cubes:
         record = plans[cube.pop("id")]
         del cube["xml"]
         cube.update((k, record[k]) for k in ("money", "resources", "stats"))
+    fits = _fit(cubes, checks, plans)
 
     ships = _ship_series()
     measured = measure_plans([{"id": s["id"], "xml": s.pop("xml")} for s in ships])
     for ship, record in zip(ships, measured):
         ship.update(record)
 
+    thresholds = _sweep_sockets(block_types["ComputerCore"])
+
     _write_json(DATA_DIR / "block_types.json", block_types)
     _write_json(
         DATA_DIR / "measurements.json",
-        {"game_version": _game_version(), "cubes": cubes, "ships": ships},
+        {
+            "game_version": _from_log(r"Avorion server (.+?) running on"),
+            "conditions": _conditions(),
+            "cubes": cubes,
+            "fits": fits,
+            "socket_thresholds": {
+                "note": (
+                    "processing_power is the minimum processingPower measured to give that many "
+                    "sockets; the real threshold lies in (below, processing_power], "
+                    "bracket_width apart. Sockets depend on processingPower; the limit per "
+                    "material from building knowledge is not included."
+                ),
+                "thresholds": thresholds,
+            },
+            "ships": ships,
+        },
     )
-    _print_summary(cubes, ships)
+    _print_summary(cubes, fits, ships, thresholds)
 
 
 def _probe(types=(), plans=(), ships=()) -> list[dict]:
@@ -151,12 +210,110 @@ def _ship_series() -> list[dict]:
     return series
 
 
-def _game_version() -> str:
+def _check_plans(block_types: dict[str, int]) -> list[dict]:
+    """A single non-cubic block and a two-block ship per block type and material."""
+    checks = []
+    for name in CUBE_TYPES:
+        if name not in block_types:
+            continue
+        for material in MATERIALS:
+            for count in (1, 2):
+                blocks = [
+                    Block(
+                        id=i, parent=i - 1, lower=lower, upper=upper, type=block_types[name],
+                        material=material, look=1, up=3, color="ff808080",
+                    )
+                    for i, (lower, upper) in enumerate(CHECK_BLOCKS[:count])
+                ]
+                checks.append({
+                    "id": f"check/{name}/{material}/{count}",
+                    "type": name,
+                    "material": material,
+                    "sizes": [block.size for block in blocks],
+                    "xml": ship_to_xml(Ship(blocks)),
+                })
+    return checks
+
+
+def _stat(record: dict, stat: str) -> float:
+    value = record["stats"][stat]
+    return sum(value) if isinstance(value, list) else value
+
+
+def _fit(cubes: list[dict], checks: list[dict], plans: dict) -> list[dict]:
+    """Fit value = base + k * (x - t)(y - t)(z - t) per block type, material and stat.
+
+    max_error is the largest relative deviation over the cubes and the check plans.
+    """
+    by_key = {(c["type"], c["material"], c["edge"]): c for c in cubes}
+    fits = []
+    for name, material in dict.fromkeys((c["type"], c["material"]) for c in cubes):
+        for stat in filter(None, (FIT_STATS.get(name), "processingPower")):
+            base = _stat(by_key["Hull", material, EDGES[0]], stat) if stat in BASE_STATS else 0
+            values = [_stat(by_key[name, material, edge], stat) for edge in EDGES]
+            if values[0] <= base:
+                continue  # the block does not provide this stat
+            k, t = fit_box(EDGES, values, base)
+            samples = [([(edge,) * 3], value) for edge, value in zip(EDGES, values)]
+            samples += [
+                (check["sizes"], _stat(plans[check["id"]], stat))
+                for check in checks
+                if (check["type"], check["material"]) == (name, material)
+            ]
+            max_error = max(
+                abs(predict(sizes, k, t, base) - value) / (value - base) for sizes, value in samples
+            )
+            fits.append({
+                "type": name, "material": material, "stat": stat,
+                "k": k, "t": t, "base": base, "max_error": max_error,
+            })
+    return fits
+
+
+def _sweep_sockets(core_type: int) -> list[dict]:
+    """Measure computer core cubes and narrow down where each further socket starts."""
+    samples = {}  # volume -> (processingPower, sockets)
+
+    def measure_volumes(volumes):
+        cubes = [
+            {"id": str(i), "xml": ship_to_xml(cube_probe(core_type, 0, volume ** (1 / 3)))}
+            for i, volume in enumerate(volumes)
+        ]
+        for volume, record in zip(volumes, measure_plans(cubes)):
+            if record["sockets"] is None:
+                raise CalibrationError("Slotzahl ist nicht lesbar.")
+            samples[volume] = (record["stats"]["processingPower"], record["sockets"])
+
+    measure_volumes([1.12**i for i in range(90)])
+    for _ in range(2):
+        volume_of = {power: volume for volume, (power, _) in samples.items()}
+        finer = set()
+        for threshold in socket_thresholds(list(samples.values())):
+            if threshold["bracket_width"] is not None:
+                low, high = volume_of[threshold["below"]], volume_of[threshold["processing_power"]]
+                finer.update(low * (high / low) ** (i / 12) for i in range(1, 12))
+        measure_volumes(sorted(finer))
+    return socket_thresholds(list(samples.values()))
+
+
+def _from_log(pattern: str) -> str:
     for log in (WORK_DIR / GALAXY).glob("serverlog*.txt"):
-        found = re.search(r"Avorion server (.+?) running on", log.read_text(errors="replace"))
+        found = re.search(pattern, log.read_text(errors="replace"))
         if found:
             return found[1]
-    raise CalibrationError("Spielversion steht nicht im Serverprotokoll.")
+    raise CalibrationError(f"Im Serverprotokoll fehlt: {pattern}")
+
+
+def _conditions() -> dict:
+    """What the measured values depend on."""
+    return {
+        "crew": "ships carry their ideal crew; without crew speed and acceleration are far lower",
+        "faction": "ships belong to an AI faction, player ships are unverified",
+        "difficulty": _from_log(r"difficulty: (\w+)"),
+        "mods": "only the calibration mod",
+        "units": "game units, unverified in the game's UI: max_velocity, acceleration, "
+                 "yaw, pitch, roll (assumed rad/s)",
+    }
 
 
 def _write_json(path: Path, data) -> None:
@@ -164,24 +321,43 @@ def _write_json(path: Path, data) -> None:
     path.write_text(json.dumps(data, indent=1) + "\n", encoding="utf-8", newline="\n")
 
 
-def _print_summary(cubes: list[dict], ships: list[dict]) -> None:
-    print("Volumen-Exponent je Blocktyp und Wert (kleinster bis größter Wert über die Materialien):")
+def _print_summary(cubes: list[dict], fits: list[dict], ships: list[dict], thresholds: list[dict]) -> None:
+    print("Volumen-Exponent je Blocktyp und Wert (kleinster bis größter Wert über die Materialien),")
+    print("ohne den Grundwert des Schiffs und bei Wanddicke t über das Innenvolumen:")
+    hull = {(c["material"], c["edge"]): c for c in cubes if c["type"] == "Hull"}
+    walls = {(f["type"], f["stat"], f["material"]): f["t"] for f in fits}
     series = {}
     for cube in cubes:
         values = {"money": cube["money"], "resources": sum(cube["resources"]), **cube["stats"]}
         for stat, value in values.items():
             if isinstance(value, list):
-                value = math.hypot(*value)
+                value = sum(value) if stat in FIT_STATS.values() else math.hypot(*value)
+            if stat in BASE_STATS:
+                value -= _stat(hull[cube["material"], cube["edge"]], stat)
             series.setdefault((cube["type"], stat), {}).setdefault(cube["material"], []).append(value)
     for (name, stat), by_material in series.items():
         # a logarithm needs positive values; stats a block does not have are 0
         exponents = [
-            volume_exponent(EDGES, values)
-            for values in by_material.values()
+            volume_exponent([edge - walls.get((name, stat, material), 0) for edge in EDGES], values)
+            for material, values in by_material.items()
             if all(v is not None and v > 0 for v in values)
         ]
         if exponents:
             print(f"  {name:20} {stat:20} {min(exponents):6.3f} {max(exponents):6.3f}")
+
+    print("Formel: Grundwert + k * (x - t)(y - t)(z - t) je Block (k je Material, größter Fehler):")
+    for name, stat in dict.fromkeys((f["type"], f["stat"]) for f in fits):
+        group = [f for f in fits if (f["type"], f["stat"]) == (name, stat)]
+        factors = ", ".join(f"{f['k']:.6g}" for f in group)
+        walls_text = "/".join(sorted({f"{f['t']:g}" for f in group}))
+        error = max(f["max_error"] for f in group)
+        print(f"  {name:20} {stat:18} t={walls_text:5} k={factors} Fehler={error:.1e}")
+        if error > MAX_FIT_ERROR:
+            print(f"Warnung: Formel für {name} {stat} passt nicht zu den Messwerten.")
+
+    print("Slots ab processingPower (Klammerbreite):")
+    for entry in thresholds:
+        print(f"  {entry['sockets']:2}: {entry['processing_power']} ({entry['bracket_width']})")
 
     print("Höchste Slotzahl je Material (gemessen / Spec):")
     for material, expected in zip(MATERIALS, SPEC_SOCKETS):

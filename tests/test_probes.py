@@ -46,6 +46,37 @@ def test_measure_plans_reports_server_errors(monkeypatch):
         probes.measure_plans([{"id": "a", "xml": "<x/>"}])
 
 
+def test_fit_box_with_ship_base():
+    # Generator energyYield, iron: every ship has 5e8 without any generator
+    values = [1.1e9, 5.3e9, 3.89e10]
+    k, t = probes.fit_box([2, 4, 8], values, base=5e8)
+    assert (k, t) == pytest.approx((75e6, 0))
+    assert probes.volume_exponent([2, 4, 8], [v - 5e8 for v in values]) == pytest.approx(1.0)
+
+
+def test_fit_box_with_wall_thickness():
+    # CargoBay cargoHold: only the inner volume counts
+    values = [11.8125, 150.0625, 1476.5625]
+    k, t = probes.fit_box([2, 4, 8], values)
+    assert (k, t) == pytest.approx((3.5, 0.5))
+    assert probes.volume_exponent([e - t for e in (2, 4, 8)], values) == pytest.approx(1.0)
+
+
+def test_predict_counts_base_once_and_wall_per_block():
+    blocks = [(3, 5, 10), (4, 4, 4)]
+    assert probes.predict(blocks, 0.5, 0.5, base=100) == pytest.approx(100 + 53.4375 + 21.4375)
+
+
+def test_socket_thresholds():
+    samples = [(50, 1), (70, 2), (90, 2), (130, 4)]
+    two, three, four, five = probes.socket_thresholds(samples)[:4]
+    assert two == {"sockets": 2, "processing_power": 70, "below": 50, "bracket_width": 20}
+    assert (three["processing_power"], three["below"]) == (130, 90)
+    assert (four["processing_power"], four["below"]) == (130, 90)
+    assert (five["processing_power"], five["below"], five["bracket_width"]) == (None, 130, None)
+    assert [t["sockets"] for t in probes.socket_thresholds(samples)] == list(range(2, 16))
+
+
 @pytest.mark.game
 def test_measurements_are_repeatable():
     ship = {"id": "a", "xml": ship_to_xml(probes.cube_probe(3, 0, 4.0))}

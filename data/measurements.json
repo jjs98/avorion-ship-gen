@@ -1,5 +1,12 @@
 {
  "game_version": "2.6 c4df2098f324",
+ "conditions": {
+  "crew": "ships carry their ideal crew; without crew speed and acceleration are far lower",
+  "faction": "ships belong to an AI faction, player ships are unverified",
+  "difficulty": "Veteran",
+  "mods": "only the calibration mod",
+  "units": "game units, unverified in the game's UI: max_velocity, acceleration, yaw, pitch, roll (assumed rad/s)"
+ },
  "cubes": [
   {
    "type": "Hull",
@@ -22850,6 +22857,1672 @@
    }
   }
  ],
+ "fits": [
+  {
+   "type": "Hull",
+   "material": 0,
+   "stat": "processingPower",
+   "k": 1.0,
+   "t": 0.0,
+   "base": 0,
+   "max_error": 0.0
+  },
+  {
+   "type": "Hull",
+   "material": 1,
+   "stat": "processingPower",
+   "k": 1.0,
+   "t": 0.0,
+   "base": 0,
+   "max_error": 0.0
+  },
+  {
+   "type": "Hull",
+   "material": 2,
+   "stat": "processingPower",
+   "k": 1.0,
+   "t": 0.0,
+   "base": 0,
+   "max_error": 0.0
+  },
+  {
+   "type": "Hull",
+   "material": 3,
+   "stat": "processingPower",
+   "k": 1.0,
+   "t": 0.0,
+   "base": 0,
+   "max_error": 0.0
+  },
+  {
+   "type": "Hull",
+   "material": 4,
+   "stat": "processingPower",
+   "k": 1.0,
+   "t": 0.0,
+   "base": 0,
+   "max_error": 0.0
+  },
+  {
+   "type": "Hull",
+   "material": 5,
+   "stat": "processingPower",
+   "k": 1.0,
+   "t": 0.0,
+   "base": 0,
+   "max_error": 0.0
+  },
+  {
+   "type": "Hull",
+   "material": 6,
+   "stat": "processingPower",
+   "k": 1.0,
+   "t": 0.0,
+   "base": 0,
+   "max_error": 0.0
+  },
+  {
+   "type": "Engine",
+   "material": 0,
+   "stat": "thrust",
+   "k": 2000000.0,
+   "t": 0.0,
+   "base": 0,
+   "max_error": 0.0
+  },
+  {
+   "type": "Engine",
+   "material": 0,
+   "stat": "processingPower",
+   "k": 1.0,
+   "t": 0.0,
+   "base": 0,
+   "max_error": 0.0
+  },
+  {
+   "type": "Engine",
+   "material": 1,
+   "stat": "thrust",
+   "k": 2000000.0,
+   "t": 0.0,
+   "base": 0,
+   "max_error": 0.0
+  },
+  {
+   "type": "Engine",
+   "material": 1,
+   "stat": "processingPower",
+   "k": 1.0,
+   "t": 0.0,
+   "base": 0,
+   "max_error": 0.0
+  },
+  {
+   "type": "Engine",
+   "material": 2,
+   "stat": "thrust",
+   "k": 2000000.0,
+   "t": 0.0,
+   "base": 0,
+   "max_error": 0.0
+  },
+  {
+   "type": "Engine",
+   "material": 2,
+   "stat": "processingPower",
+   "k": 1.0,
+   "t": 0.0,
+   "base": 0,
+   "max_error": 0.0
+  },
+  {
+   "type": "Engine",
+   "material": 3,
+   "stat": "thrust",
+   "k": 2000000.0,
+   "t": 0.0,
+   "base": 0,
+   "max_error": 0.0
+  },
+  {
+   "type": "Engine",
+   "material": 3,
+   "stat": "processingPower",
+   "k": 1.0,
+   "t": 0.0,
+   "base": 0,
+   "max_error": 0.0
+  },
+  {
+   "type": "Engine",
+   "material": 4,
+   "stat": "thrust",
+   "k": 2000000.0,
+   "t": 0.0,
+   "base": 0,
+   "max_error": 0.0
+  },
+  {
+   "type": "Engine",
+   "material": 4,
+   "stat": "processingPower",
+   "k": 1.0,
+   "t": 0.0,
+   "base": 0,
+   "max_error": 0.0
+  },
+  {
+   "type": "Engine",
+   "material": 5,
+   "stat": "thrust",
+   "k": 2000000.0,
+   "t": 0.0,
+   "base": 0,
+   "max_error": 0.0
+  },
+  {
+   "type": "Engine",
+   "material": 5,
+   "stat": "processingPower",
+   "k": 1.0,
+   "t": 0.0,
+   "base": 0,
+   "max_error": 0.0
+  },
+  {
+   "type": "Engine",
+   "material": 6,
+   "stat": "thrust",
+   "k": 2000000.0,
+   "t": 0.0,
+   "base": 0,
+   "max_error": 0.0
+  },
+  {
+   "type": "Engine",
+   "material": 6,
+   "stat": "processingPower",
+   "k": 1.0,
+   "t": 0.0,
+   "base": 0,
+   "max_error": 0.0
+  },
+  {
+   "type": "Thruster",
+   "material": 0,
+   "stat": "thrusterPower",
+   "k": 1500000.0,
+   "t": 0.0,
+   "base": 0,
+   "max_error": 2.4922117758950336e-08
+  },
+  {
+   "type": "Thruster",
+   "material": 0,
+   "stat": "processingPower",
+   "k": 1.0,
+   "t": 0.0,
+   "base": 0,
+   "max_error": 0.0
+  },
+  {
+   "type": "Thruster",
+   "material": 1,
+   "stat": "thrusterPower",
+   "k": 1500000.0,
+   "t": 0.0,
+   "base": 0,
+   "max_error": 2.4922117758950336e-08
+  },
+  {
+   "type": "Thruster",
+   "material": 1,
+   "stat": "processingPower",
+   "k": 1.0,
+   "t": 0.0,
+   "base": 0,
+   "max_error": 0.0
+  },
+  {
+   "type": "Thruster",
+   "material": 2,
+   "stat": "thrusterPower",
+   "k": 1500000.0,
+   "t": 0.0,
+   "base": 0,
+   "max_error": 2.4922117758950336e-08
+  },
+  {
+   "type": "Thruster",
+   "material": 2,
+   "stat": "processingPower",
+   "k": 1.0,
+   "t": 0.0,
+   "base": 0,
+   "max_error": 0.0
+  },
+  {
+   "type": "Thruster",
+   "material": 3,
+   "stat": "thrusterPower",
+   "k": 1500000.0,
+   "t": 0.0,
+   "base": 0,
+   "max_error": 2.4922117758950336e-08
+  },
+  {
+   "type": "Thruster",
+   "material": 3,
+   "stat": "processingPower",
+   "k": 1.0,
+   "t": 0.0,
+   "base": 0,
+   "max_error": 0.0
+  },
+  {
+   "type": "Thruster",
+   "material": 4,
+   "stat": "thrusterPower",
+   "k": 1500000.0,
+   "t": 0.0,
+   "base": 0,
+   "max_error": 2.4922117758950336e-08
+  },
+  {
+   "type": "Thruster",
+   "material": 4,
+   "stat": "processingPower",
+   "k": 1.0,
+   "t": 0.0,
+   "base": 0,
+   "max_error": 0.0
+  },
+  {
+   "type": "Thruster",
+   "material": 5,
+   "stat": "thrusterPower",
+   "k": 1500000.0,
+   "t": 0.0,
+   "base": 0,
+   "max_error": 2.4922117758950336e-08
+  },
+  {
+   "type": "Thruster",
+   "material": 5,
+   "stat": "processingPower",
+   "k": 1.0,
+   "t": 0.0,
+   "base": 0,
+   "max_error": 0.0
+  },
+  {
+   "type": "Thruster",
+   "material": 6,
+   "stat": "thrusterPower",
+   "k": 1500000.0,
+   "t": 0.0,
+   "base": 0,
+   "max_error": 2.4922117758950336e-08
+  },
+  {
+   "type": "Thruster",
+   "material": 6,
+   "stat": "processingPower",
+   "k": 1.0,
+   "t": 0.0,
+   "base": 0,
+   "max_error": 0.0
+  },
+  {
+   "type": "CargoBay",
+   "material": 0,
+   "stat": "cargoHold",
+   "k": 3.5,
+   "t": 0.5,
+   "base": 0,
+   "max_error": 0.0
+  },
+  {
+   "type": "CargoBay",
+   "material": 0,
+   "stat": "processingPower",
+   "k": 1.0,
+   "t": 0.0,
+   "base": 0,
+   "max_error": 0.0
+  },
+  {
+   "type": "CargoBay",
+   "material": 1,
+   "stat": "cargoHold",
+   "k": 3.5,
+   "t": 0.5,
+   "base": 0,
+   "max_error": 0.0
+  },
+  {
+   "type": "CargoBay",
+   "material": 1,
+   "stat": "processingPower",
+   "k": 1.0,
+   "t": 0.0,
+   "base": 0,
+   "max_error": 0.0
+  },
+  {
+   "type": "CargoBay",
+   "material": 2,
+   "stat": "cargoHold",
+   "k": 3.5,
+   "t": 0.5,
+   "base": 0,
+   "max_error": 0.0
+  },
+  {
+   "type": "CargoBay",
+   "material": 2,
+   "stat": "processingPower",
+   "k": 1.0,
+   "t": 0.0,
+   "base": 0,
+   "max_error": 0.0
+  },
+  {
+   "type": "CargoBay",
+   "material": 3,
+   "stat": "cargoHold",
+   "k": 3.5,
+   "t": 0.5,
+   "base": 0,
+   "max_error": 0.0
+  },
+  {
+   "type": "CargoBay",
+   "material": 3,
+   "stat": "processingPower",
+   "k": 1.0,
+   "t": 0.0,
+   "base": 0,
+   "max_error": 0.0
+  },
+  {
+   "type": "CargoBay",
+   "material": 4,
+   "stat": "cargoHold",
+   "k": 3.5,
+   "t": 0.5,
+   "base": 0,
+   "max_error": 0.0
+  },
+  {
+   "type": "CargoBay",
+   "material": 4,
+   "stat": "processingPower",
+   "k": 1.0,
+   "t": 0.0,
+   "base": 0,
+   "max_error": 0.0
+  },
+  {
+   "type": "CargoBay",
+   "material": 5,
+   "stat": "cargoHold",
+   "k": 3.5,
+   "t": 0.5,
+   "base": 0,
+   "max_error": 0.0
+  },
+  {
+   "type": "CargoBay",
+   "material": 5,
+   "stat": "processingPower",
+   "k": 1.0,
+   "t": 0.0,
+   "base": 0,
+   "max_error": 0.0
+  },
+  {
+   "type": "CargoBay",
+   "material": 6,
+   "stat": "cargoHold",
+   "k": 3.5,
+   "t": 0.5,
+   "base": 0,
+   "max_error": 0.0
+  },
+  {
+   "type": "CargoBay",
+   "material": 6,
+   "stat": "processingPower",
+   "k": 1.0,
+   "t": 0.0,
+   "base": 0,
+   "max_error": 0.0
+  },
+  {
+   "type": "Quarters",
+   "material": 0,
+   "stat": "processingPower",
+   "k": 1.0,
+   "t": 0.0,
+   "base": 0,
+   "max_error": 0.0
+  },
+  {
+   "type": "Quarters",
+   "material": 1,
+   "stat": "processingPower",
+   "k": 1.0,
+   "t": 0.0,
+   "base": 0,
+   "max_error": 0.0
+  },
+  {
+   "type": "Quarters",
+   "material": 2,
+   "stat": "processingPower",
+   "k": 1.0,
+   "t": 0.0,
+   "base": 0,
+   "max_error": 0.0
+  },
+  {
+   "type": "Quarters",
+   "material": 3,
+   "stat": "processingPower",
+   "k": 1.0,
+   "t": 0.0,
+   "base": 0,
+   "max_error": 0.0
+  },
+  {
+   "type": "Quarters",
+   "material": 4,
+   "stat": "processingPower",
+   "k": 1.0,
+   "t": 0.0,
+   "base": 0,
+   "max_error": 0.0
+  },
+  {
+   "type": "Quarters",
+   "material": 5,
+   "stat": "processingPower",
+   "k": 1.0,
+   "t": 0.0,
+   "base": 0,
+   "max_error": 0.0
+  },
+  {
+   "type": "Quarters",
+   "material": 6,
+   "stat": "processingPower",
+   "k": 1.0,
+   "t": 0.0,
+   "base": 0,
+   "max_error": 0.0
+  },
+  {
+   "type": "Generator",
+   "material": 0,
+   "stat": "energyYield",
+   "k": 75000000.0,
+   "t": 0.0,
+   "base": 500000000,
+   "max_error": 0.0
+  },
+  {
+   "type": "Generator",
+   "material": 0,
+   "stat": "processingPower",
+   "k": 1.0,
+   "t": 0.0,
+   "base": 0,
+   "max_error": 0.0
+  },
+  {
+   "type": "Generator",
+   "material": 1,
+   "stat": "energyYield",
+   "k": 82500000.0,
+   "t": 0.0,
+   "base": 500000000,
+   "max_error": 1.5412918244949493e-16
+  },
+  {
+   "type": "Generator",
+   "material": 1,
+   "stat": "processingPower",
+   "k": 1.0,
+   "t": 0.0,
+   "base": 0,
+   "max_error": 0.0
+  },
+  {
+   "type": "Generator",
+   "material": 2,
+   "stat": "energyYield",
+   "k": 93750000.0,
+   "t": 0.0,
+   "base": 500000000,
+   "max_error": 0.0
+  },
+  {
+   "type": "Generator",
+   "material": 2,
+   "stat": "processingPower",
+   "k": 1.0,
+   "t": 0.0,
+   "base": 0,
+   "max_error": 0.0
+  },
+  {
+   "type": "Generator",
+   "material": 3,
+   "stat": "energyYield",
+   "k": 108750000.0,
+   "t": 0.0,
+   "base": 500000000,
+   "max_error": 0.0
+  },
+  {
+   "type": "Generator",
+   "material": 3,
+   "stat": "processingPower",
+   "k": 1.0,
+   "t": 0.0,
+   "base": 0,
+   "max_error": 0.0
+  },
+  {
+   "type": "Generator",
+   "material": 4,
+   "stat": "energyYield",
+   "k": 127500000.0,
+   "t": 0.0,
+   "base": 500000000,
+   "max_error": 0.0
+  },
+  {
+   "type": "Generator",
+   "material": 4,
+   "stat": "processingPower",
+   "k": 1.0,
+   "t": 0.0,
+   "base": 0,
+   "max_error": 0.0
+  },
+  {
+   "type": "Generator",
+   "material": 5,
+   "stat": "energyYield",
+   "k": 150000000.0,
+   "t": 0.0,
+   "base": 500000000,
+   "max_error": 0.0
+  },
+  {
+   "type": "Generator",
+   "material": 5,
+   "stat": "processingPower",
+   "k": 1.0,
+   "t": 0.0,
+   "base": 0,
+   "max_error": 0.0
+  },
+  {
+   "type": "Generator",
+   "material": 6,
+   "stat": "energyYield",
+   "k": 176250000.0,
+   "t": 0.0,
+   "base": 500000000,
+   "max_error": 0.0
+  },
+  {
+   "type": "Generator",
+   "material": 6,
+   "stat": "processingPower",
+   "k": 1.0,
+   "t": 0.0,
+   "base": 0,
+   "max_error": 0.0
+  },
+  {
+   "type": "EnergyContainer",
+   "material": 0,
+   "stat": "storableEnergy",
+   "k": 1875000000.0,
+   "t": 0.0,
+   "base": 20000000000,
+   "max_error": 0.0
+  },
+  {
+   "type": "EnergyContainer",
+   "material": 0,
+   "stat": "processingPower",
+   "k": 1.0,
+   "t": 0.0,
+   "base": 0,
+   "max_error": 0.0
+  },
+  {
+   "type": "EnergyContainer",
+   "material": 1,
+   "stat": "storableEnergy",
+   "k": 2062500000.0,
+   "t": 0.0,
+   "base": 20000000000,
+   "max_error": 1.972853535353535e-16
+  },
+  {
+   "type": "EnergyContainer",
+   "material": 1,
+   "stat": "processingPower",
+   "k": 1.0,
+   "t": 0.0,
+   "base": 0,
+   "max_error": 0.0
+  },
+  {
+   "type": "EnergyContainer",
+   "material": 2,
+   "stat": "storableEnergy",
+   "k": 2343750000.0,
+   "t": 0.0,
+   "base": 20000000000,
+   "max_error": 0.0
+  },
+  {
+   "type": "EnergyContainer",
+   "material": 2,
+   "stat": "processingPower",
+   "k": 1.0,
+   "t": 0.0,
+   "base": 0,
+   "max_error": 0.0
+  },
+  {
+   "type": "EnergyContainer",
+   "material": 3,
+   "stat": "storableEnergy",
+   "k": 2718750000.0,
+   "t": 0.0,
+   "base": 20000000000,
+   "max_error": 0.0
+  },
+  {
+   "type": "EnergyContainer",
+   "material": 3,
+   "stat": "processingPower",
+   "k": 1.0,
+   "t": 0.0,
+   "base": 0,
+   "max_error": 0.0
+  },
+  {
+   "type": "EnergyContainer",
+   "material": 4,
+   "stat": "storableEnergy",
+   "k": 3187500000.0,
+   "t": 0.0,
+   "base": 20000000000,
+   "max_error": 0.0
+  },
+  {
+   "type": "EnergyContainer",
+   "material": 4,
+   "stat": "processingPower",
+   "k": 1.0,
+   "t": 0.0,
+   "base": 0,
+   "max_error": 0.0
+  },
+  {
+   "type": "EnergyContainer",
+   "material": 5,
+   "stat": "storableEnergy",
+   "k": 3750000000.0,
+   "t": 0.0,
+   "base": 20000000000,
+   "max_error": 0.0
+  },
+  {
+   "type": "EnergyContainer",
+   "material": 5,
+   "stat": "processingPower",
+   "k": 1.0,
+   "t": 0.0,
+   "base": 0,
+   "max_error": 0.0
+  },
+  {
+   "type": "EnergyContainer",
+   "material": 6,
+   "stat": "storableEnergy",
+   "k": 4406250000.0,
+   "t": 0.0,
+   "base": 20000000000,
+   "max_error": 0.0
+  },
+  {
+   "type": "EnergyContainer",
+   "material": 6,
+   "stat": "processingPower",
+   "k": 1.0,
+   "t": 0.0,
+   "base": 0,
+   "max_error": 0.0
+  },
+  {
+   "type": "ShieldGenerator",
+   "material": 0,
+   "stat": "shield",
+   "k": 50.0,
+   "t": 0.0,
+   "base": 0,
+   "max_error": 0.0
+  },
+  {
+   "type": "ShieldGenerator",
+   "material": 0,
+   "stat": "processingPower",
+   "k": 1.0,
+   "t": 0.0,
+   "base": 0,
+   "max_error": 0.0
+  },
+  {
+   "type": "ShieldGenerator",
+   "material": 1,
+   "stat": "shield",
+   "k": 75.0,
+   "t": 0.0,
+   "base": 0,
+   "max_error": 0.0
+  },
+  {
+   "type": "ShieldGenerator",
+   "material": 1,
+   "stat": "processingPower",
+   "k": 1.0,
+   "t": 0.0,
+   "base": 0,
+   "max_error": 0.0
+  },
+  {
+   "type": "ShieldGenerator",
+   "material": 2,
+   "stat": "shield",
+   "k": 112.5,
+   "t": 0.0,
+   "base": 0,
+   "max_error": 0.0
+  },
+  {
+   "type": "ShieldGenerator",
+   "material": 2,
+   "stat": "processingPower",
+   "k": 1.0,
+   "t": 0.0,
+   "base": 0,
+   "max_error": 0.0
+  },
+  {
+   "type": "ShieldGenerator",
+   "material": 3,
+   "stat": "shield",
+   "k": 168.75,
+   "t": 0.0,
+   "base": 0,
+   "max_error": 0.0
+  },
+  {
+   "type": "ShieldGenerator",
+   "material": 3,
+   "stat": "processingPower",
+   "k": 1.0,
+   "t": 0.0,
+   "base": 0,
+   "max_error": 0.0
+  },
+  {
+   "type": "ShieldGenerator",
+   "material": 4,
+   "stat": "shield",
+   "k": 253.125,
+   "t": 0.0,
+   "base": 0,
+   "max_error": 0.0
+  },
+  {
+   "type": "ShieldGenerator",
+   "material": 4,
+   "stat": "processingPower",
+   "k": 1.0,
+   "t": 0.0,
+   "base": 0,
+   "max_error": 0.0
+  },
+  {
+   "type": "ShieldGenerator",
+   "material": 5,
+   "stat": "shield",
+   "k": 379.6875,
+   "t": 0.0,
+   "base": 0,
+   "max_error": 0.0
+  },
+  {
+   "type": "ShieldGenerator",
+   "material": 5,
+   "stat": "processingPower",
+   "k": 1.0,
+   "t": 0.0,
+   "base": 0,
+   "max_error": 0.0
+  },
+  {
+   "type": "ShieldGenerator",
+   "material": 6,
+   "stat": "shield",
+   "k": 569.53125,
+   "t": 0.0,
+   "base": 0,
+   "max_error": 0.0
+  },
+  {
+   "type": "ShieldGenerator",
+   "material": 6,
+   "stat": "processingPower",
+   "k": 1.0,
+   "t": 0.0,
+   "base": 0,
+   "max_error": 0.0
+  },
+  {
+   "type": "ComputerCore",
+   "material": 0,
+   "stat": "processingPower",
+   "k": 7.5,
+   "t": 0.0,
+   "base": 0,
+   "max_error": 0.0
+  },
+  {
+   "type": "ComputerCore",
+   "material": 1,
+   "stat": "processingPower",
+   "k": 7.5,
+   "t": 0.0,
+   "base": 0,
+   "max_error": 0.0
+  },
+  {
+   "type": "ComputerCore",
+   "material": 2,
+   "stat": "processingPower",
+   "k": 7.5,
+   "t": 0.0,
+   "base": 0,
+   "max_error": 0.0
+  },
+  {
+   "type": "ComputerCore",
+   "material": 3,
+   "stat": "processingPower",
+   "k": 7.5,
+   "t": 0.0,
+   "base": 0,
+   "max_error": 0.0
+  },
+  {
+   "type": "ComputerCore",
+   "material": 4,
+   "stat": "processingPower",
+   "k": 7.5,
+   "t": 0.0,
+   "base": 0,
+   "max_error": 0.0
+  },
+  {
+   "type": "ComputerCore",
+   "material": 5,
+   "stat": "processingPower",
+   "k": 7.5,
+   "t": 0.0,
+   "base": 0,
+   "max_error": 0.0
+  },
+  {
+   "type": "ComputerCore",
+   "material": 6,
+   "stat": "processingPower",
+   "k": 7.5,
+   "t": 0.0,
+   "base": 0,
+   "max_error": 0.0
+  },
+  {
+   "type": "Hangar",
+   "material": 0,
+   "stat": "hangarSpace",
+   "k": 0.5,
+   "t": 0.5,
+   "base": 0,
+   "max_error": 0.0
+  },
+  {
+   "type": "Hangar",
+   "material": 0,
+   "stat": "processingPower",
+   "k": 0.20000000298023224,
+   "t": 0.0,
+   "base": 0,
+   "max_error": 1.4901161193847656e-08
+  },
+  {
+   "type": "Hangar",
+   "material": 1,
+   "stat": "hangarSpace",
+   "k": 0.5,
+   "t": 0.5,
+   "base": 0,
+   "max_error": 0.0
+  },
+  {
+   "type": "Hangar",
+   "material": 1,
+   "stat": "processingPower",
+   "k": 0.20000000298023224,
+   "t": 0.0,
+   "base": 0,
+   "max_error": 1.4901161193847656e-08
+  },
+  {
+   "type": "Hangar",
+   "material": 2,
+   "stat": "hangarSpace",
+   "k": 0.5,
+   "t": 0.5,
+   "base": 0,
+   "max_error": 0.0
+  },
+  {
+   "type": "Hangar",
+   "material": 2,
+   "stat": "processingPower",
+   "k": 0.20000000298023224,
+   "t": 0.0,
+   "base": 0,
+   "max_error": 1.4901161193847656e-08
+  },
+  {
+   "type": "Hangar",
+   "material": 3,
+   "stat": "hangarSpace",
+   "k": 0.5,
+   "t": 0.5,
+   "base": 0,
+   "max_error": 0.0
+  },
+  {
+   "type": "Hangar",
+   "material": 3,
+   "stat": "processingPower",
+   "k": 0.20000000298023224,
+   "t": 0.0,
+   "base": 0,
+   "max_error": 1.4901161193847656e-08
+  },
+  {
+   "type": "Hangar",
+   "material": 4,
+   "stat": "hangarSpace",
+   "k": 0.5,
+   "t": 0.5,
+   "base": 0,
+   "max_error": 0.0
+  },
+  {
+   "type": "Hangar",
+   "material": 4,
+   "stat": "processingPower",
+   "k": 0.20000000298023224,
+   "t": 0.0,
+   "base": 0,
+   "max_error": 1.4901161193847656e-08
+  },
+  {
+   "type": "Hangar",
+   "material": 5,
+   "stat": "hangarSpace",
+   "k": 0.5,
+   "t": 0.5,
+   "base": 0,
+   "max_error": 0.0
+  },
+  {
+   "type": "Hangar",
+   "material": 5,
+   "stat": "processingPower",
+   "k": 0.20000000298023224,
+   "t": 0.0,
+   "base": 0,
+   "max_error": 1.4901161193847656e-08
+  },
+  {
+   "type": "Hangar",
+   "material": 6,
+   "stat": "hangarSpace",
+   "k": 0.5,
+   "t": 0.5,
+   "base": 0,
+   "max_error": 0.0
+  },
+  {
+   "type": "Hangar",
+   "material": 6,
+   "stat": "processingPower",
+   "k": 0.20000000298023224,
+   "t": 0.0,
+   "base": 0,
+   "max_error": 1.4901161193847656e-08
+  },
+  {
+   "type": "Gyro",
+   "material": 0,
+   "stat": "gyroPower",
+   "k": 3658436213.9917693,
+   "t": 0.0,
+   "base": 0,
+   "max_error": 1.11222669431946e-16
+  },
+  {
+   "type": "Gyro",
+   "material": 0,
+   "stat": "processingPower",
+   "k": 1.0,
+   "t": 0.0,
+   "base": 0,
+   "max_error": 0.0
+  },
+  {
+   "type": "Gyro",
+   "material": 1,
+   "stat": "gyroPower",
+   "k": 3987654320.9876547,
+   "t": 0.0,
+   "base": 0,
+   "max_error": 0.0
+  },
+  {
+   "type": "Gyro",
+   "material": 1,
+   "stat": "processingPower",
+   "k": 1.0,
+   "t": 0.0,
+   "base": 0,
+   "max_error": 0.0
+  },
+  {
+   "type": "Gyro",
+   "material": 2,
+   "stat": "gyroPower",
+   "k": 4481481481.481482,
+   "t": 0.0,
+   "base": 0,
+   "max_error": 0.0
+  },
+  {
+   "type": "Gyro",
+   "material": 2,
+   "stat": "processingPower",
+   "k": 1.0,
+   "t": 0.0,
+   "base": 0,
+   "max_error": 0.0
+  },
+  {
+   "type": "Gyro",
+   "material": 3,
+   "stat": "gyroPower",
+   "k": 5222222222.222222,
+   "t": 0.0,
+   "base": 0,
+   "max_error": 1.558344414893617e-16
+  },
+  {
+   "type": "Gyro",
+   "material": 3,
+   "stat": "processingPower",
+   "k": 1.0,
+   "t": 0.0,
+   "base": 0,
+   "max_error": 0.0
+  },
+  {
+   "type": "Gyro",
+   "material": 4,
+   "stat": "gyroPower",
+   "k": 6333333333.333333,
+   "t": 0.0,
+   "base": 0,
+   "max_error": 0.0
+  },
+  {
+   "type": "Gyro",
+   "material": 4,
+   "stat": "processingPower",
+   "k": 1.0,
+   "t": 0.0,
+   "base": 0,
+   "max_error": 0.0
+  },
+  {
+   "type": "Gyro",
+   "material": 5,
+   "stat": "gyroPower",
+   "k": 8000000000.0,
+   "t": 0.0,
+   "base": 0,
+   "max_error": 0.0
+  },
+  {
+   "type": "Gyro",
+   "material": 5,
+   "stat": "processingPower",
+   "k": 1.0,
+   "t": 0.0,
+   "base": 0,
+   "max_error": 0.0
+  },
+  {
+   "type": "Gyro",
+   "material": 6,
+   "stat": "gyroPower",
+   "k": 10500000000.0,
+   "t": 0.0,
+   "base": 0,
+   "max_error": 0.0
+  },
+  {
+   "type": "Gyro",
+   "material": 6,
+   "stat": "processingPower",
+   "k": 1.0,
+   "t": 0.0,
+   "base": 0,
+   "max_error": 0.0
+  },
+  {
+   "type": "InertiaDampener",
+   "material": 0,
+   "stat": "inertiaDampening",
+   "k": 5438957.475994512,
+   "t": 0.0,
+   "base": 0,
+   "max_error": 0.0
+  },
+  {
+   "type": "InertiaDampener",
+   "material": 0,
+   "stat": "processingPower",
+   "k": 1.0,
+   "t": 0.0,
+   "base": 0,
+   "max_error": 0.0
+  },
+  {
+   "type": "InertiaDampener",
+   "material": 1,
+   "stat": "inertiaDampening",
+   "k": 5658436.21399177,
+   "t": 0.0,
+   "base": 0,
+   "max_error": 0.0
+  },
+  {
+   "type": "InertiaDampener",
+   "material": 1,
+   "stat": "processingPower",
+   "k": 1.0,
+   "t": 0.0,
+   "base": 0,
+   "max_error": 0.0
+  },
+  {
+   "type": "InertiaDampener",
+   "material": 2,
+   "stat": "inertiaDampening",
+   "k": 5987654.320987654,
+   "t": 0.0,
+   "base": 0,
+   "max_error": 1.8606710576381695e-16
+  },
+  {
+   "type": "InertiaDampener",
+   "material": 2,
+   "stat": "processingPower",
+   "k": 1.0,
+   "t": 0.0,
+   "base": 0,
+   "max_error": 0.0
+  },
+  {
+   "type": "InertiaDampener",
+   "material": 3,
+   "stat": "inertiaDampening",
+   "k": 6481481.481481481,
+   "t": 0.0,
+   "base": 0,
+   "max_error": 0.0
+  },
+  {
+   "type": "InertiaDampener",
+   "material": 3,
+   "stat": "processingPower",
+   "k": 1.0,
+   "t": 0.0,
+   "base": 0,
+   "max_error": 0.0
+  },
+  {
+   "type": "InertiaDampener",
+   "material": 4,
+   "stat": "inertiaDampening",
+   "k": 7222222.222222222,
+   "t": 0.0,
+   "base": 0,
+   "max_error": 2.2007868840144233e-16
+  },
+  {
+   "type": "InertiaDampener",
+   "material": 4,
+   "stat": "processingPower",
+   "k": 1.0,
+   "t": 0.0,
+   "base": 0,
+   "max_error": 0.0
+  },
+  {
+   "type": "InertiaDampener",
+   "material": 5,
+   "stat": "inertiaDampening",
+   "k": 8333333.333333333,
+   "t": 0.0,
+   "base": 0,
+   "max_error": 0.0
+  },
+  {
+   "type": "InertiaDampener",
+   "material": 5,
+   "stat": "processingPower",
+   "k": 1.0,
+   "t": 0.0,
+   "base": 0,
+   "max_error": 0.0
+  },
+  {
+   "type": "InertiaDampener",
+   "material": 6,
+   "stat": "inertiaDampening",
+   "k": 10000000.0,
+   "t": 0.0,
+   "base": 0,
+   "max_error": 0.0
+  },
+  {
+   "type": "InertiaDampener",
+   "material": 6,
+   "stat": "processingPower",
+   "k": 1.0,
+   "t": 0.0,
+   "base": 0,
+   "max_error": 0.0
+  },
+  {
+   "type": "TorpedoLauncher",
+   "material": 0,
+   "stat": "processingPower",
+   "k": 1.0,
+   "t": 0.0,
+   "base": 0,
+   "max_error": 0.0
+  },
+  {
+   "type": "TorpedoLauncher",
+   "material": 1,
+   "stat": "processingPower",
+   "k": 1.0,
+   "t": 0.0,
+   "base": 0,
+   "max_error": 0.0
+  },
+  {
+   "type": "TorpedoLauncher",
+   "material": 2,
+   "stat": "processingPower",
+   "k": 1.0,
+   "t": 0.0,
+   "base": 0,
+   "max_error": 0.0
+  },
+  {
+   "type": "TorpedoLauncher",
+   "material": 3,
+   "stat": "processingPower",
+   "k": 1.0,
+   "t": 0.0,
+   "base": 0,
+   "max_error": 0.0
+  },
+  {
+   "type": "TorpedoLauncher",
+   "material": 4,
+   "stat": "processingPower",
+   "k": 1.0,
+   "t": 0.0,
+   "base": 0,
+   "max_error": 0.0
+  },
+  {
+   "type": "TorpedoLauncher",
+   "material": 5,
+   "stat": "processingPower",
+   "k": 1.0,
+   "t": 0.0,
+   "base": 0,
+   "max_error": 0.0
+  },
+  {
+   "type": "TorpedoLauncher",
+   "material": 6,
+   "stat": "processingPower",
+   "k": 1.0,
+   "t": 0.0,
+   "base": 0,
+   "max_error": 0.0
+  },
+  {
+   "type": "TorpedoStorage",
+   "material": 0,
+   "stat": "torpedoSpace",
+   "k": 1.75,
+   "t": 0.25,
+   "base": 0,
+   "max_error": 0.0
+  },
+  {
+   "type": "TorpedoStorage",
+   "material": 0,
+   "stat": "processingPower",
+   "k": 1.0,
+   "t": 0.0,
+   "base": 0,
+   "max_error": 0.0
+  },
+  {
+   "type": "TorpedoStorage",
+   "material": 1,
+   "stat": "torpedoSpace",
+   "k": 1.75,
+   "t": 0.25,
+   "base": 0,
+   "max_error": 0.0
+  },
+  {
+   "type": "TorpedoStorage",
+   "material": 1,
+   "stat": "processingPower",
+   "k": 1.0,
+   "t": 0.0,
+   "base": 0,
+   "max_error": 0.0
+  },
+  {
+   "type": "TorpedoStorage",
+   "material": 2,
+   "stat": "torpedoSpace",
+   "k": 1.75,
+   "t": 0.25,
+   "base": 0,
+   "max_error": 0.0
+  },
+  {
+   "type": "TorpedoStorage",
+   "material": 2,
+   "stat": "processingPower",
+   "k": 1.0,
+   "t": 0.0,
+   "base": 0,
+   "max_error": 0.0
+  },
+  {
+   "type": "TorpedoStorage",
+   "material": 3,
+   "stat": "torpedoSpace",
+   "k": 1.75,
+   "t": 0.25,
+   "base": 0,
+   "max_error": 0.0
+  },
+  {
+   "type": "TorpedoStorage",
+   "material": 3,
+   "stat": "processingPower",
+   "k": 1.0,
+   "t": 0.0,
+   "base": 0,
+   "max_error": 0.0
+  },
+  {
+   "type": "TorpedoStorage",
+   "material": 4,
+   "stat": "torpedoSpace",
+   "k": 1.75,
+   "t": 0.25,
+   "base": 0,
+   "max_error": 0.0
+  },
+  {
+   "type": "TorpedoStorage",
+   "material": 4,
+   "stat": "processingPower",
+   "k": 1.0,
+   "t": 0.0,
+   "base": 0,
+   "max_error": 0.0
+  },
+  {
+   "type": "TorpedoStorage",
+   "material": 5,
+   "stat": "torpedoSpace",
+   "k": 1.75,
+   "t": 0.25,
+   "base": 0,
+   "max_error": 0.0
+  },
+  {
+   "type": "TorpedoStorage",
+   "material": 5,
+   "stat": "processingPower",
+   "k": 1.0,
+   "t": 0.0,
+   "base": 0,
+   "max_error": 0.0
+  },
+  {
+   "type": "TorpedoStorage",
+   "material": 6,
+   "stat": "torpedoSpace",
+   "k": 1.75,
+   "t": 0.25,
+   "base": 0,
+   "max_error": 0.0
+  },
+  {
+   "type": "TorpedoStorage",
+   "material": 6,
+   "stat": "processingPower",
+   "k": 1.0,
+   "t": 0.0,
+   "base": 0,
+   "max_error": 0.0
+  },
+  {
+   "type": "IntegrityGenerator",
+   "material": 0,
+   "stat": "processingPower",
+   "k": 1.0,
+   "t": 0.0,
+   "base": 0,
+   "max_error": 0.0
+  },
+  {
+   "type": "IntegrityGenerator",
+   "material": 1,
+   "stat": "processingPower",
+   "k": 1.0,
+   "t": 0.0,
+   "base": 0,
+   "max_error": 0.0
+  },
+  {
+   "type": "IntegrityGenerator",
+   "material": 2,
+   "stat": "processingPower",
+   "k": 1.0,
+   "t": 0.0,
+   "base": 0,
+   "max_error": 0.0
+  },
+  {
+   "type": "IntegrityGenerator",
+   "material": 3,
+   "stat": "processingPower",
+   "k": 1.0,
+   "t": 0.0,
+   "base": 0,
+   "max_error": 0.0
+  },
+  {
+   "type": "IntegrityGenerator",
+   "material": 4,
+   "stat": "processingPower",
+   "k": 1.0,
+   "t": 0.0,
+   "base": 0,
+   "max_error": 0.0
+  },
+  {
+   "type": "IntegrityGenerator",
+   "material": 5,
+   "stat": "processingPower",
+   "k": 1.0,
+   "t": 0.0,
+   "base": 0,
+   "max_error": 0.0
+  },
+  {
+   "type": "IntegrityGenerator",
+   "material": 6,
+   "stat": "processingPower",
+   "k": 1.0,
+   "t": 0.0,
+   "base": 0,
+   "max_error": 0.0
+  }
+ ],
+ "socket_thresholds": {
+  "note": "processing_power is the minimum processingPower measured to give that many sockets; the real threshold lies in (below, processing_power], bracket_width apart. Sockets depend on processingPower; the limit per material from building knowledge is not included.",
+  "thresholds": [
+   {
+    "sockets": 2,
+    "processing_power": 51.01127743721008,
+    "below": 50.97114443778992,
+    "bracket_width": 0.040132999420166016
+   },
+   {
+    "sockets": 3,
+    "processing_power": 128.00321102142334,
+    "below": 127.9024887084961,
+    "bracket_width": 0.1007223129272461
+   },
+   {
+    "sockets": 4,
+    "processing_power": 320.1903820037842,
+    "below": 319.93846893310547,
+    "bracket_width": 0.25191307067871094
+   },
+   {
+    "sockets": 5,
+    "processing_power": 800.3020477294922,
+    "below": 799.6724510192871,
+    "bracket_width": 0.6295967102050781
+   },
+   {
+    "sockets": 6,
+    "processing_power": 2000.3205871582031,
+    "below": 1998.7472534179688,
+    "bracket_width": 1.573333740234375
+   },
+   {
+    "sockets": 7,
+    "processing_power": 3162.4411010742188,
+    "below": 3159.953155517578,
+    "bracket_width": 2.487945556640625
+   },
+   {
+    "sockets": 8,
+    "processing_power": 5003.652191162109,
+    "below": 4999.716796875,
+    "bracket_width": 3.935394287109375
+   },
+   {
+    "sockets": 9,
+    "processing_power": 7910.609436035156,
+    "below": 7904.387512207031,
+    "bracket_width": 6.221923828125
+   },
+   {
+    "sockets": 10,
+    "processing_power": 12506.413879394531,
+    "below": 12496.576538085938,
+    "bracket_width": 9.83734130859375
+   },
+   {
+    "sockets": 11,
+    "processing_power": 19772.228393554688,
+    "below": 19756.675415039062,
+    "bracket_width": 15.552978515625
+   },
+   {
+    "sockets": 12,
+    "processing_power": 31259.24560546875,
+    "below": 31234.658203125,
+    "bracket_width": 24.58740234375
+   },
+   {
+    "sockets": 13,
+    "processing_power": 43095.267333984375,
+    "below": 43061.3525390625,
+    "bracket_width": 33.914794921875
+   },
+   {
+    "sockets": 14,
+    "processing_power": 59366.14013671875,
+    "below": 59319.42626953125,
+    "bracket_width": 46.7138671875
+   },
+   {
+    "sockets": 15,
+    "processing_power": 78131.14013671875,
+    "below": 78069.66796875,
+    "bracket_width": 61.47216796875
+   }
+  ]
+ },
  "ships": [
   {
    "id": "tutorialship/0/1",
