@@ -1,0 +1,11 @@
+[tools]
+python = "3.10"
+uv = "0.14.0"
+
+[tasks.setup]
+description = "Python-Umgebung einrichten"
+run = "uv sync"
+
+[tasks.test]
+description = "Tests ausführen"
+run = "uv run pytest -q"
