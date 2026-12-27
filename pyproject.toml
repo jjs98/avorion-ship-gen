@@ -7,7 +7,13 @@ dependencies = []
 
 [dependency-groups]
 # numpy, pillow, trimesh: the fast shape tests run without the group "ai".
-dev = ["pytest", "numpy>=1.26,<2", "pillow", "trimesh"]
+dev = [
+    "pytest",
+    "numpy>=1.26,<2",
+    "pillow",
+    "trimesh",
+    "httpx>=0.29.0",
+]
 ai = [
     "torch==2.6.0",
     "torchvision==0.21.0",
@@ -28,6 +34,14 @@ ai = [
     "timm",
     "kornia",
 ]
+app = [
+    "fastapi>=0.162.5",
+    "uvicorn>=0.54.0",
+]
+
+[tool.uv]
+# "app" is needed by "mise run setup" and "mise run app".
+default-groups = ["dev", "app"]
 
 [tool.uv.sources]
 torch = { index = "pytorch-cu124" }

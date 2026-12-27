@@ -1,5 +1,6 @@
 """Read and write Avorion ship files (XML)."""
 
+import math
 import xml.etree.ElementTree as ET
 from dataclasses import dataclass
 from pathlib import Path
@@ -50,17 +51,21 @@ def read_ship(path: Path) -> Ship:
         )
     except ShipFormatError:
         raise
-    except (ET.ParseError, AttributeError, KeyError, ValueError) as error:
+    except (ET.ParseError, AttributeError, LookupError, ValueError) as error:
         raise ShipFormatError(f"Schiffsdatei {path} ist fehlerhaft: {error!r}") from error
 
 
 def _read_block(item: ET.Element) -> Block:
     block = item.find("block").attrib
+    lower = (float(block["lx"]), float(block["ly"]), float(block["lz"]))
+    upper = (float(block["ux"]), float(block["uy"]), float(block["uz"]))
+    if not all(map(math.isfinite, lower + upper)):
+        raise ValueError("Koordinate ist keine endliche Zahl")
     return Block(
         id=int(item.attrib["index"]),
         parent=int(item.attrib["parent"]),
-        lower=(float(block["lx"]), float(block["ly"]), float(block["lz"])),
-        upper=(float(block["ux"]), float(block["uy"]), float(block["uz"])),
+        lower=lower,
+        upper=upper,
         type=int(block["index"]),
         material=int(block["material"]),
         look=int(block["look"]),
