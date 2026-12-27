@@ -37,7 +37,8 @@ Bild zu Schiff läuft über eine 3D-KI. Umrisse aus Seiten- und Draufsichten pas
 - PC: Windows 11, RTX 4070 Ti SUPER (16 GB), Python 3.14 global, Node 26, mise. Frei: C: 459 GB, D: 171 GB.
 - Schiffe: `%APPDATA%\Avorion\ships\*.xml`. Spiel: `D:\Steam\steamapps\common\Avorion`. API-Doku dort unter `Documentation\*.html`.
 - Format: `<ship_design><plan accumulateHealth convex>` oder direkt `<plan>`; darin `<item parent index><block lx ly lz ux uy uz index material look up color secondaryColor/></item>`. Der Wurzelblock hat `parent="-1"`. `item/@index` ist die Block-ID, `block/@index` der Blocktyp. `look`/`up` geben die Ausrichtung als Richtungscode an.
-- Material: 0 Eisen, 1 Titan, 2 Naonit, 3 Trinium, 4 Xanion, 5 Ogonit, 6 Avorion. Maximale Systemslots: 4, 5, 6, 8, 10, 12, 15 (`buildingknowledgeutility.lua`).
+- Material: 0 Eisen, 1 Titan, 2 Naonit, 3 Trinium, 4 Xanion, 5 Ogonit, 6 Avorion.
+- Systemslots hängen von der Rechenleistung des Schiffs ab, nicht vom Material (gemessen, Schwellen in `data/measurements.json`). Zusätzlich begrenzt das Bauwissen des Spielers die Slots: 4, 5, 6, 8, 10, 12, 15 für Eisen bis Avorion (`buildingknowledgeutility.lua`).
 - Beispiele: Inspiration-1 bis -4 haben 495–1002 Blöcke, überwiegend Hülle (Typ 1) und Schrägen (100, 101), meist Eisen, 3–5 Farben. Explorer0 hat 55 Blöcke.
 - Die Enum-Doku nennt Blocktyp-Namen, aber keine Zahlen.
 - Statistikformeln wurden in den Lua-Skripten nicht gefunden. Laut Doku liefert `BlockPlan:getStats()` u. a. Masse, Schub, Thrusterleistung, yaw/pitch/roll, Hangar-, Torpedo- und Frachtraum, Energie, Schild und `processingPower`; `getMoneyValue()` und `getResourceValue()` liefern Kosten; `LoadPlanFromFile`/`LoadPlanFromString` laden Pläne. Ob das im eigenen Server ohne Client funktioniert, ist ungetestet.
@@ -82,7 +83,7 @@ Lokale Web-App im Browser, nur an `127.0.0.1` gebunden, deutsche Oberfläche.
 |---|---|---|
 | Material | eins von sieben | Hauptmaterial. Ein anderes nur, wenn ein nötiger Block darin nicht baubar ist; die App nennt es |
 | Kosten | Credits, optional Materialmenge | Obergrenze |
-| Systemupdates | Zahl | Mindestens so viele Slots; bestimmt vor allem die Schiffsgröße |
+| Systemupdates | Zahl | Mindestens so viele Slots; bestimmt vor allem die Schiffsgröße; Computerkerne helfen mit. Das Bauwissen ist wählbar, Vorgabe passend zum Material |
 | Geschwindigkeit | m/s | Mindestens, ohne Upgrades |
 | Wendigkeit | träge / mittel / wendig, Details als Gieren/Nicken/Rollen | Mindestens |
 | Torpedos | Lagerplatz und Schächte | Mindestens |
@@ -97,7 +98,7 @@ Lokale Web-App im Browser, nur an `127.0.0.1` gebunden, deutsche Oberfläche.
 | Kampfschiff | Panzerung, Schild wenn verfügbar, Energiereserve, Torpedos, optional Hangar |
 | Miner | mittlerer Frachtraum, gute Wendigkeit, Energie für Bergbaulaser |
 
-**Reihenfolge bei Konflikten (Vorschlag):** Material und Kosten sind fest. Danach zählen Systemslots, Fighter-Slots, Torpedos, Tempo, Wendigkeit. Die App liefert die nächstbeste Lösung und nennt jede verfehlte Vorgabe mit Grund. Unmögliches meldet sie schon vor dem Start, z. B. Eisen mit 10 Slots.
+**Reihenfolge bei Konflikten (Vorschlag):** Material und Kosten sind fest. Danach zählen Systemslots, Fighter-Slots, Torpedos, Tempo, Wendigkeit. Die App liefert die nächstbeste Lösung und nennt jede verfehlte Vorgabe mit Grund. Unmögliches meldet sie schon vor dem Start, z. B. 10 Slots bei Bauwissen Eisen (höchstens 4).
 
 Das Schiff wird gleichmäßig skaliert, bis Slots und Räume passen. Proportionen ändern sich nicht: Die Form aus dem Bild hat Vorrang. Reicht sie nicht, wird die Vorgabe als verfehlt gemeldet; Rumpf verbreitern oder Triebwerke anbauen macht der Generator nicht (Vorschlag).
 
