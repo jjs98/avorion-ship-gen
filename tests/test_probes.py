@@ -1,3 +1,5 @@
+import json
+
 import pytest
 
 from avogen.calibration import probes
@@ -83,3 +85,13 @@ def test_measurements_are_repeatable():
     first = probes.measure_plans([ship])
     assert first == probes.measure_plans([ship])
     assert first[0]["sockets"] is not None and first[0]["money"] > 0
+
+
+def test_committed_measurements_carry_the_caveats(monkeypatch):
+    monkeypatch.setattr(probes, "_from_log", lambda pattern: "Veteran")
+    path = probes.DATA_DIR / "measurements.json"
+    notes = json.loads(path.read_text(encoding="utf-8"))["conditions"]["notes"]
+    assert notes == probes._conditions()["notes"]
+    text = " ".join(notes)
+    for fact in ("SUM over x/y/z", "block shape", "orientation", "0.2", "7.5", "floor(0.75*V)+1"):
+        assert fact in text

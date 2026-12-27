@@ -40,6 +40,14 @@ BASE_STATS = ("energyYield", "storableEnergy")
 # blocks of the check plans, not cubes: one block alone, and both as a two-block ship
 CHECK_BLOCKS = (((0, 0, 0), (3, 5, 10)), ((3, 0, 0), (7, 4, 4)))
 MAX_FIT_ERROR = 1e-4
+# caveats for everyone who uses the measured values
+NOTES = [
+    "fits for thrusterPower and gyroPower hold the SUM over x/y/z, not a per-axis value",
+    "the thruster split over the axes depends on block shape; the gyro axis depends on orientation",
+    "turn rates (yaw, pitch, roll) have a floor of 0.2, max_velocity a floor of 7.5; "
+    "do not fit floored points",
+    "Framework resources are floor(0.75*V)+1 per block (V = block volume)",
+]
 
 
 def read_block_type_names(enums_html: Path) -> dict[str, list[str]]:
@@ -313,6 +321,7 @@ def _conditions() -> dict:
         "mods": "only the calibration mod",
         "units": "game units, unverified in the game's UI: max_velocity, acceleration, "
                  "yaw, pitch, roll (assumed rad/s)",
+        "notes": NOTES,
     }
 
 

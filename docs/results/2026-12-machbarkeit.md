@@ -38,9 +38,15 @@ Daten: `data/block_types.json` (170 Typen), `data/measurements.json`.
 | Frachtraum | 0 | 0,5 | 3,5 |
 | Hangar | 0 | 0,5 | 0,5 |
 | Torpedolager | 0 | 0,25 | 1,75 |
-| Rechenleistung | 0 | 0 | Hülle 1, Computerkern 7,5 |
+| Rechenleistung | 0 | 0 | Hülle 1, Computerkern 7,5, Hangar 0,2 |
 
 Auch Schub, Thruster-, Gyro- und Dämpferleistung sowie Schild wachsen linear mit dem Volumen.
+
+**Beim Verwenden beachten** (steht auch in `conditions.notes`):
+- Thruster- und Gyroleistung: `fits` gilt für die Summe über x/y/z, nicht je Achse.
+- Die Aufteilung des Thrusterschubs hängt von der Blockform ab, die Gyro-Achse von der Ausrichtung.
+- Drehraten haben eine Untergrenze von 0,2, das Höchsttempo von 7,5. Solche Punkte nicht anpassen.
+- Gerüst kostet je Block floor(0,75·V)+1 Material.
 
 **Kosten:** Preis und Material werden je Schiff gemessen. Bei Quadern wachsen sie fast linear mit dem Volumen (Exponent des Preises 0,996 bis 1,000, Gerüst ausgenommen). Eine Kostenformel ist noch nicht angepasst und geprüft; das gehört in Plan 4.
 
@@ -67,8 +73,11 @@ Die Grenzen 4 bis 15 aus der Spec sind das Bauwissen des Spielers, keine Eigensc
 | Beschleunigung wich zwischen Vorversuch (9,62) und Messreihe (8,94) ab, Ursache unbekannt | Plan 4 |
 | Blocktyp 0 hat keinen Namen, kommt aber in vier von fünf Schiffen vor | Plan 2 |
 | Preis von Gerüstblöcken folgt keiner geklärten Regel; Generator verzichtet darauf | Plan 4 |
+| Schrägen und Ecken (Blocktypen 100, 101, …) und die Codes `look`/`up` sind nicht geeicht, nur achsparallele Quader mit `look=1`, `up=3` | Plan 3, 4 |
 
 **Version und Mods:** Gemessen wurde mit 2.6. Die Galaxie „Galaxyyy" lief zuletzt mit 2.5.11 und hat 29 aktive Mods. Eine Stichwortsuche fand keinen, der offensichtlich Blockwerte ändert; geprüft ist das nicht.
+
+Mod-IDs (Stand 27.12.2026, `active_mods()`): 1691539727, 1691591293, 1692998037, 1695671502, 1722261398, 1722652757, 1741735681, 1741744976, 1751636748, 1765619430, 1769379152, 1924641337, 1983292357, 1984246343, 2005602096, 2022427999, 2053583501, 2087266240, 2156560487, 2328171251, 2565262170, 2615031730, 2794468392, 2843935966, 2994506144, 3254833644, 3284247087, 3410416463, 3435411775.
 
 ## Entscheidung
 
