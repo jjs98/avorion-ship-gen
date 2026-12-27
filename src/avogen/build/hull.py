@@ -1,0 +1,364 @@
+"""Build a hull from a mesh: fitted block grid, one shape per cell, large blocks, block tree."""
+
+import math
+import time
+from dataclasses import dataclass
+from typing import Literal
+
+import numpy as np
+from scipy import ndimage, sparse
+from scipy.optimize import linprog
+from scipy.sparse import csgraph
+from scipy.spatial import ConvexHull
+
+from avogen.blockshapes import block_vertices
+from avogen.build import grid, merge, occupancy, solver
+from avogen.shipfile import Block, Ship
+
+MAX_BLOCKS = 2000
+MAX_COLORS = 5
+# share of the mirrored volume from which a mesh counts as symmetric
+SYMMETRY_THRESHOLD = 0.8
+# parts below this share of the volume are dropped
+CRUMB_SHARE = 0.002
+DEFAULT_COLOR = "ffb8a89c"
+# cost of surface relative to volume error, in raster steps at 512 steps
+_SURFACE_WEIGHT = 3.0
+# largest cut spacing that gives about 800 blocks for a ship, in raster steps at 512 steps;
+# the smallest spacing is a third of the largest
+_SMAX, _REFERENCE_DETAIL = 12, 800
+_RUNS = 8
+# finer grids are not tried: time and memory grow with the number of cells
+_MAX_CELLS = 1_500_000
+# no further search for the block count after this many seconds
+_SEARCH_SECONDS = 8.0
+
+
+@dataclass
+class HullOptions:
+    detail: int = 800  # wanted number of blocks
+    symmetry: Literal["auto", "on", "off"] = "auto"
+    length: float = 30.0  # length of the ship along z
+    resolution: int = 512  # raster steps along the longest side
+
+
+@dataclass
+class Cells:
+    labels: np.ndarray  # index in templates per cell, -1 empty
+    cuts: list[np.ndarray]  # cut positions per axis in ship coordinates
+    templates: list[solver.Template]
+    symmetric: bool
+    iou: float
+
+
+class BuildError(RuntimeError):
+    """No ship can be built from this mesh."""
+
+
+def build_cells(mesh, options: HullOptions) -> Cells:
+    """Fit a block grid to the mesh with about options.detail blocks after merging."""
+    started = time.perf_counter()
+    triangles = _triangles(mesh)
+    raster = occupancy.rasterise(
+        triangles, options.resolution, options.symmetry, SYMMETRY_THRESHOLD)
+    if not raster.inside.any():
+        raise BuildError("Die Form hat kein Volumen (leer, flach oder zu dünn).")
+
+    cross = np.cross(triangles[:, 1] - triangles[:, 0], triangles[:, 2] - triangles[:, 0])
+    norm = np.linalg.norm(cross, axis=1)
+    normals = cross / np.where(norm > 0, norm, 1)[:, None]
+    centres = triangles.mean(1)
+    weights = [grid.face_weights(normals, norm / 2, centres, raster, a) for a in range(3)]
+
+    size_z = float(np.ptp(triangles[..., 2]))
+    unit = raster.step * options.length / size_z
+    # a target at the limit itself would often end above it
+    detail = min(max(options.detail, 1), round(MAX_BLOCKS * 0.95))
+    scale = options.resolution / 512
+
+    def attempt(smax: int):
+        smin = max(2, math.ceil(smax / 3))
+        cuts = grid.snapped_grid(weights, raster, smin, smax)
+        samples = solver.cell_samples(raster.inside, cuts)
+        labels = solver.solve(samples, cuts, _SURFACE_WEIGHT * scale, raster.symmetric)
+        labels = _connect(labels, cuts, raster.symmetric)
+        count = len(_merged(labels, np.zeros_like(labels), raster.symmetric))
+        return count, labels, cuts, samples
+
+    # cells are about two thirds of the largest spacing wide
+    box = ndimage.find_objects((raster.inside > 0).view(np.int8))[0]
+    volume = math.prod(side.stop - side.start for side in box)
+    finest = max(3, math.ceil(1.5 * (volume / _MAX_CELLS) ** (1 / 3)))
+    first = max(finest, round(_SMAX * scale * math.sqrt(_REFERENCE_DETAIL / detail)))
+    _, labels, cuts, samples = _search(attempt, first, finest, detail, started)
+    middle = [n / 2 for n in raster.inside.shape]
+    return Cells(
+        labels=labels - 1,
+        cuts=[(c - m) * unit for c, m in zip(cuts, middle)],
+        templates=solver.tables().templates,
+        symmetric=raster.symmetric,
+        iou=solver.overlap(samples, cuts, labels),
+    )
+
+
+def _triangles(mesh) -> np.ndarray:
+    triangles = np.asarray(getattr(mesh, "triangles", np.empty((0, 3, 3))), float)
+    triangles = triangles[np.isfinite(triangles).all((1, 2))] if len(triangles) else triangles
+    if len(triangles) == 0:
+        raise BuildError("Die Form ist leer.")
+    extent = np.ptp(triangles.reshape(-1, 3), axis=0)
+    if not extent.min() > 1e-6 * extent.max():
+        raise BuildError("Die Form ist flach und hat kein Volumen.")
+    return triangles
+
+
+def _search(attempt, first: int, finest: int, detail: int, started: float):
+    """Change the largest cut spacing until the number of blocks is close to detail."""
+    spacing = first
+    exponent = 1.7  # block count ~ spacing ** -exponent
+    runs = []  # usable results
+    tried: dict[int, int] = {}  # spacing -> block count
+    while True:
+        run = attempt(spacing)
+        count = run[0]
+        if 0 < count <= MAX_BLOCKS:
+            runs.append(run)
+        useless = False
+        if tried:
+            last, last_count = next(reversed(tried.items()))
+            if count and last_count and count != last_count:
+                slope = -math.log(count / last_count) / math.log(spacing / last)
+                exponent = min(max(slope, 0.5), 3.0)
+            # finer cuts did not add blocks: the shape is too simple for this many
+            useless = spacing < last and count < min(detail, last_count * 1.1)
+        tried[spacing] = count
+        if runs and (abs(count / detail - 1) <= 0.1 or useless or len(tried) >= _RUNS
+                     or time.perf_counter() - started > _SEARCH_SECONDS):
+            break
+        if len(tried) >= 2 * _RUNS:
+            break
+
+        # the spacing lies between the coarsest with too many and the finest with too few blocks
+        finer = max((s for s, n in tried.items() if n > detail), default=finest - 1)
+        coarser = min((s for s, n in tried.items() if n <= detail), default=math.inf)
+        if not runs:
+            finer = max(tried) if count else finest - 1
+        ratio = 0.6 if count == 0 else min(max((count / detail) ** (1 / exponent), 0.4), 2.5)
+        wanted = round(spacing * ratio)
+        low, high = finer + 1, coarser - 1
+        if low > high:
+            # nothing between them; the bounds themselves may be untried
+            open_ends = [s for s in (finer, coarser) if finest <= s < math.inf and s not in tried]
+            if not open_ends:
+                break
+            spacing = open_ends[0]
+            continue
+        spacing = int(min(max(wanted, low), high))
+    if not runs:
+        if any(count > MAX_BLOCKS for count in tried.values()):
+            raise BuildError(f"Die Form braucht mehr als {MAX_BLOCKS} Blöcke.")
+        raise BuildError("Die Form ist zu dünn für Blöcke.")
+    return min(runs, key=lambda r: abs(math.log(r[0] / detail)))
+
+
+def _connect(labels: np.ndarray, cuts: list[np.ndarray], symmetric: bool) -> np.ndarray:
+    """Drop crumbs and join the remaining parts with boxes until all cells are connected."""
+    data = solver.tables()
+    box = next(i for i, t in enumerate(data.templates) if t.shape == "Box") + 1
+    dx, dy, dz = np.meshgrid(*(np.diff(c).astype(float) for c in cuts), indexing="ij")
+    volumes = data.volumes.mean(1)[labels] * dx * dy * dz
+    index = np.arange(labels.size).reshape(labels.shape)
+    crumbs_dropped = False
+    while True:
+        rows, columns = [], []
+        for axis in range(3):
+            low = [slice(None)] * 3
+            high = [slice(None)] * 3
+            low[axis], high[axis] = slice(None, -1), slice(1, None)
+            low, high = tuple(low), tuple(high)
+            joined = data.contact[axis][labels[low], labels[high]]
+            rows.append(index[low][joined])
+            columns.append(index[high][joined])
+        rows, columns = np.concatenate(rows), np.concatenate(columns)
+        graph = sparse.coo_matrix((np.ones(len(rows)), (rows, columns)), (labels.size,) * 2)
+        _, part = csgraph.connected_components(graph, directed=False)
+        part = np.where(labels.ravel() > 0, part + 1, 0)
+        ids = np.unique(part[part > 0])
+        if len(ids) < 2:
+            return labels
+        sizes = np.bincount(part, volumes.ravel())[ids]
+        part = part.reshape(labels.shape)
+        if not crumbs_dropped:
+            crumbs_dropped = True
+            small = ids[sizes < CRUMB_SHARE * sizes.sum()]
+            if len(small):
+                labels = np.where(np.isin(part, small), 0, labels)
+                volumes = np.where(labels > 0, volumes, 0)
+                continue
+        main = ids[np.argmax(sizes)]
+        distance, nearest = ndimage.distance_transform_cdt(
+            part != main, "taxicab", return_indices=True)
+        others = np.flatnonzero((part.ravel() > 0) & (part.ravel() != main))
+        start = others[np.argmin(distance.ravel()[others])]
+        cell = [int(i) for i in np.unravel_index(start, labels.shape)]
+        target = [int(nearest[axis][tuple(cell)]) for axis in range(3)]
+        path = [tuple(cell)]
+        for axis in range(3):
+            while cell[axis] != target[axis]:
+                cell[axis] += 1 if target[axis] > cell[axis] else -1
+                path.append(tuple(cell))
+        for x, y, z in path:
+            for i in {x, labels.shape[0] - 1 - x} if symmetric else {x}:
+                labels[i, y, z] = box
+                volumes[i, y, z] = dx[i, y, z] * dy[i, y, z] * dz[i, y, z]
+
+
+def _merged(labels: np.ndarray, colors: np.ndarray, symmetric: bool) -> list:
+    """Blocks ((lower, upper), label, colour); a symmetric ship is merged on one half."""
+    data = solver.tables()
+    growth: list[tuple[int, ...]] = [()]
+    for t in data.templates:
+        if t.shape == "Box":
+            growth.append((0, 1, 2))
+        else:
+            # a wedge can be stretched along the axis in which its corners do not differ
+            corners = set(t.corners)
+            growth.append(tuple(
+                a for a in range(3)
+                if t.shape == "Edge"
+                and {tuple(-v if k == a else v for k, v in enumerate(c)) for c in corners} == corners
+            ))
+    if not symmetric:
+        return merge.merge_cells(labels, colors, growth)
+
+    half = labels.shape[0] // 2
+    blocks = []
+    for (lower, upper), label, colour in merge.merge_cells(labels[half:], colors[half:], growth):
+        right = ([lower[0] + half, *lower[1:]], [upper[0] + half, *upper[1:]])
+        left = ([half - upper[0], *lower[1:]], [half - lower[0], *upper[1:]])
+        if lower[0] == 0 and data.mirror[label] == label:
+            blocks.append(((left[0], right[1]), label, colour))
+        else:
+            blocks.append((right, label, colour))
+            blocks.append((left, int(data.mirror[label]), colour))
+    return blocks
+
+
+def cells_to_ship(
+    cells: Cells, colors: np.ndarray | None, palette: list[str], options: HullOptions
+) -> Ship:
+    """Merge the cells to hull blocks and link them as a tree.
+
+    colors holds an index into palette ("aarrggbb") per cell, -1 where any colour fits
+    (inside). Without colors the whole ship gets the first colour of the palette. A symmetric
+    ship takes the colours of its upper x half for both sides.
+    """
+    labels = cells.labels + 1
+    if colors is None:
+        colors = np.zeros_like(labels)
+    elif colors.shape != labels.shape or colors.max(initial=-1) >= max(len(palette), 1):
+        raise ValueError("colors passt nicht zu den Zellen oder zur Palette")
+    merged = _merged(labels, colors, cells.symmetric)
+    if not merged:
+        raise BuildError("Die Form ergibt keine Blöcke.")
+    if len(merged) > MAX_BLOCKS:
+        raise BuildError(
+            f"Das Schiff hätte {len(merged)} Blöcke, erlaubt sind {MAX_BLOCKS}. "
+            "Bitte weniger Details wählen.")
+
+    blocks, shapes = [], []
+    for (lower, upper), label, colour in merged:
+        template = cells.templates[label - 1]
+        block = Block(
+            id=0, parent=-1,
+            lower=tuple(float(cells.cuts[a][lower[a]]) for a in range(3)),
+            upper=tuple(float(cells.cuts[a][upper[a]]) for a in range(3)),
+            type=solver.HULL_TYPES[template.shape], material=0,
+            look=template.look, up=template.up,
+            color=palette[colour] if palette else DEFAULT_COLOR,
+        )
+        blocks.append(block)
+        shapes.append((block.lower, block.upper, block_vertices(block)))
+
+    tree = merge.spanning_tree(shapes)
+    if len(tree) != len(blocks):
+        raise BuildError("Die Blöcke hängen nicht zusammen.")
+    position = {block: i for i, (block, _) in enumerate(tree)}
+    for block, parent in tree:
+        blocks[block].id = position[block]
+        blocks[block].parent = position.get(parent, -1)
+    return Ship([blocks[block] for block, _ in tree])
+
+
+def check_ship(ship: Ship) -> list[str]:
+    """What is wrong with a ship, in German; empty if it is valid."""
+    blocks = ship.blocks
+    if not blocks:
+        return ["Das Schiff hat keine Blöcke."]
+    errors = []
+    if len(blocks) > MAX_BLOCKS:
+        errors.append(f"Zu viele Blöcke: {len(blocks)} (höchstens {MAX_BLOCKS}).")
+    if len({b.color.lower() for b in blocks}) > MAX_COLORS:
+        errors.append(f"Mehr als {MAX_COLORS} Farben.")
+
+    shapes = {}
+    for b in blocks:
+        if not all(math.isfinite(v) for v in (*b.lower, *b.upper)):
+            errors.append(f"Block {b.id}: ungültige Koordinate.")
+        elif not all(size > 0 for size in b.size):
+            errors.append(f"Block {b.id}: Größe null oder negativ.")
+        elif not (0 <= b.look < 6 and 0 <= b.up < 6) or b.look // 2 == b.up // 2:
+            errors.append(f"Block {b.id}: look und up liegen auf derselben Achse.")
+        else:
+            shapes[b.id] = (b.lower, b.upper, block_vertices(b))
+
+    by_id = {b.id: b for b in blocks}
+    if len(by_id) != len(blocks):
+        errors.append("Blocknummern sind doppelt.")
+    roots = [b for b in blocks if b.parent == -1]
+    if len(roots) != 1:
+        errors.append(f"Der Baum braucht genau eine Wurzel, nicht {len(roots)}.")
+    extent = max(abs(v) for b in blocks for v in (*b.lower, *b.upper) if math.isfinite(v))
+    tolerance = max(extent, 1.0) * 1e-6
+
+    children: dict[int, list[int]] = {}
+    for b in blocks:
+        if b.parent == -1:
+            continue
+        children.setdefault(b.parent, []).append(b.id)
+        if b.parent not in by_id:
+            errors.append(f"Block {b.id}: Elternblock {b.parent} fehlt.")
+        elif b.id in shapes and b.parent in shapes \
+                and not merge.touches(shapes[b.id], shapes[b.parent], tolerance):
+            errors.append(f"Block {b.id} berührt seinen Elternblock {b.parent} nicht.")
+    reached = [b.id for b in roots]
+    seen = set(reached)
+    for parent in reached:
+        for child in children.get(parent, ()):
+            if child not in seen:
+                seen.add(child)
+                reached.append(child)
+    if len(seen) < len(by_id):
+        errors.append(f"{len(by_id) - len(seen)} Blöcke hängen nicht am Baum.")
+
+    ids = list(shapes)
+    lower = np.array([shapes[i][0] for i in ids])
+    upper = np.array([shapes[i][1] for i in ids])
+    for n, i in enumerate(ids):
+        common = np.minimum(upper[n + 1:], upper[n]) - np.maximum(lower[n + 1:], lower[n])
+        for m in np.flatnonzero((common > tolerance).all(1)) + n + 1:
+            if _overlap(shapes[i][2], shapes[ids[m]][2], tolerance):
+                errors.append(f"Blöcke {i} und {ids[m]} überlappen sich.")
+    return errors
+
+
+def _overlap(first, second, tolerance: float) -> bool:
+    """Whether two convex blocks share volume: a ball larger than the tolerance fits in both."""
+    planes = np.vstack([ConvexHull(np.array(v)).equations for v in (first, second)])
+    normals, offsets = planes[:, :3], planes[:, 3]
+    result = linprog(
+        [0, 0, 0, -1],
+        A_ub=np.c_[normals, np.ones(len(planes))], b_ub=-offsets,
+        bounds=[(None, None)] * 3 + [(0, None)],
+    )
+    return bool(result.success and result.x[3] > tolerance)

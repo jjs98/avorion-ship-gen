@@ -85,13 +85,24 @@ ai = [
 ]
 app = [
     { name = "fastapi" },
+    { name = "numpy" },
+    { name = "pillow" },
+    { name = "scipy" },
+    { name = "trimesh" },
     { name = "uvicorn" },
+]
+build = [
+    { name = "numpy" },
+    { name = "pillow" },
+    { name = "scipy" },
+    { name = "trimesh" },
 ]
 dev = [
     { name = "httpx" },
     { name = "numpy" },
     { name = "pillow" },
     { name = "pytest" },
+    { name = "scipy" },
     { name = "trimesh" },
 ]
 
@@ -119,13 +130,24 @@ ai = [
 ]
 app = [
     { name = "fastapi", specifier = ">=0.162.5" },
+    { name = "numpy", specifier = ">=1.26,<2" },
+    { name = "pillow" },
+    { name = "scipy" },
+    { name = "trimesh" },
     { name = "uvicorn", specifier = ">=0.54.0" },
+]
+build = [
+    { name = "numpy", specifier = ">=1.26,<2" },
+    { name = "pillow" },
+    { name = "scipy" },
+    { name = "trimesh" },
 ]
 dev = [
     { name = "httpx", specifier = ">=0.29.0" },
     { name = "numpy", specifier = ">=1.26,<2" },
     { name = "pillow" },
     { name = "pytest" },
+    { name = "scipy" },
     { name = "trimesh" },
 ]
 

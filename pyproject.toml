@@ -6,13 +6,17 @@ requires-python = "==3.10.*"
 dependencies = []
 
 [dependency-groups]
-# numpy, pillow, trimesh: the fast shape tests run without the group "ai".
+# Mesh to blocks (avogen.build); part of "dev" and "app".
+build = [
+    "numpy>=1.26,<2",
+    "scipy",
+    "trimesh",
+    "pillow",
+]
 dev = [
     "pytest",
-    "numpy>=1.26,<2",
-    "pillow",
-    "trimesh",
     "httpx>=0.29.0",
+    { include-group = "build" },
 ]
 ai = [
     "torch==2.6.0",
@@ -37,6 +41,7 @@ ai = [
 app = [
     "fastapi>=0.162.5",
     "uvicorn>=0.54.0",
+    { include-group = "build" },
 ]
 
 [tool.uv]

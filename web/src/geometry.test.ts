@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
 import shapes from "../../data/block_shapes.json";
+// shared with tests/test_build.py, written by tests/fixtures/make_block_vertices.py
+import fixture from "../../tests/fixtures/block_vertices.json";
 import {
   buildEdges, buildGeometry, choosePick, isCutAway, materialName, MIRROR_X, orientation, parseColor,
   pickBlock, typeInfo,
@@ -100,7 +102,18 @@ describe("buildGeometry", () => {
     expect(seen.size).toBe(12); // a slope has 12 distinct positions
   });
 
-  it("turns the corners like the Python reference", () => {
+  it("places all shapes in all orientations like the Python reference", () => {
+    expect(fixture.cases).toHaveLength(8 * 24);
+    for (const { shape, look, up, vertices } of fixture.cases) {
+      const g = buildGeometry(
+        [block({ type: typeOf(shape), look, up, lower: fixture.lower, upper: fixture.upper })],
+        catalog, "ship");
+      const points = [...new Set(triangles(g.positions).flat().map(String))].sort();
+      expect(points, `${shape} ${look}/${up}`).toEqual(vertices.map(String).sort());
+    }
+  });
+
+  it("turns a corner into the expected position", () => {
     // blockshapes.block_vertices with look=4, up=1 on the box -1..1
     const g = buildGeometry(
       [block({ type: typeOf("Corner"), look: 4, up: 1, lower: [-1, -1, -1], upper: [1, 1, 1] })],
