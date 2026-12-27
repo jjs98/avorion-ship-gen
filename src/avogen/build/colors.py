@@ -9,7 +9,8 @@ from typing import TYPE_CHECKING
 import numpy as np
 import trimesh
 from PIL import Image
-from scipy import ndimage
+from scipy import ndimage, sparse
+from scipy.sparse import csgraph
 
 from avogen.build.camera import (
     Camera, cut_sides, find_camera, outline_box, project, to_pixels, view_axes,
@@ -31,10 +32,12 @@ _SAMPLES = 60_000
 _DEPTH_SAMPLES = 300_000
 # log brightness that a sample may differ from the light model before it is doubted
 _MISFIT = 0.15
-# largest difference between neighbouring pixels of one flat patch of the image
-_FLAT = 12
-# a patch takes the most frequent colour of the image that holds this share of it
-_PATCH_SHARE = 0.25
+# largest difference between neighbouring pixels of one flat patch of the image, and the width
+# of the levels that a patch stays within, so that it cannot drift along soft edges
+_FLAT, _LEVEL = 12, 32
+# a patch takes a colour that holds more than this share of it; a patch of one pixel colour
+# (this share of it within _SAME_PIXEL) takes its most frequent colour in any case
+_PATCH_SHARE, _UNIFORM_SHARE = 0.6, 0.75
 # patches whose pixels differ by no more than this have the same shade of the same paint
 _SAME_PIXEL = 2
 # samples seen by the camera that are needed to take colours from them
@@ -130,7 +133,8 @@ def analyse_image(mesh, image_rgba: Image.Image, max_colors: int = 5) -> ImageCo
         return plain(np.median(image[mask], axis=0), camera, *notes, _NO_CAMERA_NOTE)
     points, normals, rgb = points[visible], normals[visible], rgb[visible]
     lit = _without_shading(rgb, normals, near[visible])
-    labels, palette = _join_patches(rgb, lit, patch[visible], _palette(lit, max_colors)[0])
+    labels, palette = _join_patches(
+        rgb, lit, patch[visible], _palette(lit, max_colors)[0], _directions(normals))
     glow = _glowing(labels, palette)
     return ImageColors(points, normals, labels, palette, camera, notes, glow)
 
@@ -225,7 +229,8 @@ def _visible_colors(mesh, points, normals, image, mask, camera):
 
     # pixels of like colour that hang together
     spread = ndimage.maximum_filter(image, (3, 3, 1)) - ndimage.minimum_filter(image, (3, 3, 1))
-    patches, _ = ndimage.label(mask & (spread.max(-1) < _FLAT))
+    level = (ndimage.median_filter(image, (3, 3, 1)) // _LEVEL).astype(int)
+    patches = _connected(mask & (spread.max(-1) < _FLAT), level @ (64, 8, 1))
     # the pixels of the edges around a patch belong to it
     distance, (near_row, near_column) = ndimage.distance_transform_edt(
         patches == 0, return_indices=True)
@@ -237,6 +242,26 @@ def _visible_colors(mesh, points, normals, image, mask, camera):
         inner = mask
     seen_at = facing & front & inner[row, column]
     return seen_at, image[row, column], near, patches[row, column]
+
+
+def _connected(mask: np.ndarray, key: np.ndarray) -> np.ndarray:
+    """Number (from 1) of the region of every pixel in the mask, 0 outside; neighbours belong
+    to one region if they have the same key."""
+    index = np.arange(mask.size).reshape(mask.shape)
+    rows, columns = [], []
+    for first, second in (
+        ((slice(None, -1), slice(None)), (slice(1, None), slice(None))),
+        ((slice(None), slice(None, -1)), (slice(None), slice(1, None))),
+    ):
+        joined = mask[first] & mask[second] & (key[first] == key[second])
+        rows.append(index[first][joined])
+        columns.append(index[second][joined])
+    rows, columns = np.concatenate(rows), np.concatenate(columns)
+    graph = sparse.coo_matrix((np.ones(len(rows)), (rows, columns)), (mask.size,) * 2)
+    _, region = csgraph.connected_components(graph, directed=False)
+    numbers = np.zeros(mask.shape, int)
+    numbers[mask] = np.unique(region.reshape(mask.shape)[mask], return_inverse=True)[1] + 1
+    return numbers
 
 
 def _without_shading(rgb: np.ndarray, normals: np.ndarray, near: np.ndarray):
@@ -298,8 +323,8 @@ def _lab(rgb: np.ndarray) -> np.ndarray:
 def _palette(rgb: np.ndarray, max_colors: int):
     """k-means with as few colours as cover the samples; the most frequent colour is first."""
     values = _lab(rgb) * _LAB_WEIGHT
-    rng = np.random.default_rng(0)
-    centres = values[[rng.integers(len(values))]]
+    # start at the typical colour: a chance sample between two paints would hide both
+    centres = np.median(values, 0)[None]
 
     def nearest(centres):
         distance = np.stack([((values - c) ** 2).sum(-1) for c in centres], -1)
@@ -336,21 +361,21 @@ def _palette(rgb: np.ndarray, max_colors: int):
     return rank[labels], palette
 
 
-def _join_patches(raw: np.ndarray, rgb: np.ndarray, patch: np.ndarray, labels: np.ndarray):
+def _join_patches(raw, rgb, patch, labels, directions):
     """Give all samples of a flat patch of the image one colour.
 
     A patch of like pixels is one paint. Where mesh and image do not match, some of its
     samples get the light of a wrong face and with it another colour: beige turns white or
-    dark grey. So the colour that is most frequent in the whole image (labels are ordered
-    that way) wins, if it has a fair share of the patch. A real second paint has its own
-    pixels and therefore its own patch. A patch may be wrong as a whole: it joins the more
-    frequent colour that has a patch of the very same pixels.
+    dark grey. They take the colour of the clear majority of their patch; where the pixels are
+    all the same, of any majority, as they cannot be two paints. A patch may be wrong
+    as a whole: it joins the more frequent colour (labels are ordered by frequency) that has a
+    patch of the very same pixels on faces of the same direction.
     """
     count = labels.max() + 1
     votes = np.bincount(patch * count + labels, minlength=(patch.max() + 1) * count)
     votes = votes.reshape(-1, count)
-    fair = votes >= _PATCH_SHARE * votes.sum(1, keepdims=True)
-    labels = np.where((patch > 0) & fair.any(1)[patch], fair.argmax(1)[patch], labels)
+    clear = (patch > 0) & (votes.max(1) > _PATCH_SHARE * votes.sum(1))[patch]
+    labels = np.where(clear, votes.argmax(1)[patch], labels)
 
     # pixel colour of every patch, joined towards the more frequent colours
     order = np.argsort(patch, kind="stable")
@@ -359,16 +384,22 @@ def _join_patches(raw: np.ndarray, rgb: np.ndarray, patch: np.ndarray, labels: n
     if groups:
         shade = np.array([np.median(raw[g], axis=0) for g in groups])
         colour = np.array([np.bincount(labels[g]).argmax() for g in groups])
+        face = np.array([np.bincount(directions[g]).argmax() for g in groups])
         joined = colour.copy()
         # from the rarest of the frequent colours up, so that the most frequent one wins
         for k in range(count - 2, -1, -1):
-            # few distinct shades, however many patches there are
-            shades = np.unique(np.round(shade[colour == k]), axis=0)
-            if len(shades):
-                same = (np.abs(shade[:, None] - shades[None]).max(-1) <= _SAME_PIXEL).any(1)
-                joined[same & (colour > k)] = k
-        for g, k in zip(groups, joined):
-            labels[g] = k
+            for direction in range(6):
+                here = face == direction
+                # few distinct shades, however many patches there are
+                shades = np.unique(np.round(shade[here & (colour == k)]), axis=0)
+                if len(shades):
+                    apart = np.abs(shade[:, None] - shades[None]).max(-1)
+                    joined[here & (apart <= _SAME_PIXEL).any(1) & (colour > k)] = k
+        # patches that stay and mix different pixels keep their samples of other colours
+        for g, pixel, before, k in zip(groups, shade, colour, joined):
+            uniform = (np.abs(raw[g] - pixel).max(1) <= _SAME_PIXEL).mean() >= _UNIFORM_SHARE
+            if uniform or k != before:
+                labels[g] = k
 
     # drop what has become rare, the most frequent colour first
     counts = np.bincount(labels, minlength=count)
@@ -412,7 +443,7 @@ def _glowing(labels: np.ndarray, palette) -> tuple[int, ...]:
 def assign_colors(image: ImageColors, cells: Cells) -> ColorResult:
     """Let the seen surface points vote for the colour of their cell.
 
-    Surface cells without votes take the colour of their mirror image (in x), else the main
+    On a symmetric ship both sides share their votes. Surface cells without votes take the main
     colour. Inner cells get -1.
     """
     solid = cells.labels >= 0
@@ -444,13 +475,6 @@ def assign_colors(image: ImageColors, cells: Cells) -> ColorResult:
 
     seen = votes.sum(-1) >= 2
     colors = np.where(seen, votes.argmax(-1), -1)
-    if not cells.symmetric:
-        x = cells.cuts[0]
-        mirror = np.searchsorted(x, -(x[:-1] + x[1:]) / 2, "right") - 1
-        inside = (mirror >= 0) & (mirror < shape[0])
-        mirrored = np.where(
-            inside[:, None, None], colors[np.clip(mirror, 0, shape[0] - 1)], -1)
-        colors = np.where(colors < 0, mirrored, colors)
     colors = np.where(surface, np.where(colors < 0, 0, colors), -1)
 
     # a colour on a negligible part of the surface is noise

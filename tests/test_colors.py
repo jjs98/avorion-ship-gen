@@ -1,3 +1,4 @@
+import io
 import time
 import tracemalloc
 from dataclasses import replace
@@ -5,10 +6,11 @@ from dataclasses import replace
 import numpy as np
 import pytest
 import trimesh
-from PIL import Image
+from PIL import Image, ImageFilter
 
 from avogen.build import colors as coloring
 from avogen.build import hull
+from avogen.build.camera import Camera
 from avogen.build.camera import find_camera
 from avogen.build.colors import color_cells
 from avogen.build.hull import (
@@ -167,7 +169,7 @@ def test_left_and_right_keep_their_own_colours():
         (box((0.8, 1.2, 0.8), (0, 1.1, -2)), GREY))
     _, _, found = surface_colors(
         mesh, render(mesh, colors, yaw=20, pitch=55), symmetry="off")
-    # only the tops of the pods: their unseen outer sides take the mirrored colour
+    # only the tops of the pods, which the camera sees on both sides
     # the pods end 0.4 above the hull, which ends 0.5 above the middle of the mesh
     top = (0.9 - mesh.bounds.mean(0)[1]) * 6
     tops = [(position[0], color) for position, color in found if abs(position[1] - top) < 0.8]
@@ -184,17 +186,92 @@ def test_shaded_single_colour_gives_one_colour():
     assert rgb(result.palette[0])[1] > rgb(result.palette[0])[0]
 
 
-def test_unseen_side_takes_the_mirrored_colour_or_the_main_colour():
-    mesh, colors = painted(
+def side_pods():
+    return painted(
         (box((2, 1, 5)), GREY), (box((0.6, 0.6, 2), (1.3, 0, 0)), RED),
         (box((0.6, 0.6, 2), (-1.3, 0, 0)), RED))
-    _, _, found = surface_colors(mesh, render(mesh, colors, yaw=60), symmetry="off")
+
+
+@pytest.mark.parametrize("symmetry,mirrored", [("auto", True), ("off", False)])
+def test_unseen_side_is_mirrored_only_on_a_symmetric_ship(monkeypatch, symmetry, mirrored):
+    # the camera is given, as front and back of this body look the same
+    monkeypatch.setattr(coloring, "find_camera", lambda *_: Camera(60.0, 25.0, 0.2, 0.98))
+    mesh, colors = side_pods()
+    cells, _, found = surface_colors(mesh, render(mesh, colors, yaw=60), symmetry=symmetry)
+    assert cells.symmetric == mirrored
     outermost = min(position[0] for position, _ in found)
-    hidden = [reddish(color) for position, color in found if position[0] == outermost]
-    assert len(hidden) > 5 and np.mean(hidden) > 0.9
+    # away from the top and the front of the pod, which the camera sees
+    hidden = [reddish(color) for position, color in found
+              if position[0] == outermost and position[1] < 0.5 and abs(position[2]) < 4]
+    assert len(hidden) > 5
+    assert np.mean(hidden) > 0.9 if mirrored else not any(hidden)
     bottom = [reddish(color) for position, color in found
               if position[1] < -2 and abs(position[0]) < 4]
     assert bottom and not any(bottom)
+
+
+def test_asymmetric_ship_keeps_unseen_cells_in_the_main_colour():
+    # one pod only: a mirror plane through the middle of the bounds means nothing here
+    mesh, colors = painted(
+        (box((2, 1, 5)), GREY), (box((0.6, 0.6, 2), (1.3, 0, 0)), RED),
+        (box((1.4, 0.3, 3.5), (-1.6, -0.35, -0.7)), GREY))
+    cells, _, found = surface_colors(mesh, render(mesh, colors, yaw=60))
+    assert not cells.symmetric
+    red = [position[0] for position, color in found if reddish(color)]
+    assert red and min(red) > 0
+
+
+KNOWN_VIEW = Camera(40.0, 25.0, 0.2, 0.98)
+# from here the dim side of the hull looks almost like the darker panel on top
+PANEL_VIEW = Camera(220.0, 35.0, 0.2, 0.98)
+LIGHT_HULL, DARK_PANEL = (210, 210, 210), (112, 112, 112)
+
+
+def panel_hull(panel):
+    parts = [(box((3, 1, 6)), LIGHT_HULL)]
+    if panel:
+        parts.append((box((1.8, 0.06, 3.2), (0, 0.53, 0.3)), DARK_PANEL))
+    return painted(*parts)
+
+
+def degraded(image, variant):
+    """The image as soft, noisy or unevenly lit concept art."""
+    pixels = np.array(image)
+    colour = pixels[..., :3].astype(float)
+    if variant == "blurred":
+        white = Image.new("RGB", image.size, (255, 255, 255))
+        white.paste(image, mask=image)
+        colour = np.array(white.filter(ImageFilter.GaussianBlur(2)), float)
+    elif variant == "noisy":
+        colour += np.random.default_rng(1).normal(0, 6, colour.shape)
+        stream = io.BytesIO()
+        Image.fromarray(colour.clip(0, 255).astype(np.uint8)).save(stream, "JPEG", quality=75)
+        colour = np.array(Image.open(stream), float)
+    else:
+        colour *= np.linspace(0.8, 1.2, image.width)[None, :, None]
+    pixels[..., :3] = colour.clip(0, 255)
+    return Image.fromarray(pixels, "RGBA")
+
+
+@pytest.mark.parametrize("variant", ["blurred", "noisy", "gradient"])
+@pytest.mark.parametrize("panel", [True, False])
+def test_second_paint_survives_soft_noisy_and_uneven_art(monkeypatch, variant, panel):
+    monkeypatch.setattr(coloring, "find_camera", lambda *_: PANEL_VIEW)
+    mesh, colors = panel_hull(panel)
+    picture = render(mesh, colors, PANEL_VIEW.yaw, PANEL_VIEW.pitch)
+    found = coloring.analyse_image(mesh, degraded(picture, variant))
+    if not panel:
+        assert len(found.palette) == 1
+        return
+    assert len(found.palette) == 2
+    assert max(found.palette[0]) - max(found.palette[1]) > 50
+    # away from the edges of the panel, where a pixel belongs to one paint only
+    x, y, z = found.points.T
+    top = y > mesh.bounds[1, 1] - 0.01
+    on_panel = top & (abs(x) < 0.75) & (abs(z - 0.3) < 1.45)
+    on_hull = (abs(y) < 0.45) | ((y > 0.49) & ((abs(x) > 1.05) | (abs(z - 0.3) > 1.75)))
+    assert np.mean(found.labels[on_panel] == 1) > 0.9
+    assert np.mean(found.labels[on_hull] == 1) < 0.1
 
 
 def test_mask_that_does_not_fit_gives_one_colour_and_a_note(tower):
@@ -270,16 +347,18 @@ def test_very_small_outline_counts_as_empty(tower):
     assert said(found, "kein Schiff") and found.palette == [(184, 168, 156)]
 
 
-def test_gradient_and_halo_on_one_paint(tower):
-    mesh = tower[0]
-    pixels = np.array(render(mesh, tower_ship(GREY, GREY)[1])).astype(float)
+@pytest.mark.parametrize("halo,most", [(False, 1), (True, 3)])
+def test_gradient_and_halo_on_one_paint(monkeypatch, halo, most):
+    monkeypatch.setattr(coloring, "find_camera", lambda *_: KNOWN_VIEW)
+    mesh, colors = tower_ship(GREY, GREY)
+    pixels = np.array(render(mesh, colors)).astype(float)
     y, x = np.mgrid[:pixels.shape[0], :pixels.shape[1]]
     pixels[..., :3] *= (0.5 + x / pixels.shape[1])[..., None]
-    halo = np.exp(-((x - 170) ** 2 + (y - 130) ** 2) / 900)[..., None]
-    pixels[..., :3] += halo * np.array([60, 200, 255])
+    if halo:
+        glow = np.exp(-((x - 170) ** 2 + (y - 130) ** 2) / 900)[..., None]
+        pixels[..., :3] += glow * np.array([60, 200, 255])
     image = Image.fromarray(pixels.clip(0, 255).astype(np.uint8), "RGBA")
-    found = coloring.analyse_image(mesh, image)
-    assert 1 <= len(found.palette) <= 5
+    assert 1 <= len(coloring.analyse_image(mesh, image).palette) <= most
 
 
 def test_colour_on_a_negligible_area_is_dropped(tower):
@@ -379,13 +458,20 @@ def test_difficult_images_do_not_crash(case):
 
 def test_a_patch_of_the_image_gets_one_colour():
     # patch 1: mostly the second colour by wrong light, patch 2: that colour alone with other
-    # pixels, patch 3: wrong as a whole, but with the pixels of patch 1
-    patch = np.repeat([1, 2, 3], [100, 100, 40])
-    labels = np.repeat([0, 1, 1, 1], [40, 60, 100, 40])
-    raw = np.repeat([[120.0] * 3, [60.0] * 3, [121.0] * 3], [100, 100, 40], axis=0)
-    lit = np.repeat(np.array([[150.0] * 3, [60.0] * 3])[labels], 1, axis=0)
-    joined, palette = coloring._join_patches(raw, lit, patch, labels)
+    # pixels, patch 3: wrong as a whole, but with the pixels of patch 1 on the same face,
+    # (all pixels of a patch are the same except in patch 5)
+    # patch 4: the same pixels on another face, patch 5: no clear majority
+    sizes = [1000, 100, 40, 40, 40]
+    patch = np.repeat([1, 2, 3, 4, 5], sizes)
+    labels = np.repeat([0, 1, 1, 1, 1, 0, 1], [700, 300, 100, 40, 40, 20, 20])
+    raw = np.repeat([120.0, 60.0, 121.0, 120.0, 90.0], sizes)
+    raw[-40::2] = 105  # patch 5 is no single pixel colour
+    directions = np.repeat([1, 1, 1, 3, 2], sizes)
+    lit = np.where(labels == 0, 150.0, 60.0)
+    joined, palette = coloring._join_patches(
+        np.tile(raw, (3, 1)).T, np.tile(lit, (3, 1)).T, patch, labels, directions)
     assert len(palette) == 2
-    counts = np.bincount(joined)
-    assert sorted(counts.tolist()) == [100, 140]
-    assert len(set(joined[patch == 1])) == 1 and set(joined[patch == 3]) == set(joined[patch == 1])
+    main = joined[0]
+    assert set(joined[(patch == 1) | (patch == 3)]) == {main}
+    assert set(joined[(patch == 2) | (patch == 4)]) == {1 - main}
+    assert len(set(joined[patch == 5])) == 2
