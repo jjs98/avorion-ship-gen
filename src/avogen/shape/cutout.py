@@ -1,0 +1,70 @@
+"""Cut the ship out of its background."""
+
+import numpy as np
+from PIL import Image
+
+from avogen.shape.setup import MODELS_DIR
+
+# Share of fully transparent and of fully opaque pixels a cutout needs at least.
+# TripoSG's image_process.py uses the same limit to accept an alpha channel.
+MIN_SHARE = 0.01
+
+
+class ShapeError(RuntimeError):
+    """An image cannot be turned into a shape."""
+
+
+def _share(img: Image.Image, value: int) -> float:
+    return float(np.mean(np.asarray(img.getchannel("A")) == value))
+
+
+def has_usable_alpha(img: Image.Image) -> bool:
+    """Tell whether the alpha channel already separates an object from its background."""
+    if "A" not in img.getbands():
+        return False
+    return _share(img, 0) >= MIN_SHARE and _share(img, 255) >= MIN_SHARE
+
+
+def check_cutout(img: Image.Image) -> None:
+    """Reject a cutout without an object or without a background."""
+    if _share(img, 255) < MIN_SHARE:
+        raise ShapeError("Im Bild wurde kein Schiff erkannt.")
+    if _share(img, 0) < MIN_SHARE:
+        raise ShapeError(
+            "Das Motiv füllt fast das ganze Bild. Bitte ein Bild mit etwas Rand "
+            "um das Schiff verwenden."
+        )
+
+
+def cutout(img: Image.Image) -> Image.Image:
+    """Return the image as RGBA with a transparent background."""
+    if img.mode == "P" or "A" in img.getbands():
+        rgba = img.convert("RGBA")
+        if has_usable_alpha(rgba):
+            return rgba
+    return _remove_background(img.convert("RGB"))
+
+
+def _remove_background(rgb: Image.Image) -> Image.Image:
+    """Cut out the object with BiRefNet (needs the dependency group "ai" and a GPU)."""
+    import torch
+    from skimage.morphology import remove_small_objects
+    from torchvision.transforms import functional as F
+    from transformers import AutoModelForImageSegmentation
+
+    # trust_remote_code runs birefnet.py from the model folder (pinned in setup.py).
+    model = AutoModelForImageSegmentation.from_pretrained(
+        str(MODELS_DIR / "BiRefNet"), trust_remote_code=True, local_files_only=True
+    )
+    model.to("cuda").eval().half()
+    pixels = F.to_tensor(F.resize(rgb, [1024, 1024]))
+    pixels = F.normalize(pixels, [0.485, 0.456, 0.406], [0.229, 0.224, 0.225])
+    with torch.no_grad():
+        prediction = model(pixels.unsqueeze(0).to("cuda").half())[-1].sigmoid()
+    mask = F.to_pil_image(prediction[0, 0].float().cpu()).resize(rgb.size)
+
+    # A hard mask without specks: faint or stray pixels would widen TripoSG's crop.
+    keep = remove_small_objects(np.asarray(mask) > 127, min_size=200)
+    result = rgb.convert("RGBA")
+    result.putalpha(Image.fromarray(keep.astype(np.uint8) * 255))
+    return result

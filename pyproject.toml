@@ -6,7 +6,8 @@ requires-python = "==3.10.*"
 dependencies = []
 
 [dependency-groups]
-dev = ["pytest"]
+# numpy, pillow, trimesh: the fast shape tests run without the group "ai".
+dev = ["pytest", "numpy>=1.26,<2", "pillow", "trimesh"]
 ai = [
     "torch==2.6.0",
     "torchvision==0.21.0",

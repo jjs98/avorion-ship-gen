@@ -1,7 +1,12 @@
-"""Fetch the TripoSG code and the model weights at fixed revisions."""
+"""Fetch the TripoSG code, the model weights and three.js at fixed versions."""
 
+import base64
+import hashlib
+import io
 import subprocess
 import sys
+import tarfile
+import urllib.request
 from pathlib import Path
 
 REPO_DIR = Path(__file__).resolve().parents[3]
@@ -16,6 +21,22 @@ MODELS = {
     "TripoSG": ("VAST-AI/TripoSG", "2c1c516d22d58db486a058d98d31bb6177344e06"),
     "BiRefNet": ("ZhengPeng7/BiRefNet", "ee8863f3d5a45cee9a24359528309b5b8b8ced06"),
 }
+# three.js (MIT) for the gallery page: only the files the page imports.
+THREE_DIR = REPO_DIR / ".work" / "vendor" / "three"
+THREE_VERSION = "0.188.0"
+THREE_URL = f"https://registry.npmjs.org/three/-/three-{THREE_VERSION}.tgz"
+THREE_SHA512 = (
+    "GaivmqgAanchd5Jcw3qV2BY6HwWjkJsYDIuG7MHFNAiVFqrJJjgUtZR+wfCNNIfoWb7pFGcI5nywzfeyvCamYg=="
+)
+THREE_FILES = (
+    "LICENSE",
+    "build/three.module.js",
+    "examples/jsm/controls/OrbitControls.js",
+    "examples/jsm/loaders/GLTFLoader.js",
+    "build/three.core.js",
+    "examples/jsm/utils/BufferGeometryUtils.js",
+    "examples/jsm/utils/SkeletonUtils.js",
+)
 # Written after a finished download, so that a complete model is not checked again.
 MARKER = ".revision"
 
@@ -96,9 +117,38 @@ def fetch_models() -> None:
         marker.write_text(revision, encoding="utf-8")
 
 
+def fetch_three() -> None:
+    """Download the three.js files of the gallery viewer from the npm registry."""
+    marker = THREE_DIR / MARKER
+    if (
+        marker.is_file()
+        and marker.read_text(encoding="utf-8") == THREE_VERSION
+        and all((THREE_DIR / name).is_file() for name in THREE_FILES)
+    ):
+        print("three.js ist vorhanden.")
+        return
+    print("Lade three.js ...")
+    try:
+        with urllib.request.urlopen(THREE_URL, timeout=120) as reply:
+            archive = reply.read()
+    except OSError as error:
+        raise SetupError(
+            f"three.js konnte nicht geladen werden. Internetverbindung prüfen. ({error})"
+        ) from error
+    if base64.b64encode(hashlib.sha512(archive).digest()).decode() != THREE_SHA512:
+        raise SetupError("three.js: Die Prüfsumme des Downloads stimmt nicht.")
+    with tarfile.open(fileobj=io.BytesIO(archive)) as tar:
+        for name in THREE_FILES:
+            target = THREE_DIR / name
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_bytes(tar.extractfile(f"package/{name}").read())
+    marker.write_text(THREE_VERSION, encoding="utf-8")
+
+
 if __name__ == "__main__":
     try:
         fetch_code()
         fetch_models()
+        fetch_three()
     except SetupError as error:
         sys.exit(str(error))

@@ -51,7 +51,10 @@ ai = [
     { name = "typeguard" },
 ]
 dev = [
+    { name = "numpy" },
+    { name = "pillow" },
     { name = "pytest" },
+    { name = "trimesh" },
 ]
 
 [package.metadata]
@@ -76,7 +79,12 @@ ai = [
     { name = "trimesh" },
     { name = "typeguard" },
 ]
-dev = [{ name = "pytest" }]
+dev = [
+    { name = "numpy", specifier = ">=1.26,<2" },
+    { name = "pillow" },
+    { name = "pytest" },
+    { name = "trimesh" },
+]
 
 [[package]]
 name = "certifi"
@@ -422,9 +430,6 @@ wheels = [
 name = "nvidia-cufft-cu12"
 version = "11.2.1.3"
 source = { registry = "https://pypi.org/simple" }
-dependencies = [
-    { name = "nvidia-nvjitlink-cu12" },
-]
 wheels = [
     { url = "https://files.pythonhosted.org/packages/27/94/3266821f65b92b3138631e9c8e7fe1fb513804ac934485a8d05776e1dd43/nvidia_cufft_cu12-11.2.1.3-py3-none-manylinux2014_x86_64.whl", hash = "sha256:f083fc24912aa410be21fa16d157fed2055dab1cc4b6934a0e03cba69eb242b9", size = 211459117, upload-time = "2024-04-03T20:57:40.402Z" },
 ]

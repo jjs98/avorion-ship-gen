@@ -11,7 +11,7 @@ description = "Python-Umgebung einrichten"
 run = "uv sync --inexact"
 
 [tasks.setup-ai]
-description = "KI-Umgebung einrichten (Pakete, TripoSG-Code, Modelle)"
+description = "KI-Umgebung einrichten (Pakete, TripoSG-Code, Modelle, three.js)"
 run = [
   "uv sync --inexact --group ai",
   "uv run --group ai python -m avogen.shape.setup",
@@ -32,3 +32,11 @@ run = "uv run pytest -q -m game"
 [tasks.calibrate]
 description = "Blockwerte, Kosten und Slots im Spiel messen"
 run = "uv run python -m avogen.calibration.probes"
+
+[tasks.shapes]
+description = "3D-Formen aus den Bildern in .work/images erzeugen"
+run = "uv run --group ai python -m avogen.shape.triposg"
+
+[tasks.gallery]
+description = "Übersicht der 3D-Formen auf http://127.0.0.1:8765/ anzeigen"
+run = "uv run python -m avogen.shape.gallery"
