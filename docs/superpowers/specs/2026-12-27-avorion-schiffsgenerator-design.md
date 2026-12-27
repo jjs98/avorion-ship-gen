@@ -83,7 +83,7 @@ Lokale Web-App im Browser, nur an `127.0.0.1` gebunden, deutsche Oberfläche.
 |---|---|---|
 | Material | eins von sieben | Hauptmaterial. Ein anderes nur, wenn ein nötiger Block darin nicht baubar ist; die App nennt es |
 | Kosten | Credits, optional Materialmenge | Obergrenze |
-| Systemupdates | Zahl | Mindestens so viele Slots; bestimmt vor allem die Schiffsgröße; Computerkerne helfen mit. Das Bauwissen ist wählbar, Vorgabe passend zum Material |
+| Systemupdates | Zahl | Mindestens so viele Slots; bestimmt vor allem die Schiffsgröße; Computerkerne helfen mit. Das Bauwissen ist wählbar, Vorgabe passend zum Material (Vorschlag, nachträglich ergänzt) |
 | Geschwindigkeit | m/s | Mindestens, ohne Upgrades |
 | Wendigkeit | träge / mittel / wendig, Details als Gieren/Nicken/Rollen | Mindestens |
 | Torpedos | Lagerplatz und Schächte | Mindestens |
