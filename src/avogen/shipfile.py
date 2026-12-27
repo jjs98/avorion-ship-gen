@@ -1,11 +1,12 @@
 """Read and write Avorion ship files (XML)."""
 
-import math
 import xml.etree.ElementTree as ET
 from dataclasses import dataclass
 from pathlib import Path
 
 Vec3 = tuple[float, float, float]
+# far beyond any ship; keeps sizes and the geometry of the viewer finite
+MAX_COORDINATE = 1e6
 
 
 class ShipFormatError(ValueError):
@@ -59,8 +60,9 @@ def _read_block(item: ET.Element) -> Block:
     block = item.find("block").attrib
     lower = (float(block["lx"]), float(block["ly"]), float(block["lz"]))
     upper = (float(block["ux"]), float(block["uy"]), float(block["uz"]))
-    if not all(map(math.isfinite, lower + upper)):
-        raise ValueError("Koordinate ist keine endliche Zahl")
+    # also false for nan and inf
+    if not all(abs(value) <= MAX_COORDINATE for value in lower + upper):
+        raise ValueError("Koordinate ist keine Zahl oder viel zu groß")
     return Block(
         id=int(item.attrib["index"]),
         parent=int(item.attrib["parent"]),

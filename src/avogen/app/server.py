@@ -77,9 +77,12 @@ def create_app(ships_dir: Path, static_dir: Path | None = None) -> FastAPI:
 
 def _ship_files(folder: Path) -> dict[str, Path]:
     """The *.xml files directly in the folder by ship name; empty if there is no folder."""
-    if not folder.is_dir():
-        return {}
-    return {p.stem: p for p in folder.iterdir() if p.suffix.lower() == ".xml" and p.is_file()}
+    try:
+        if not folder.is_dir():
+            return {}
+        return {p.stem: p for p in folder.iterdir() if p.suffix.lower() == ".xml" and p.is_file()}
+    except OSError as error:
+        raise HTTPException(503, f"Der Schiffsordner „{folder}“ kann nicht gelesen werden.") from error
 
 
 def _size(blocks: list[Block]) -> list[float]:

@@ -185,3 +185,31 @@ def test_taken_port_is_a_german_message(ships, monkeypatch):
         monkeypatch.setattr(server, "PORT", other.getsockname()[1])
         with pytest.raises(SystemExit, match="ist nicht frei"):
             server.main([str(ships)])
+
+
+@pytest.mark.parametrize("content", [
+    ship_xml(block(lower=(-1e308, 0, 0), upper=(1e308, 1, 1))),
+    ship_xml(block(upper=(1e30, 1, 1))),
+], ids=["ueberlauf", "riesig"])
+def test_absurdly_large_coordinates_are_a_broken_file(ships, content):
+    (ships / "riesig.xml").write_text(content, encoding="utf-8")
+    response = client(ships).get("/api/ships/riesig")
+    assert response.status_code == 422
+    assert "fehlerhaft" in response.json()["detail"]
+
+
+@pytest.mark.parametrize("path", ["/api/ships", "/api/ships/irgendwas"])
+def test_unreadable_folder_is_a_german_message(ships, monkeypatch, path):
+    def denied(self):
+        raise PermissionError("Zugriff verweigert")
+
+    monkeypatch.setattr(Path, "iterdir", denied)
+    response = client(ships).get(path)
+    assert response.status_code == 503
+    assert "kann nicht gelesen werden" in response.json()["detail"]
+
+
+def test_server_socket_listens_only_locally(monkeypatch):
+    monkeypatch.setattr(server, "PORT", 0)
+    with server._bind() as sock:
+        assert sock.getsockname()[0] == "127.0.0.1"
