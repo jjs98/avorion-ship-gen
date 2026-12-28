@@ -16,6 +16,7 @@ import time
 import warnings
 from collections.abc import Sequence
 from dataclasses import asdict, dataclass, field, fields, replace
+from decimal import ROUND_CEILING, ROUND_FLOOR, ROUND_HALF_EVEN, Decimal
 from pathlib import Path
 from typing import Literal
 
@@ -516,7 +517,7 @@ class JobStore:
         checks, length = [], None
         if targets:
             # the ship comes back in the size that meets them: not to be stretched again
-            found = build_with_targets(ship, interior.options(), targets)
+            found = build_with_targets(ship, interior.options(), targets, check=check)
             inside = found.result
             checks = [asdict(c) for c in found.checks]
             length = {"chosen": options.length, "built": _length(inside.ship)}
@@ -711,15 +712,23 @@ class JobStore:
                         "im Protokoll des Auftrags (worker.log)."))
                     return
                 job.ai_done, job.step = True, _BUILDING
+
+            def check_cancelled():
+                if job.cancel:
+                    raise JobError(409, "Abgebrochen.")
+
             with self._build_lock:
                 if job.cancel:
                     return
                 self._forget_older(job)
                 result = self._build(job, BuildOptions(
-                    lay=job.lay, paint=job.paint, interior=job.interior, targets=job.targets))
+                    lay=job.lay, paint=job.paint, interior=job.interior, targets=job.targets),
+                    check_cancelled)
             with self._lock:
                 if not job.cancel:
                     job.result, job.state, job.step = result, "done", "Fertig"
+        except JobError:
+            pass  # cancelled between two builds
         except BuildError as error:
             self._fail(job, str(error))
         except Exception as error:  # the job must never stay "running"
@@ -964,16 +973,35 @@ def _summary(values: Values) -> str:
     return "\n".join(lines + [f"geschätzt: {text}" for text in german(values.estimated)])
 
 
+def _decimal(value, digits: int, rounding=ROUND_HALF_EVEN) -> Decimal:
+    # 15 digits: without the noise of the binary fraction
+    return Decimal(f"{value:.15g}").quantize(Decimal(1).scaleb(-digits), rounding)
+
+
+def _number(value: Decimal) -> str:
+    text = f"{value:f}"
+    return (text.rstrip("0").rstrip(".") if "." in text else text).replace(".", ",")
+
+
 def _check_line(check: dict) -> str:
     """One target: met or missed, wanted, reached and why."""
-    def number(value) -> str:
-        return f"{value:.0f}" if value >= 100 else f"{round(value, 2):g}".replace(".", ",")
-
     agility = check["name"] == "agility"
-    name = ("min_" if f"min_{check['name']}" in TARGET_LABELS else "max_") + check["name"]
-    wanted = AGILITY_WORDS[check["wanted"]] if agility else number(check["wanted"])
+    minimum = f"min_{check['name']}" in TARGET_LABELS
+    name = ("min_" if minimum else "max_") + check["name"]
+    digits = 2 if agility or check["wanted"] < 100 else 0
+    # against the user: a minimum is rounded down, a limit up; never may a miss look met
+    while True:
+        reached = _decimal(check["reached"], digits, ROUND_FLOOR if minimum else ROUND_CEILING)
+        if agility:
+            wanted = AGILITY_WORDS[check["wanted"]]
+            break
+        shown = _decimal(check["wanted"], max(digits, 2))
+        wanted = _number(shown)
+        if (reached >= shown if minimum else reached <= shown) == check["met"] or digits >= 9:
+            break
+        digits += 1
     text = (f"{'erfüllt' if check['met'] else 'verfehlt'}: {TARGET_LABELS[name]}: gewünscht "
-            f"{wanted}, erreicht {number(check['reached'])}{' rad/s' if agility else ''}")
+            f"{wanted}, erreicht {_number(reached)}{' rad/s' if agility else ''}")
     return text if check["met"] else f"{text}. {check['reason']}"
 
 

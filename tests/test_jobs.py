@@ -1038,7 +1038,7 @@ def test_the_lay_of_the_command_line_is_used_for_its_ship(make, tmp_path, monkey
     lays = []
     build = api.store._build
     monkeypatch.setattr(
-        api.store, "_build", lambda job, options: lays.append(options.lay) or build(job, options))
+        api.store, "_build", lambda job, options, *a: lays.append(options.lay) or build(job, options, *a))
     (tmp_path / "a.png").write_bytes(picture())
     jobs.run_ship(api.store, tmp_path / "a.png", tmp_path / "out", lay="upright")
     assert lays == ["upright"]

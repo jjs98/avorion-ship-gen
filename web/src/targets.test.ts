@@ -3,6 +3,7 @@ import { jobApi, type InteriorChoices, type TargetSettings } from "./api";
 import { DEFAULT_SETTINGS } from "./generate";
 import { checkRows, impossibleLoader, lengthText, parseTarget, setTarget } from "./targets";
 import { TargetsPanel } from "./targetsPanel";
+import html from "../index.html?raw";
 
 class Node_ {
   children: (Node_ | string)[] = [];
@@ -62,6 +63,22 @@ describe("values", () => {
     expect(parseTarget("x", false)).toBeNull();
   });
 
+  it("reads German numbers, dot groups of three digits are thousands", () => {
+    expect(parseTarget("40.000", false)).toBe(40000);
+    expect(parseTarget("1.234.567", true)).toBe(1234567);
+    expect(parseTarget("1.000,5", false)).toBe(1000.5);
+    expect(parseTarget("40,5", false)).toBe(40.5);
+    expect(parseTarget("2.5", false)).toBe(2.5);
+    expect(parseTarget("1.00.000", false)).toBeNull();
+  });
+
+  // a number field hands over "1.234567" for a typed "1.234.567"
+  it("types into text fields, which hand over what was typed", () => {
+    const fields = [...html.matchAll(/<input [^>]*id="target-[^>]*>/g)].map((m) => m[0]);
+    expect(fields).toHaveLength(6);
+    for (const field of fields) expect(field).toMatch(/type="text" .*inputmode="(decimal|numeric)"/);
+  });
+
   it("keeps only the set targets", () => {
     expect(setTarget(undefined, "min_slots", 4)).toEqual({ min_slots: 4 });
     expect(setTarget({ min_slots: 4, min_speed: 1 }, "min_slots", undefined)).toEqual({ min_speed: 1 });
@@ -95,6 +112,17 @@ describe("results", () => {
     ]);
   });
 
+  it("never lets a miss look met", () => {
+    const text = (name: string, wanted: number, reached: number, met = false) =>
+      checkRows([{ name, wanted, reached, met, reason: null } as never])[0].text.split(": ")[1];
+    expect(text("speed", 600, 599.67)).toBe("gewünscht 600, erreicht 599");
+    expect(text("credits", 40000, 40000.2)).toBe("gewünscht 40.000, erreicht 40.001");
+    expect(text("speed", 599.9, 599.67)).toBe("gewünscht 599,9, erreicht 599");
+    expect(text("torpedoes", 50.5, 50.4999)).toBe("gewünscht 50,5, erreicht 50");
+    expect(text("material", 25000.4, 25000.2, true)).toBe("gewünscht 25.000,4, erreicht 25.000,2");
+    expect(text("speed", 450, 453.6, true)).toBe("gewünscht 450, erreicht 453");
+  });
+
   it("names the old and the new length only if it changed", () => {
     expect(lengthText({ chosen: 30, built: 41.37 })).toBe("Länge durch die Zielvorgaben: gewählt 30, gebaut 41,4.");
     expect(lengthText({ chosen: 30, built: 30.001 })).toBe("Die Länge bleibt 30.");
@@ -122,6 +150,24 @@ describe("impossible wishes", () => {
     expect(shown).not.toHaveBeenCalledWith({ min_slots: "alt" });
     load(interior, undefined);
     expect(shown).toHaveBeenLastCalledWith({});
+  });
+});
+
+describe("impossible wishes without an answer", () => {
+  it("clears the old hints", async () => {
+    const fetch = vi.fn()
+      .mockResolvedValueOnce({ min_slots: "alt" })
+      .mockRejectedValue(new Error("500"));
+    const shown = vi.fn();
+    const load = impossibleLoader(fetch, shown);
+    const interior = { enabled: true, material: 1 } as never;
+    load(interior, { min_slots: 9 });
+    await new Promise((resolve) => setTimeout(resolve));
+    load(interior, { min_slots: 10 });
+    await new Promise((resolve) => setTimeout(resolve));
+    expect(shown).toHaveBeenLastCalledWith({});
+    load(interior, { min_slots: 10 });
+    expect(fetch).toHaveBeenCalledTimes(3); // asked again
   });
 });
 
@@ -179,6 +225,13 @@ describe("panel", () => {
     expect(at("error-min_slots").textContent).toBe("Bitte eine ganze Zahl ab 0 angeben, oder leer lassen.");
     at("targets-clear").listeners.click();
     expect(changed).toHaveBeenLastCalledWith(undefined);
+  });
+
+  it("shows a fraction with a comma and reads it back", () => {
+    const { changed } = shown({ min_torpedoes: 1.125 });
+    expect(at("target-min_torpedoes").value).toBe("1,125");
+    at("target-min_torpedoes").listeners.input();
+    expect(changed).toHaveBeenLastCalledWith({ min_torpedoes: 1.125 });
   });
 
   it("writes an impossible wish at its field", () => {

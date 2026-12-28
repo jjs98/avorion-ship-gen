@@ -16,8 +16,11 @@ export const WHOLE: ReadonlySet<TargetName> = new Set(["min_slots", "min_fighter
 
 /** A number field: undefined if empty (egal), null if it cannot be a target. */
 export function parseTarget(text: string, whole: boolean): number | undefined | null {
-  if (!text.trim()) return undefined;
-  const value = Number(text);
+  let number = text.trim();
+  if (!number) return undefined;
+  // German: dot groups of three digits are thousands, as in the command line
+  if (/^\d{1,3}(\.\d{3})+(,\d*)?$/.test(number)) number = number.replaceAll(".", "");
+  const value = Number(number.replace(",", "."));
   return value >= 0 && value < Infinity && (!whole || Number.isInteger(value)) ? value : null;
 }
 
@@ -33,14 +36,31 @@ export function setTarget(
 const format = (digits: number) => new Intl.NumberFormat("de-DE", { maximumFractionDigits: digits });
 const AGILITY: Record<string, string> = { low: "träge", medium: "mittel", high: "wendig" };
 
+/** Against the user: a minimum is rounded down, a limit up; never may a miss look met. */
+function compared(wanted: number, reached: number, met: boolean, minimum: boolean): string[] {
+  for (let digits = wanted < 10 ? 2 : 0; ; digits++) {
+    const step = 10 ** digits;
+    // 15 digits: without the noise of the binary fraction
+    const scaled = Number((reached * step).toPrecision(15));
+    const shown = (minimum ? Math.floor(scaled) : Math.ceil(scaled)) / step;
+    const places = Math.max(digits, 2);
+    const asked = Math.round(wanted * 10 ** places) / 10 ** places;
+    if ((minimum ? shown >= asked : shown <= asked) === met || digits >= 9) {
+      return [format(places).format(wanted), format(digits).format(shown)];
+    }
+  }
+}
+
 export function checkRows(checks: Check[]): { met: boolean; mark: string; text: string }[] {
   return checks.map(({ name, wanted, reached, met, reason }) => {
-    const target = (name === "credits" || name === "material" ? `max_${name}` : `min_${name}`) as TargetName;
-    const agility = name === "agility";
-    const number = (value: number) => format(agility || value < 10 ? 2 : 0).format(value);
-    const text = `${met ? "Erfüllt" : "Verfehlt"} – ${TARGET_LABELS[target]}: gewünscht `
-      + `${typeof wanted === "string" ? AGILITY[wanted] : number(wanted)}, erreicht `
-      + `${number(reached)}${agility ? " rad/s" : ""}${reason ? `. ${reason}` : ""}`;
+    const minimum = name !== "credits" && name !== "material";
+    const target = `${minimum ? "min" : "max"}_${name}` as TargetName;
+    // agility is wished in words, only the reached value is a number
+    const [asked, got] = typeof wanted === "string"
+      ? [AGILITY[wanted], format(2).format(Math.floor(reached * 100) / 100)]
+      : compared(wanted, reached, met, minimum);
+    const text = `${met ? "Erfüllt" : "Verfehlt"} – ${TARGET_LABELS[target]}: gewünscht ${asked}, `
+      + `erreicht ${got}${name === "agility" ? " rad/s" : ""}${reason ? `. ${reason}` : ""}`;
     return { met, mark: met ? "✓" : "✗", text };
   });
 }
@@ -68,7 +88,11 @@ export function impossibleLoader(
     fetch(interior!, targets!).then(
       (found) => { if (key === asked) show(found); },
       // only a hint: the build says it anyway
-      () => { if (key === asked) asked = ""; },
+      () => {
+        if (key !== asked) return;
+        asked = "";
+        show({});
+      },
     );
   };
 }

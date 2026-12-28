@@ -5,8 +5,10 @@ import threading
 import pytest
 
 from avogen.app import jobs
+from avogen.app.interior import InteriorSettings
+from avogen.interior import targets as layout
 from avogen.shipfile import read_ship
-from test_jobs import done_job, fake, make, picture  # noqa: F401 (fixtures)
+from test_jobs import done_job, fake, finish, make, picture  # noqa: F401 (fixtures)
 
 ENGINE = 3
 
@@ -27,9 +29,9 @@ def calls(monkeypatch):
     seen = []
     for name, word in (
             ("build_ship", "hull"), ("build_interior", "interior"), ("build_with_targets", "targets")):
-        def spy(*args, _real=getattr(jobs, name), _word=word):
+        def spy(*args, _real=getattr(jobs, name), _word=word, **kwargs):
             seen.append(_word)
-            return _real(*args)
+            return _real(*args, **kwargs)
 
         monkeypatch.setattr(jobs, name, spy)
     return seen
@@ -100,9 +102,65 @@ def test_targets_are_built_under_the_build_lock(make, monkeypatch):
     held = []
     real = jobs.build_with_targets
     monkeypatch.setattr(
-        jobs, "build_with_targets", lambda *a: (held.append(lock._is_owned()), real(*a))[1])
+        jobs, "build_with_targets",
+        lambda *a, **k: (held.append(lock._is_owned()), real(*a, **k))[1])
     build(api, job, interior={}, targets={"min_speed": 1})
     assert held == [True]
+
+
+def interrupted(monkeypatch, at_first_build):
+    """The builds of the calculation; `at_first_build` runs during the first one."""
+    builds, real = [], layout.build_interior
+
+    def build_one(*args):
+        builds.append(1)
+        if len(builds) == 1:
+            at_first_build()
+        return real(*args)
+
+    monkeypatch.setattr(layout, "build_interior", build_one)
+    return builds
+
+
+def test_a_superseded_request_stops_between_the_builds(make, monkeypatch):
+    api = make()
+    job = done_job(api)
+    speed = build(api, job, interior={})["values"]["max_velocity"] * 1.2
+
+    def newer_request():
+        api.store.get(job).requests += 1
+
+    builds = interrupted(monkeypatch, newer_request)
+    response = api.post(
+        f"/api/jobs/{job}/build", json={"interior": {}, "targets": {"min_speed": speed}})
+    assert response.status_code == 409 and "neuere Anfrage" in response.json()["detail"]
+    assert len(builds) == 1
+
+
+def test_a_cancelled_job_stops_between_the_builds(make, monkeypatch):
+    api = make()
+    builds = interrupted(monkeypatch, lambda: api.store.cancel(api.store._newest))
+    job = api.store.create(
+        picture(), interior=InteriorSettings(), targets=jobs.TargetSettings(min_speed=900))
+    assert finish(api, job)["state"] == "cancelled"
+    with api.store._build_lock:  # the first build has ended
+        pass
+    assert len(builds) == 1
+    assert api.get(f"/api/jobs/{job}").json()["state"] == "cancelled"
+
+
+@pytest.mark.parametrize("name, wanted, reached, met, shown", [
+    ("speed", 600, 599.67, False, "gewünscht 600, erreicht 599"),
+    ("credits", 40000, 40000.2, False, "gewünscht 40000, erreicht 40001"),
+    ("speed", 599.9, 599.67, False, "gewünscht 599,9, erreicht 599"),
+    ("torpedoes", 50.5, 50.4999, False, "gewünscht 50,5, erreicht 50,49"),
+    ("material", 25000.4, 25000.2, True, "gewünscht 25000,4, erreicht 25000,2"),
+    ("speed", 450, 453.6, True, "gewünscht 450, erreicht 453"),
+])
+def test_a_printed_miss_never_looks_met(name, wanted, reached, met, shown):
+    line = jobs._check_line(
+        {"name": name, "wanted": wanted, "reached": reached, "met": met, "reason": "Grund."})
+    assert shown in line
 
 
 @pytest.mark.parametrize("targets, word", [

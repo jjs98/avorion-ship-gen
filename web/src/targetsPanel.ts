@@ -32,8 +32,7 @@ export class TargetsPanel {
     const input = field(name);
     const value = name === "min_agility"
       ? input.value || undefined
-      // the browser hands over nothing for what it cannot read
-      : input.validity.badInput ? null : parseTarget(input.value, WHOLE.has(name));
+      : parseTarget(input.value, WHOLE.has(name));
     write(`error-${name}`, value === null
       ? `Bitte eine ${WHOLE.has(name) ? "ganze Zahl" : "Zahl"} ab 0 angeben, oder leer lassen.` : "");
     if (value !== null) this.change(setTarget(this.targets, name, value));
@@ -60,7 +59,8 @@ export class TargetsPanel {
       const input = field(name);
       // not while typing
       if (document.activeElement === input) continue;
-      const value = String(targets?.[name] ?? "");
+      // a decimal comma, so that "1,125" is not read back as thousands
+      const value = String(targets?.[name] ?? "").replace(".", ",");
       if (input.value !== value) input.value = value;
     }
   }
