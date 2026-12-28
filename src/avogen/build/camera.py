@@ -38,19 +38,39 @@ class Camera:
     shift_y: float = 0.0
     # other views that fit about as well and would colour the ship differently
     rivals: tuple["Camera", ...] = ()
+    # degrees the camera is turned about its own line of sight; the searches keep 0, as photos
+    # are level, but the sides of a drawing are often all drawn lengthwise (see sides.py)
+    roll: float = 0.0
 
 
-def view_axes(yaw: float, pitch: float) -> np.ndarray:
+def view_axes(yaw: float, pitch: float, roll: float = 0.0) -> np.ndarray:
     """Rows: image right, image up and the direction towards the camera."""
     y, p = np.radians(yaw), np.radians(pitch)
     towards = np.array([np.sin(y) * np.cos(p), np.sin(p), np.cos(y) * np.cos(p)])
     right = np.array([np.cos(y), 0.0, -np.sin(y)])
-    return np.stack([right, np.cross(towards, right), towards])
+    up = np.cross(towards, right)
+    if roll:
+        c, s = np.cos(np.radians(roll)), np.sin(np.radians(roll))
+        right, up = c * right + s * up, c * up - s * right
+    return np.stack([right, up, towards])
+
+
+def view_angles(axes: np.ndarray) -> tuple[float, float, float]:
+    """The (yaw, pitch, roll) that give these view_axes."""
+    right, _, towards = axes
+    pitch = float(np.degrees(np.arcsin(np.clip(towards[1], -1, 1))))
+    # from straight above or below, the yaw is told from the right side, without roll
+    yaw = (np.arctan2(towards[0], towards[2]) if abs(towards[1]) < 0.9999
+           else np.arctan2(-right[2], right[0]))
+    yaw = float(np.degrees(yaw))
+    level = view_axes(yaw, pitch)
+    roll = float(np.degrees(np.arctan2(right @ level[1], right @ level[0])))
+    return yaw % 360, pitch, roll
 
 
 def project(points: np.ndarray, camera: Camera, radius: float) -> np.ndarray:
     """Image plane (x to the right, y up) and depth (towards the camera) of centred points."""
-    view = points @ view_axes(camera.yaw, camera.pitch).T
+    view = points @ view_axes(camera.yaw, camera.pitch, camera.roll).T
     view[:, :2] /= 1 - camera.perspective * view[:, 2:] / radius
     return view
 
@@ -237,8 +257,11 @@ def front_view(mesh, mask: np.ndarray) -> Camera:
     return _refine(outline, start, 5.0, 0.6)
 
 
-def _refine(outline: _Outline, camera: Camera, step: float, smallest: float) -> Camera:
-    """Climb to the best score: angles step degrees, the other values in proportion."""
+def _refine(
+    outline: _Outline, camera: Camera, step: float, smallest: float, reach: float | None = None,
+) -> Camera:
+    """Climb to the best score: angles step degrees, the other values in proportion. With
+    reach, yaw and pitch stay within that many degrees of 0."""
     units = np.array([1.0, 1.0, 0.01, 0.0, 0.004, 0.004, 0.004])
     while step > smallest:
         values = np.array([
@@ -249,6 +272,8 @@ def _refine(outline: _Outline, camera: Camera, step: float, smallest: float) -> 
             moved = values + step * units * move
             moved[1] = np.clip(moved[1], -89, 89)
             moved[2] = np.clip(moved[2], 0, _MAX_PERSPECTIVE)
+            if reach is not None:
+                moved[:2] = np.clip(moved[:2], -reach, reach)
             candidate = outline(Camera(*moved.tolist()))
             if candidate.score > found.score:
                 found = candidate

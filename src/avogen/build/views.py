@@ -5,13 +5,14 @@ import math
 import os
 from concurrent.futures import ProcessPoolExecutor
 from contextlib import contextmanager
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 import numpy as np
 import trimesh
 
 from avogen.build import colors as coloring
+from avogen.build import sides
 from avogen.build.camera import (
     Camera, find_camera, front_view, quick_cameras, refine_camera, view_axes,
 )
@@ -76,9 +77,36 @@ def _quick(path: str, matrix: np.ndarray, masks: list) -> list[tuple]:
     return quick_cameras(_placed(path, matrix), masks)
 
 
-def analyse(path: str, matrix: np.ndarray, pictures: list, found: list) -> coloring.ImageColors:
-    """The colours of all images on a mesh file in this pose."""
-    return coloring.analyse_images(_placed(str(path), matrix), pictures, found)
+def _side(path: str, matrix: np.ndarray, *args) -> tuple | None:
+    return sides.fit(_placed(path, matrix), *args)
+
+
+def _side_fits(path, matrix: np.ndarray, extents, masks: list, found: list, submit, stop=None):
+    """sides.fit for all images on all sides that they could show instead, by image."""
+    frames = sides.frames(np.abs(matrix[:3, :3]) @ extents, found)
+    fits = iter(submit(_side, [
+        (path, matrix, masks[k], found[k], axes) for k, own in frames.items() for axes in own
+    ], stop)())
+    return {k: [next(fits) for _ in own] for k, own in frames.items()}
+
+
+def analyse(
+    path: str, matrix: np.ndarray, pictures: list, found: list, fits: dict | None = None,
+) -> coloring.ImageColors:
+    """The colours of all images on a mesh file in this pose. Images that were laid on one side
+    but contradict each other are spread over the sides first; fits is what choose found out
+    about that."""
+    mesh = _placed(str(path), matrix)
+    count = sum(map(len, sides.frames(mesh.extents, found).values()))
+    if fits is None and count:
+        masks = [coloring.ship_mask(picture) for _, picture in pictures]
+        with _processes(count) as submit:
+            fits = _side_fits(
+                path, matrix, _load(str(path)).extents, masks, found, submit)
+    found, notes = sides.settle(mesh, pictures, found, fits)
+    used = [(picture, camera) for picture, camera in zip(pictures, found) if camera]
+    result = coloring.analyse_images(mesh, *map(list, zip(*used)))
+    return replace(result, notes=(*result.notes, *notes))
 
 
 def moved(analysis: coloring.ImageColors, matrix: np.ndarray) -> coloring.ImageColors:
@@ -150,6 +178,8 @@ class Choice:
     laid: dict[int, bool]
     cameras: dict[tuple[int, bool], dict[int, Camera]]  # searched already: (shape, laid)
     starts: dict[tuple[int, bool], dict[int, tuple]]  # rough views of every such variant
+    # what sides.settle needs, for the pose of the chosen shape
+    sides: dict[tuple[int, bool], dict] = field(default_factory=dict)
 
 
 def choose(meshes: dict[int, Path], masks: dict[int, np.ndarray], stop=None) -> Choice:
@@ -185,12 +215,17 @@ def choose(meshes: dict[int, Path], masks: dict[int, np.ndarray], stop=None) -> 
         finalists = [v for v in variants if v[0] in leading]
         # the full search, as colours react to the smallest differences of a camera
         found = by_variant(finalists, submit(_camera, tasks(finalists), stop)())
-    laid = {n: False for n in sorted(meshes) if (n, True) not in starts}
-    for n in leading:
-        if n not in laid:
-            laid[n] = lies(found[n, False], found[n, True], meshes[n], masks.get(n))
-    best = max(sorted(leading), key=lambda n: _fit(found[n, laid[n]]))
-    return Choice(best, laid, found, starts)
+        laid = {n: False for n in sorted(meshes) if (n, True) not in starts}
+        for n in leading:
+            if n not in laid:
+                laid[n] = lies(found[n, False], found[n, True], meshes[n], masks.get(n))
+        best = max(sorted(leading), key=lambda n: _fit(found[n, laid[n]]))
+        # while the processes are there
+        pose = best, laid[best]
+        fits = _side_fits(
+            meshes[best], LAY_FLAT if laid[best] else np.eye(4), extents[best],
+            [masks[i] for i in images], [found[pose][i] for i in images], submit, stop)
+    return Choice(best, laid, found, starts, {pose: fits})
 
 
 def _fit(cameras: dict[int, Camera]) -> float:

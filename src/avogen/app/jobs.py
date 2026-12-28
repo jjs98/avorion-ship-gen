@@ -206,7 +206,8 @@ def _analysis_task(job: Job, key: tuple, pictures: list) -> tuple:
     number, laid, turned_over = key
     return (
         job.folder / numbered("mesh.glb", number), _pose(laid, turned_over), pictures,
-        [job.cameras[key][n] for n, _ in pictures])
+        [job.cameras[key][n] for n, _ in pictures],
+        None if turned_over else job.choice.sides.get((number, laid)))
 
 
 def _search_tasks(job: Job, key: tuple, masks: dict) -> list[tuple]:
