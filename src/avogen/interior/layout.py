@@ -6,12 +6,14 @@ With a symmetric hull the interior is planned on the right half and mirrored.
 """
 
 import copy
+import functools
 import heapq
 from collections import Counter
 from dataclasses import dataclass, field, replace
 
 import numpy as np
 from scipy import ndimage
+from scipy.spatial import ConvexHull
 
 from avogen.blockshapes import block_vertices, shape_of
 from avogen.build.hull import MAX_BLOCKS, MAX_COLORS, BuildError, link
@@ -97,6 +99,8 @@ _AGAIN = 0.92
 _FILLER_ENGINE = 4.0
 # how far the engines at the stern may reach forward, as a share of the ship's length
 _REACH = 0.35
+# a piece of a cut wedge is dropped up to the first solid share, a box from the second on
+_GONE, _FULL = 0.1, 0.75
 _GYRO_AXES = ((1, 3), (3, 5), (5, 1))
 
 
@@ -155,15 +159,18 @@ class _Hull:
 
         self.full = np.zeros(self.grid.shape, bool)
         self.occupied = np.zeros(self.grid.shape, bool)
+        self.wedges = np.zeros(self.grid.shape, bool)
         self.color = np.full(self.grid.shape, -1, np.int16)
         for block, plain, region in zip(self.blocks, self.plain, self.regions):
             self.occupied[region] = True
+            self.wedges[region] = block.type in ARMOR_OF
             if plain:
                 self.full[region] = True
                 self.color[region] = self.colors.index(block.color)
 
         self.volumes = self.grid.volumes()
         self.armored = armor > 0
+        self.cut = True  # whether engines at the stern may replace wedges
         thick = thickness(self.grid, self.occupied)
         # a long thin ship has a thinner outer layer than its length alone would give
         self.skin = min(_SKIN * self.length, _median(thick[self.full], self.volumes[self.full]) / 8)
@@ -252,6 +259,43 @@ class _Hull:
             self._exposed[axis, direction, rim] = usable, end
         return self._exposed[axis, direction, rim]
 
+    def back(self) -> tuple:
+        """(solid cells without the air beside the slopes, those a block of the stern may take,
+        those of them with hull around, the colour) for engines, which may replace wedges."""
+        if ("back", self.cut) not in self._exposed:
+            body, own, color = self.occupied.copy(), self.full.copy(), self.color.copy()
+            for block, region in zip(self.blocks, self.regions):
+                if block.type not in ARMOR_OF:
+                    continue
+                solid = _inside(block, [c[r] for c, r in zip(self.centres(), region)])
+                body[region] = solid
+                if self.cut:
+                    own[region] = solid
+                    color[region] = self.colors.index(block.color)
+            usable = eroded(self.grid, own, 0.5 * self.skin, (2, -1))
+            self._exposed["back", self.cut] = body, own, usable, color
+        return self._exposed["back", self.cut]
+
+    def centres(self) -> list:
+        return [(line[:-1] + line[1:]) / 2 for line in self.grid.lines]
+
+
+def _inside(block: Block, axes: list) -> np.ndarray:
+    """Which points of the raster given by the coordinates per axis a wedge covers."""
+    planes = _planes(block.type, block.look, block.up)
+    result = np.ones([len(a) for a in axes], bool)
+    x, y, z = np.ix_(*((a - low) / (up - low) for a, low, up in zip(axes, block.lower, block.upper)))
+    for a, b, c, d in planes:
+        result &= a * x + b * y + c * z + d <= 1e-9
+    return result
+
+
+@functools.cache
+def _planes(type_id: int, look: int, up: int) -> np.ndarray:
+    """The faces of a wedge in the unit cube; outside of each the plane equation is positive."""
+    unit = Block(0, -1, (0, 0, 0), (1, 1, 1), type_id, 0, look, up, "")
+    return np.unique(ConvexHull(np.array(block_vertices(unit), float)).equations.round(9), axis=0)
+
 
 def _length(ship: Ship) -> float:
     return float(max(b.upper[2] for b in ship.blocks) - min(b.lower[2] for b in ship.blocks))
@@ -267,6 +311,7 @@ class Analysis:
 
     def __init__(self):
         self.hulls: list[tuple[str, _Hull]] = []
+        self.cut = True  # whether engines may replace wedges
         self.crowded: dict[int, int] = {}  # blocks of the levels that gave far too many
 
     def hull(self, ship: Ship, armor: str) -> _Hull:
@@ -294,9 +339,10 @@ class _Packing(Surface):
         self.free = hull.inner_usable.copy()
         self.taken = np.zeros(hull.grid.shape, bool)  # by any functional block
         self.cubes: list[_Cube] = []
+        self.plugs: list[tuple] = []  # (box, colour) of hull behind engines in a deep mouth
         self.engines_wanted = self.lacking = 0.0  # volume, and the share of it that is missing
         self.keep: dict[str, float] = {}  # volume per component that trimming leaves
-        self.centres = [(line[:-1] + line[1:]) / 2 for line in hull.grid.lines]
+        self.centres = hull.centres()
         inside = np.nonzero(hull.inner_usable)
         self.middle, self.extent = np.zeros(3), np.ones(3)
         if len(inside[0]):
@@ -311,6 +357,14 @@ class _Packing(Surface):
 
     def _commit(self, name: str, box: tuple, **kind) -> float:
         """Add the box (of the right half if symmetric) and its mirror image."""
+        boxes = self._mirrored(box)
+        for part in boxes:
+            self.free[_slices(part)] = False
+            self.taken[_slices(part)] = True
+            self.cubes.append(_Cube(name, part, **kind))
+        return sum(float(self.hull.volumes[_slices(part)].sum()) for part in boxes)
+
+    def _mirrored(self, box: tuple) -> list:
         lower, upper = box
         boxes = [box]
         if self.half:
@@ -319,11 +373,7 @@ class _Packing(Surface):
                 boxes = [((count - upper[0], *lower[1:]), upper)]
             else:
                 boxes.append(((count - upper[0], *lower[1:]), (count - lower[0], *upper[1:])))
-        for n, part in enumerate(boxes):
-            self.free[_slices(part)] = False
-            self.taken[_slices(part)] = True
-            self.cubes.append(_Cube(name, part, **kind))
-        return sum(float(self.hull.volumes[_slices(part)].sum()) for part in boxes)
+        return boxes
 
     def shortage(self) -> float:
         """How much of the volume to keep is missing, the largest share of any component."""
@@ -760,17 +810,23 @@ def _blocks(hull: _Hull, packing: _Packing, options: InteriorOptions, materials:
         for shift in (1, -1):
             hidden &= np.roll(padded, shift, axis)[1:-1, 1:-1, 1:-1]
 
-    cubes = [c.box for c in packing.cubes]
+    plugs = [box for box, _ in packing.plugs]
+    cubes = [c.box for c in packing.cubes] + plugs
     blocks, pieces = [], []
     lows, ups = (np.array([c[side] for c in cubes]).reshape(-1, 3) for side in (0, 1))
+    # wedges give way to the engines at the stern, and nothing of them stays behind these
+    shown = [c.box for c in packing.cubes if c.name == "Engine" and c.color is not None]
+    mouths = [((*box[0][:2], 0), box[1]) for box in shown + plugs]
     for block, plain, region in zip(hull.blocks, hull.plain, hull.regions):
         box = tuple(s.start for s in region), tuple(s.stop for s in region)
         if not plain:
-            type_id = ARMOR_OF.get(block.type, block.type) if hull.armored else block.type
-            lower, upper = grid.bounds(box)
-            blocks.append(replace(
-                block, lower=lower, upper=upper, type=type_id,
-                material=armor_material if type_id != block.type else options.material))
+            for part, kind in _rest(hull, block, box, mouths):
+                type_id = ARMOR_OF.get(kind, ARMOR_TYPE) if hull.armored and (
+                    kind in ARMOR_OF or kind != block.type) else kind
+                lower, upper = grid.bounds(part)
+                blocks.append(replace(
+                    block, lower=lower, upper=upper, type=type_id,
+                    material=armor_material if type_id != kind else options.material))
             continue
         near = np.flatnonzero(((ups > box[0]) & (lows < box[1])).all(1))
         for part in subtract(box, [cubes[i] for i in near]):
@@ -792,12 +848,28 @@ def _blocks(hull: _Hull, packing: _Packing, options: InteriorOptions, materials:
             0, -1, *grid.bounds((lower, upper)), ARMOR_TYPE if kind else 1,
             armor_material if kind else options.material, 1, 3,
             hull.colors[colour] if colour >= 0 else main))
+    for box, colour in packing.plugs:
+        blocks.append(Block(0, -1, *grid.bounds(box), 1, options.material, 1, 3, colour or main))
     types = load_data()["components"]
     for cube in packing.cubes:
         blocks.append(Block(
             0, -1, *grid.bounds(cube.box), types[cube.name]["type"], materials[cube.name],
             cube.look, cube.up, cube.color or main))
     return blocks
+
+
+def _rest(hull: _Hull, block: Block, box: tuple, mouths: list) -> list:
+    """(box, type) of what engines leave of a wedge or glowing block."""
+    near = [m for m in mouths if all(m[1][a] > box[0][a] and m[0][a] < box[1][a] for a in range(3))]
+    if not near or block.type not in ARMOR_OF:
+        return [(box, block.type)]
+    result, body = [], hull.back()[0]
+    for part in subtract(box, near):
+        solid = float(body[_slices(part)].mean())
+        # smaller wedge or full box, whichever is closer to what was there
+        if solid > _GONE:
+            result.append((part, block.type if solid < _FULL else 1))
+    return result
 
 
 def _balanced(hull: _Hull, options: InteriorOptions, shares: dict, found: dict,
@@ -901,6 +973,7 @@ def build_interior(ship: Ship, options: InteriorOptions,
         armor_material = _material("Armor", options.material, notes)
     analysis = analysis or Analysis()
     hull = analysis.hull(ship, level)
+    hull.cut = analysis.cut
     shares = _wanted(options, notes)
 
     names = [n for n in shares if n != "Torpedoes"]
@@ -962,6 +1035,9 @@ def build_interior(ship: Ship, options: InteriorOptions,
     try:
         result = link(blocks, [(b.lower, b.upper, block_vertices(b)) for b in blocks])
     except BuildError:
+        if analysis.cut:  # a cut wedge may have held something
+            analysis.cut = False
+            return build_interior(ship, options, analysis)
         notes.append("Die Blöcke der Hülle hängen nicht sauber zusammen: ohne Innenleben.")
         return InteriorResult(ship, ship_values(ship), {}, notes)
     result.accumulate_health, result.convex = ship.accumulate_health, ship.convex
@@ -977,9 +1053,10 @@ def _stern(hull: _Hull, packing: _Packing) -> float:
     for cube in packing.cubes:
         if cube.name == "Engine":
             engines[_slices(cube.box)] = True
-    occupied = hull.occupied.any(2)
+    body = hull.back()[0]
+    occupied = body.any(2)
     # an engine may stick out a little behind the hull
-    seen = occupied & engines.any(2) & (engines.argmax(2) <= hull.occupied.argmax(2))
+    seen = occupied & engines.any(2) & (engines.argmax(2) <= body.argmax(2))
     area = np.outer(hull.grid.widths[0], hull.grid.widths[1])
     total = area[occupied].sum()
     return float(area[seen].sum() / total) if total else 0.0

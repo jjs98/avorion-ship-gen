@@ -10,13 +10,20 @@ from scipy import ndimage
 _SHRINK = (1.0, 0.85, 0.7, 0.55)
 # how far an engine may stick out of a recess of the stern, as a share of the ship's length
 _STEP = 0.02
-# and how deep a recess with a rim all around may be that it fills, the mouth of a nacelle
-_CUP = 0.07
+# and how deep the mouth of a nacelle may be that it fills: a recess with a rim on two opposite
+# sides, at most so far away, which may lie a little deeper than the engine's face
+_CUP = 0.12
+_MOUTH = 0.15
+_RIM = 0.03
 # most engine faces (a mirrored pair is one), and the smallest as a share of the largest
 _HOUSINGS = 8
 _LEAST_HOUSING = 0.2
 # a face longer than this many times its height counts as smaller: a bar is no housing
 _LONG = 3.0
+# least depth of an engine as a share of the shorter edge of its face
+_FLAT = 0.25
+# share of the wanted volume from which on the smallest faces are left out
+_ENOUGH = 1.05
 # free room around an engine, as a share of its shorter edge: the rest of the same housing
 _MARGIN = 0.35
 # an engine gets at most this many times as deep as its face is wide or high: no needles
@@ -174,26 +181,29 @@ class Surface:
     def engines(self, target: float, depth: float, limit: int | None = None) -> float:
         """One large engine for each large housing at the stern, the largest first. Its face
         looks back into empty space; small steps and colour changes of the hull are filled and
-        painted over, what sticks out further stays hull."""
+        painted over, its wedges cut; what sticks out further stays hull."""
         smallest = 0.6 * self.hull.skin
         # a ship that is packed again has the same housings
         sides = tuple(c.box for c in self.cubes if c.name == "Hangar" and c.look // 2 == 2)
-        key = self.taken.tobytes(), sides, limit
+        key = self.taken.tobytes(), sides, limit, self.hull.cut
         if key not in self.hull.housings:
             self.hull.housings[key] = self._find_housings(smallest, limit)
         stern, patches = self.hull.housings[key]
         if not patches:
             return 0.0
-        # one depth for all; what a shallow housing cannot take, the others reach further for
-        runs = [self._run(stern, patch, min(depth, _SLIM * stern.short(patch)))
-                for patch in patches]
         faces = [stern.face(patch) for patch in patches]
-        remaining, area = target, sum(faces)
-        wanted = [0.0] * len(patches)
-        for i in sorted(range(len(patches)), key=lambda i: runs[i]):
-            wanted[i] = min(runs[i], max(remaining / area, smallest))
-            remaining -= faces[i] * wanted[i]
-            area -= faces[i]
+        # no plates: small faces are left out if the others alone are more than enough
+        least = [max(_FLAT * stern.short(patch), smallest) for patch in patches]
+        while len(patches) > 1 and np.dot(faces, least) > _ENOUGH * target:
+            patches, faces, least = patches[:-1], faces[:-1], least[:-1]
+        # one depth for all; what a shallow housing cannot take, the others reach further for
+        runs = [max(self._run(stern, patch, min(depth, _SLIM * stern.short(patch))), low)
+                for patch, low in zip(patches, least)]
+        low, high = 0.0, max(runs)
+        for _ in range(30):
+            middle = (low + high) / 2
+            wanted = np.clip(middle, least, runs)
+            low, high = (middle, high) if np.dot(faces, wanted) < target else (low, middle)
         return sum(self._engine(stern, patch, deep) for patch, deep in zip(patches, wanted))
 
     def _find_housings(self, smallest: float, limit: int | None) -> tuple:
@@ -207,37 +217,43 @@ class Surface:
         most = _HOUSINGS if limit is None else min(limit, _HOUSINGS)
         while len(patches) < most:
             found = _housing(stern)
-            if found is None or patches and found[0] < _LEAST_HOUSING * patches[0][0]:
+            if found is None or patches and found[0] < _LEAST_HOUSING / 2 * patches[0][0]:
                 break
-            patches.append(found)
+            # a pair of small nacelles that end behind the rest counts with both faces
+            nacelles = self.half and found[3][0] > self.half and patches and found[1] < patches[0][1]
+            shown = found[0] * (2 if nacelles else 1)
+            if not patches or shown >= _LEAST_HOUSING * patches[0][0]:
+                patches.append(found)
             stern.close(found)
         return stern, patches
 
     def _stern_columns(self) -> "_Stern | None":
         hull, half = self.hull, self.half
-        occupied = hull.occupied
+        occupied, own, usable, _ = hull.back()
         end = np.where(occupied.any(2), occupied.argmax(2), -1)
         if not (end >= 0).any():
             return None
-        usable = hull.exposed(2, -1, 0.5)[0] & ~self.taken
-        # not to be overwritten: functional blocks, wedges and the room in front of side doors
-        bad = self.taken | occupied & ~hull.full
+        # not to be overwritten: functional blocks, glowing ones and the room in front of side
+        # doors
+        bad = self.taken | hull.occupied & ~hull.full
+        if hull.cut:
+            bad &= ~hull.wedges | self.taken
         for cube in self.cubes:
             lower, upper = cube.box
             if cube.name == "Hangar" and cube.look // 2 == 2:  # its door looks to the side
                 outside = (slice(upper[0], None) if lower[0] >= self.grid.shape[0] // 2
                            else slice(0, lower[0]))
                 region = outside, slice(lower[1], upper[1]), slice(lower[2], upper[2])
-                bad[region] |= ~occupied[region]
-        return _Stern(self.grid, end, usable, hull.full & ~self.taken, bad, occupied, half,
-                      (_STEP * hull.length, _CUP * hull.length), 0.6 * hull.skin)
+                bad[region] |= ~hull.occupied[region]
+        return _Stern(self.grid, end, usable & ~self.taken, own & ~self.taken, bad, occupied, half,
+                      hull.length, 0.6 * hull.skin)
 
     def _run(self, stern: "_Stern", patch: tuple, wanted: float) -> float:
         """How deep an engine of this face gets, about `wanted` at most."""
         _, _, last, lower, upper = patch
         lines = self.grid.lines[2]
         region = slice(lower[0], upper[0]), slice(lower[1], upper[1])
-        level = int(stern.end[region].min())
+        level = int(stern.back[region].min())
         layer = last + 1
         while (layer < self.grid.shape[2] and lines[layer] - lines[level] < wanted
                and stern.solid[region][..., layer].all()
@@ -250,17 +266,29 @@ class Surface:
         region = slice(x0, x1), slice(y0, y1)
         lines = self.grid.lines[2]
         ends = stern.end[region]
-        # no further back than the outermost cell of the face
-        level = int(ends.min())
+        # no further back than the outermost cell of the face, on the other side as well
+        level = int(stern.back[region].min())
         reached = int(np.searchsorted(lines, lines[level] + wanted - 1e-9))
-        layer = max(last + 1, min(reached, self.grid.shape[2]))
+        layer = max(level + 1, min(reached, self.grid.shape[2]))
         # the colour that most of the face had
         columns = np.indices(ends.shape)
-        shades = self.hull.color[columns[0] + x0, columns[1] + y0, ends]
+        shades = self.hull.back()[3][columns[0] + x0, columns[1] + y0, ends]
         area = np.outer(self.grid.widths[0][x0:x1], self.grid.widths[1][y0:y1])
         colour = None
         if (shades >= 0).any():
             colour = self.hull.colors[int(np.bincount(shades[shades >= 0], area[shades >= 0]).argmax())]
+        # behind it hull closes a mouth down to its bottom, and further by the room that the
+        # engine takes outside of the hull: else such ships would get more of everything
+        air = float(((lines[ends] - lines[level]) * area).sum() / area.sum())
+        closed = last if ends.max() > level else layer
+        while (closed < self.grid.shape[2] and lines[closed] - lines[level] < wanted + air
+               and stern.solid[region][..., closed].all()):
+            closed += 1
+        if layer < closed:
+            for box in self._mirrored(((x0, y0, layer), (x1, y1, closed))):
+                self.free[_slices(box)] = False
+                self.taken[_slices(box)] = True
+                self.plugs.append((box, colour))
         return self._commit("Engine", ((x0, y0, level), (x1, y1, layer)), color=colour)
 
     def turrets(self, edge: float, pairs: int) -> float:
@@ -315,8 +343,10 @@ class _Stern:
     """The columns along the ship that an engine can end, seen from behind."""
 
     def __init__(self, grid, end, usable, solid, bad, occupied, half: int,
-                 steps: tuple, least: float):
+                 length: float, least: float):
         self.grid, self.end, self.half, self.least = grid, end, half, least
+        # a mirrored pair begins where the first of its two housings does
+        self.back = np.minimum(end, end[::-1]) if half else end
         if half:  # both sides have to take the mirror image
             usable, solid = usable & usable[::-1], solid & solid[::-1]
         self.usable, self.solid = usable, solid
@@ -325,20 +355,20 @@ class _Stern:
         none = np.zeros((*end.shape, 1), np.int32)
         bad_before = np.concatenate([none, np.cumsum(bad, 2, dtype=np.int32)], 2)
         empty_before = np.concatenate([none, np.cumsum(~occupied, 2, dtype=np.int32)], 2)
+        rim = self._rims(_MOUTH * length)
         # per level of a back face: the last level it covers, and the columns that allow it
         self.levels = []
         for level in np.unique(end[end >= 0]).tolist():
-            # the columns that end within a step, and as a second choice also those of the
-            # recesses that these enclose
+            # the columns that end within a step, and as a second choice also those of a mouth
             within = None
-            for step in steps:
-                last = int(np.searchsorted(lines, lines[level] + step, "right")) - 1
+            for step in (_STEP, _CUP):
+                last = int(np.searchsorted(lines, lines[level] + step * length, "right")) - 1
                 last = min(max(last, level), layers - 1)
                 columns = (end >= level) & (end <= last)
                 if within is None:
                     within = columns
                 else:
-                    columns &= ndimage.binary_fill_holes(within)
+                    columns &= within | (rim <= lines[level] + _RIM * length)
                     if not (columns & ~within).any():
                         break
                     last = int(end[columns].max())
@@ -352,7 +382,32 @@ class _Stern:
                 if mask.any():
                     self.levels.append((level, last, mask))
         self.widths = [grid.widths[0][half:], grid.widths[1]]
+        self.largest = {}  # per level the largest face found; closing columns never adds one
         self.open = np.ones((len(self.widths[0]), len(self.widths[1])), bool)
+
+    def _rims(self, reach: float) -> np.ndarray:
+        """Per column how far forward the lower of the rims on two opposite sides lies, on the
+        better of the two axes: an engine that begins there cannot be seen from the side."""
+        back = np.where(self.end >= 0, self.grid.lines[2][self.end], np.inf)
+        result = np.full(back.shape, np.inf)
+        for axis in (0, 1):
+            ends, centres = np.moveaxis(back, axis, 0), self.grid.lines[axis]
+            sides = []
+            for order in (1, -1):
+                found = np.empty(ends.shape)
+                for i in range(len(ends)):
+                    lowest, open_ = ends[i].copy(), np.isfinite(ends[i])
+                    j = i + order
+                    while 0 <= j < len(ends) and abs(centres[j] - centres[i]) <= reach:
+                        open_ &= np.isfinite(ends[j])  # not across a gap to the next housing
+                        if not open_.any():
+                            break
+                        lowest = np.where(open_, np.minimum(lowest, ends[j]), lowest)
+                        j += order
+                    found[i] = lowest
+                sides.append(found)
+            result = np.minimum(result, np.moveaxis(np.maximum(*sides), 0, axis))
+        return np.maximum(result, result[::-1]) if self.half else result
 
     def face(self, patch) -> float:
         """Area of the engines of a patch, its mirror image included."""
@@ -401,18 +456,21 @@ def _housing(stern: _Stern) -> tuple | None:
         if short < stern.least:
             return
         score = width * height * min(1.0, _LONG * short / long)
-        if best is None or score > best[0]:
+        # of equal faces the one that sticks out least
+        if best is None or (score, level) > best[:2]:
             best = score, level, last, (x0 + half, y0), (x1 + half, y1)
 
     found = {}  # neighbouring levels often allow the same columns
     for level, last, mask in stern.levels:
         mask = mask & stern.open
-        bound = float(across @ mask @ high) * (2 if half else 1)
+        bound = min(float(across @ mask @ high) * (2 if half else 1),
+                    stern.largest.get((level, last), np.inf))
         if bound > 0:
             found[mask.tobytes()] = bound, level, last, mask
     for bound, level, last, mask in sorted(found.values(), key=lambda f: -f[0]):
-        if best is not None and bound <= best[0]:
+        if best is not None and bound < best[0]:
             break
+        largest = 0.0
         if half:  # one engine across the mirror plane
             prefix = np.where(mask.all(0), len(mask), mask.argmin(0))
             reach = np.concatenate([[0], np.cumsum(across)])
@@ -420,6 +478,7 @@ def _housing(stern: _Stern) -> tuple | None:
                 run = np.minimum.accumulate(prefix[y0:])
                 areas = reach[run] * np.cumsum(high[y0:])
                 y1 = int(areas.argmax())
+                largest = max(largest, 2 * float(areas[y1]))
                 if run[y1]:
                     offer(level, last, 0, int(run[y1]), int(y0), int(y0) + y1 + 1, True)
             mask = mask.copy()
@@ -431,4 +490,7 @@ def _housing(stern: _Stern) -> tuple | None:
             low, up = _rectangle(
                 mask[a:rows[-1] + 1, b:columns[-1] + 1], across[a:], high[b:])
             offer(level, last, a + low[0], a + up[0], b + low[1], b + up[1], False)
+            largest = max(largest, float(
+                across[a + low[0]:a + up[0]].sum() * high[b + low[1]:b + up[1]].sum()))
+        stern.largest[level, last] = largest
     return best

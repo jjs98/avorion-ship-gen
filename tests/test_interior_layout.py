@@ -10,7 +10,7 @@ from scipy.spatial import ConvexHull
 
 from avogen.blockshapes import block_vertices, shape_of
 from avogen.build.hull import MAX_BLOCKS, HullOptions, build_ship, check_ship, link
-from avogen.interior.layout import _LEVELS, _Cube, _Hull, _Packing, _stern, brighten, build_interior
+from avogen.interior.layout import _LEVELS, _Cube, _Hull, _Packing, _rest, _stern, brighten, build_interior
 from avogen.interior.options import ALWAYS, CLASSES, LABELS, InteriorOptions
 from avogen.shipfile import Block, Ship, read_ship, write_ship
 
@@ -286,6 +286,95 @@ def test_a_stepped_stern_gets_no_needles(steps, ship_class):
         assert b.size[2] <= 6.5 * min(b.size[:2]) and min(b.size[:2]) >= 0.45, b.size
 
 
+def slope(lower, upper, color, *full):
+    """A wedge in the box with full faces at the given (axis, coordinate)."""
+    for look, up in ((l, u) for l in range(6) for u in range(6) if l // 2 != u // 2):
+        points = block_vertices(Block(0, -1, lower, upper, 100, 0, look, up, color))
+        if all(sum(p[axis] == value for p in points) == 4 for axis, value in full):
+            return 100, lower, upper, color, look, up
+
+
+def nozzles(uneven=0.0):
+    """Two nacelles whose mouths are funnels of wedges and steps in several colours. The steps
+    of the left one lie deeper by `uneven`."""
+    specs = [box((-2, -2, -4), (2, 2, 12))]
+    for side in (-1, 1):
+        def at(x0, x1):
+            return sorted((side * x0, side * x1))
+
+        def beam(x0, x1, y0, y1, z0, z1, color=GREY):
+            low, high = at(x0, x1)
+            return box((low, y0, z0), (high, y1, z1), color)
+
+        deep = -9 + (uneven if side < 0 else 0)
+        low, high = at(5.5, 8.5)
+        specs += [
+            beam(2, 5, -0.5, 0.5, -3, 2), beam(5, 9, -2, 2, -8.4, 8),
+            beam(5, 5.5, -2, 2, -10, -8.4, RED), beam(8.5, 9, -2, 2, -10, -8.4, RED),
+            beam(5.5, 8.5, -2, -1.5, -10, -8.4, RED), beam(5.5, 8.5, 1.5, 2, -10, -8.4, RED),
+            slope((low, 0.5, -9.8), (high, 1.5, -8.4), RED, (1, 1.5), (2, -8.4)),
+            slope((low, -1.5, -9.8), (high, -0.5, -8.4), BLUE, (1, -1.5), (2, -8.4)),
+            beam(5.5, 6.5, -0.5, 0.5, deep, -8.4), beam(6.5, 7.5, -0.5, 0.5, deep - 0.2, -8.4, RED),
+            beam(7.5, 8.5, -0.5, 0.5, deep + 0.1, -8.4, BLUE),
+        ]
+    return ship_of(*specs)
+
+
+def standing_behind(ship, engine):
+    """Blocks between the stern face of the engine and empty space."""
+    return [b for b in ship.blocks if b.lower[2] < engine.lower[2] - 1e-6 and all(
+        min(b.upper[a], engine.upper[a]) - max(b.lower[a], engine.lower[a]) > 1e-6 for a in (0, 1))]
+
+
+@pytest.mark.parametrize("uneven", [0.0, 0.3])
+@pytest.mark.parametrize("ship_class", ["warship", "freighter"])
+def test_a_mouth_of_wedges_and_steps_gets_one_large_engine(ship_class, uneven):
+    result = build_interior(nozzles(uneven), InteriorOptions(ship_class=ship_class))
+    assert check_ship(result.ship) == []
+    faces = {}
+    for side in (-1, 1):
+        found = [b for b in engines_of(result)
+                 if 5 <= side * (b.lower[0] + b.upper[0]) / 2 <= 9 and b.lower[2] < -8]
+        assert len(found) == 1
+        width, height, _ = found[0].size
+        # the mouth is 3 x 3
+        assert width >= 1.5 and height >= 1.5
+        assert standing_behind(result.ship, found[0]) == []
+        faces[side] = (*(round(v, 4) for v in found[0].size), round(found[0].lower[2], 4))
+    assert faces[-1] == faces[1]
+
+
+def test_no_side_of_a_pair_is_covered_if_their_steps_differ():
+    # the back of the left wing ends a little further back
+    specs = [box((-2, -2, -4), (2, 2, 12)), box((2, -2, -8), (8, 2, 8)),
+             box((-8, -2, -8.2), (-2, 2, 8))]
+    result = build_interior(ship_of(*specs), InteriorOptions())
+    back = [b for b in engines_of(result) if b.lower[2] < -7]
+    assert len(back) == 2
+    assert [standing_behind(result.ship, b) for b in back] == [[], []]
+
+
+def test_what_an_engine_leaves_of_a_wedge_is_a_wedge_or_a_box():
+    wedge = slope((-2, -2, -4), (2, 2, 0), RED, (1, -2), (2, 0))
+    hull = _Hull(ship_of(wedge, box((-2, -2, 0), (2, 2, 12))), "none")
+    block = next(b for b in hull.blocks if b.type == 100)
+    cells = lambda lower, upper: tuple(zip(*((s.start, s.stop) for s in hull.grid.region(lower, upper))))
+    whole = cells(block.lower, block.upper)
+
+    def rest(lower, upper):
+        return [(*hull.grid.bounds(part), kind) for part, kind in
+                _rest(hull, block, whole, [cells(lower, upper)])]
+
+    assert rest((-2, -2, 1), (2, 2, 3)) == [((-2, -2, -4), (2, 2, 0), 100)]
+    # beside the engine the slope goes on
+    assert rest((-2, -2, -4), (0, 2, 3)) == [((0, -2, -4), (2, 2, 0), 100)]
+    # above it is a smaller slope, below nearly all was solid, and behind it nothing stays
+    above, = rest((-2, -2, -4), (2, 0, 3))
+    assert above[2] == 100 and above[0][1] == pytest.approx(0, abs=0.1)
+    below = [r for r in rest((-2, -1.5, -4), (2, 2, 3))]
+    assert [r[2] for r in below] == [1]
+
+
 def test_nothing_stands_in_front_of_a_side_hangar_beside_the_housings():
     # glowing blocks close the bow, so the hangar has to open to the side
     specs = [box((-3, -3, -12), (3, 3, 12)), box((-3, -3, 12), (3, 3, 12.5), BLUE, 150)]
@@ -541,12 +630,8 @@ def test_a_launcher_that_cannot_look_forward_is_left_out_with_a_note():
 
 
 def test_engines_that_cannot_be_seen_are_noted():
-    wedge = nose()
-    look, up = next(
-        (look, up) for look in range(6) for up in range(6) if look // 2 != up // 2
-        and sum(v[2] == -12 for v in block_vertices(
-            Block(0, -1, (-4, -3, -16), (4, 3, -12), 100, 0, look, up, GREY))) == 4)
-    ship = ship_of(box((-4, -3, -12), (4, 3, 12)), (100, (-4, -3, -16), (4, 3, -12), GREY, look, up))
+    # glowing blocks keep their place
+    ship = ship_of(box((-4, -3, -12), (4, 3, 12)), box((-4, -3, -16), (4, 3, -12), BLUE, 150))
     result = build_interior(ship, InteriorOptions())
     assert result.stern == 0 and result.placed["Engine"] > 0
     assert any("von hinten" in note for note in result.notes)
