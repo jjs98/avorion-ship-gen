@@ -39,7 +39,7 @@ KEEP_JOBS = 20
 MAX_UPLOAD = 20 * 1024 * 1024
 MAX_TOTAL = 60 * 1024 * 1024  # of all images of a job
 MAX_PIXELS = 40_000_000
-AI_TIMEOUT = 600  # seconds; a normal run takes about one minute
+AI_TIMEOUT = 600  # seconds for one step; it normally takes less than one minute
 IMAGE_FORMATS = ("PNG", "JPEG", "WEBP", "BMP")
 _JOB_ID = re.compile(r"[0-9a-f]{16}")
 _WORKER = (sys.executable, "-m", "avogen.build.worker")
@@ -565,10 +565,15 @@ class JobStore:
         try:
             error, done = None, False
             timed_out = threading.Event()
-            timer = threading.Timer(
-                self.ai_timeout, lambda: (timed_out.set(), job.worker.kill()))
-            timer.daemon = True
-            timer.start()
+
+            def limit() -> threading.Timer:
+                timer = threading.Timer(
+                    self.ai_timeout, lambda: (timed_out.set(), job.worker.kill()))
+                timer.daemon = True
+                timer.start()
+                return timer
+
+            timer = limit()
             for line in job.worker.lines():
                 try:
                     event = json.loads(line)
@@ -577,6 +582,9 @@ class JobStore:
                 except (ValueError, AttributeError):
                     continue
                 if step:
+                    # several images, or a busy GPU, may take long: only a stuck step ends it
+                    timer.cancel()
+                    timer = limit()
                     with self._lock:
                         job.step = step
             code = job.worker.wait()
@@ -587,8 +595,8 @@ class JobStore:
                 if timed_out.is_set() and (code or not done):
                     self._fail(job, (
                         "Die KI-Verarbeitung hat zu lange gedauert (mehr als "
-                        f"{self.ai_timeout / 60:.0f} Minuten) und wurde abgebrochen. Andere "
-                        "Programme schließen, die die Grafikkarte nutzen."))
+                        f"{self.ai_timeout / 60:.0f} Minuten für einen Schritt) und wurde "
+                        "abgebrochen. Andere Programme schließen, die die Grafikkarte nutzen."))
                     return
                 if error or code or not done:
                     _log.error("KI-Lauf fehlgeschlagen, siehe %s", job.folder / "worker.log")

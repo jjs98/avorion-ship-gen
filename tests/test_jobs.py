@@ -46,6 +46,10 @@ if mode == "sleep":
     (folder / "pids.tmp").write_text(json.dumps([os.getpid(), child.pid]))
     os.replace(folder / "pids.tmp", folder / "pids.json")
     time.sleep(60)
+if mode == "slow":
+    for number in range(4):
+        report(step=f"3D-Form {number + 1} von 4 erzeugen")
+        time.sleep(1)
 for path in sorted(folder.glob("input*.png")):
     number = path.stem[5:]
     if mode == "first_fails" and not number:
@@ -501,6 +505,12 @@ def test_the_ai_has_a_time_limit(make):
     assert "die die Grafikkarte nutzen" in status["message"]
     gone(processes)
     assert upload(api).status_code == 200
+
+
+def test_the_time_limit_holds_for_each_step_of_the_ai(make):
+    api = make("slow", ai_timeout=2.5)  # four steps of a second
+
+    assert finish(api, upload(api).json()["id"])["state"] == "done"
 
 
 def test_only_one_ai_run_across_processes(make, tmp_path):
