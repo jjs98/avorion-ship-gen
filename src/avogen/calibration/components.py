@@ -15,6 +15,7 @@ from scipy.optimize import least_squares
 from avogen.blockshapes import SHAPES_FILE
 from avogen.calibration import probes
 from avogen.calibration.server import WORK_DIR, CalibrationError
+from avogen.interior.values import BOX_STATS, PLACE_ENERGY, axis_share, compute, part_of
 from avogen.shipfile import Block, Ship, ship_to_xml
 
 RAW_FILE = WORK_DIR / "components-raw.json"
@@ -30,13 +31,6 @@ ARMOR_SHAPES = (
 )
 EDGES = (4, 8, 16, 32)
 OUTPUT = probes.DATA_DIR / "components.json"
-# the block stat each component contributes: value = base + k * (x - t)(y - t)(z - t)
-BOX_STATS = {
-    "Engine": "thrust", "Thruster": "thrusterPower", "DirectionalThruster": "thrusterPower",
-    "Gyro": "gyroPower", "InertiaDampener": "inertiaDampening", "Generator": "energyYield",
-    "EnergyContainer": "storableEnergy", "CargoBay": "cargoHold", "ShieldGenerator": "shield",
-    "ComputerCore": "processingPower", "Hangar": "hangarSpace", "TorpedoStorage": "torpedoSpace",
-}
 # stats the game counts in whole units: floor(volume / volume per unit)
 COUNT_STATS = {
     "Quarters": ("places", "CrewCapacities"),
@@ -361,118 +355,14 @@ def axis_force(spec: list, k: dict[str, float]) -> tuple[float, float, float]:
     """Force of a thruster, directional thruster or gyro block on x, y and z."""
     name, material, _, size, look, _ = _unpack(spec)
     total = k[str(material)] * math.prod(size)
-    if name != "Thruster":
-        return tuple(total if axis == look // 2 else 0.0 for axis in range(3))
-    weights = [1 / edge for edge in size]
-    return tuple(total * w / sum(weights) for w in weights)
-
-
-def _box_value(entry: dict, material: str, size: list) -> float:
-    t = entry["t"][material]
-    return entry["k"][material] * math.prod(edge - t for edge in size)
+    return tuple(total * share for share in axis_share(name, size, look))
 
 
 def predict_ship(blocks: list, data: dict) -> dict[str, float]:
     """Values of a ship of [name, material, centre, size, (look, up)] blocks, from data alone."""
-    components, formulas, base = data["components"], data["formulas"], data["base"]
-    parts, volume_by_type, total = [], {}, dict.fromkeys(
-        ("money", "resources", "durability", "processing_power", "energy_required"), 0.0
-    )
-    for spec in blocks:
-        name, material, centre, size, look, up = _unpack(spec)
-        shape = data["armor_shapes"].get(name)
-        factor = shape["volume_factor"] if shape else 1
-        name = "Armor" if shape else name
-        entry, m = components[name], str(material)
-        volume = factor * math.prod(size)
-        volume_by_type[name] = volume_by_type.get(name, 0) + volume
-        for key in total:
-            if not (key == "energy_required" and name in PLACE_ENERGY):
-                total[key] += entry[key][m] * volume
-        parts.append((name, m, [name, material, centre, size, look, up], entry["density"][m] * volume))
-
-    mass = sum(part[3] for part in parts)
-    com = [sum(part[3] * part[2][2][a] for part in parts) / mass for a in range(3)]
-    inertia, torque, gyro = [0.0] * 3, [0.0] * 3, [0.0] * 3
-    thrust = damping = brake_force = shield = cargo = hangar = torpedoes = 0.0
-    produced, stored = base["energy_produced"], base["energy_stored"]
-    own, offset = formulas["inertia"]["own"], formulas["inertia"]["offset"]
-    for name, m, spec, block_mass in parts:
-        _, _, centre, size, _, _ = spec
-        d = [c - o for c, o in zip(centre, com)]
-        for a in range(3):
-            b, c = (a + 1) % 3, (a + 2) % 3
-            inertia[a] += block_mass * (own * (size[b] ** 2 + size[c] ** 2) + offset * (d[b] ** 2 + d[c] ** 2))
-        entry = components[name]
-        if name in ("Thruster", "DirectionalThruster"):
-            force = axis_force(spec, entry["k"])
-            brake_force += force[2]
-            for a in range(3):
-                b, c = (a + 1) % 3, (a + 2) % 3
-                torque[a] += force[b] * abs(d[c]) + force[c] * abs(d[b])
-        elif name == "Gyro":
-            gyro = [g + f for g, f in zip(gyro, axis_force(spec, entry["k"]))]
-        elif name in BOX_STATS and name != "ComputerCore":
-            value = _box_value(entry, m, size)
-            if name == "Engine":
-                thrust += value
-            elif name == "InertiaDampener":
-                damping += value
-            elif name == "Generator":
-                produced += value
-            elif name == "EnergyContainer":
-                stored += value
-            elif name == "ShieldGenerator":
-                shield += value
-            elif name == "CargoBay":
-                cargo += value
-            elif name == "Hangar":
-                hangar += value
-            else:
-                torpedoes += value
-
-    speed, turn, brake = formulas["speed"], formulas["turn"], formulas["brake"]
-    rates = [
-        min(turn["cap"], max(turn["floor"], turn["thruster"] * torque[a] / inertia[a])
-            + turn["gyro"] * gyro[a] / inertia[a])
-        for a in range(3)
-    ]
-    crew = {}
-    for profession in ("engineers", "mechanics"):
-        need = sum(
-            volume / components[name]["crew"][profession]
-            for name, volume in volume_by_type.items() if components[name]["crew"][profession]
-        )
-        crew[profession] = max(1, math.ceil(need - 1e-9))
-    places = base["crew_places"] + math.floor(
-        volume_by_type.get("Quarters", 0) / components["Quarters"]["volume_per_unit"]
-    )
-    for name in PLACE_ENERGY:
-        if name in volume_by_type:
-            entry = components[name]
-            places_of_type = math.floor(volume_by_type[name] / entry["volume_per_unit"])
-            total["energy_required"] += entry["energy_per_place"] * places_of_type
-    power = total["processing_power"]
-    return {
-        **total,
-        **crew,
-        "mass": mass,
-        "max_velocity": speed["base"] + speed["slope"] * math.log1p(thrust / speed["scale"]),
-        "acceleration": thrust / (brake["force_per_mass"] * mass),
-        "brake": brake["base"] + max(brake["minimum_damping"], damping / (brake["force_per_mass"] * mass))
-                 + brake_force / (brake["force_per_mass"] * mass),
-        "yaw": rates[1],
-        "pitch": rates[0],
-        "roll": rates[2],
-        "energy_produced": produced,
-        "energy_stored": stored,
-        "crew_places": places,
-        "sockets": 1 + sum(power >= needed for needed in data["socket_thresholds"]),
-        "shield": shield,
-        "cargo": cargo,
-        "hangar": hangar,
-        "torpedoes": torpedoes,
-    }
+    block_types = json.loads((probes.DATA_DIR / "block_types.json").read_text(encoding="utf-8"))
+    ship = make_ship(block_types, [[*_unpack(spec)] for spec in blocks])
+    return compute([part_of(b, data)[0] for b in ship.blocks], data)
 
 
 def _measured_ship(record: dict) -> dict[str, float]:

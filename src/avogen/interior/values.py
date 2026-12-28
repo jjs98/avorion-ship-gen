@@ -1,0 +1,313 @@
+"""Values and cost of a ship, computed from the game measurements in data/components.json."""
+
+import functools
+import itertools
+import json
+import math
+from dataclasses import dataclass
+
+import numpy as np
+from scipy.spatial import ConvexHull
+
+from avogen.blockshapes import SHAPES_FILE, block_vertices, shape_of
+from avogen.shipfile import Block, Ship
+
+DATA_FILE = SHAPES_FILE.parent / "components.json"
+# the block stat each component contributes: value = base + k * (x - t)(y - t)(z - t)
+BOX_STATS = {
+    "Engine": "thrust", "Thruster": "thrusterPower", "DirectionalThruster": "thrusterPower",
+    "Gyro": "gyroPower", "InertiaDampener": "inertiaDampening", "Generator": "energyYield",
+    "EnergyContainer": "storableEnergy", "CargoBay": "cargoHold", "ShieldGenerator": "shield",
+    "ComputerCore": "processingPower", "Hangar": "hangarSpace", "TorpedoStorage": "torpedoSpace",
+}
+PLACE_ENERGY = ("Academy", "CloningPod")
+THRUSTING = ("Engine", "Thruster", "DirectionalThruster")
+# hull blocks of all shapes, and quarters of all shapes
+HULL_IDS = (1, 100, 101, 102, 103, 108, 109, 112)
+QUARTERS_IDS = (6, 114, 115, 116, 117, 118, 119, 120)
+# the game counts its own moment of inertia 75 times the physical one (6.25 = 75 / 12 for a box)
+_BOX_VARIANCE = 1 / 12
+# speed and turning were measured up to this edge length
+MEASURED_SIZE = 64
+
+
+@dataclass
+class Values:
+    mass: float
+    thrust: float
+    max_velocity: float
+    acceleration: float
+    brake: float
+    yaw: float
+    pitch: float
+    roll: float
+    energy_yield: float
+    energy_use: float  # at rest
+    energy_use_thrust: float  # at rest plus everything that thrusts
+    stored_energy: float
+    shield: float
+    cargo: float
+    hangar: float
+    torpedoes: float
+    processing_power: float
+    sockets: int
+    engineers: int
+    mechanics: int
+    crew_needed: int
+    crew_places: int
+    money: float
+    resources: float
+    durability: float
+    estimated: tuple[str, ...] = ()
+
+
+@dataclass
+class Part:
+    """One block as the formulas see it."""
+
+    name: str  # component
+    material: str
+    volume: float  # as the game counts it
+    size: tuple
+    centre: tuple  # of mass
+    spread: tuple  # variance of the mass along each axis
+    look: int = 1
+    up: int = 3
+
+
+@functools.cache
+def load_data() -> dict:
+    return json.loads(DATA_FILE.read_text(encoding="utf-8"))
+
+
+@functools.cache
+def _volume_factors() -> dict:
+    return json.loads(SHAPES_FILE.read_text(encoding="utf-8"))["volume_factors"]
+
+
+def usable_material(allowed: list, wanted: int) -> int:
+    """The wanted material, else the next higher one the block exists in, else the next lower."""
+    return min((m for m in allowed if m >= wanted), default=max(allowed))
+
+
+@functools.cache
+def _unit_moments(shape_type: int, look: int, up: int) -> tuple:
+    """(volume, centroid, variance) of a shape in the cube from -0.5 to 0.5."""
+    cube = Block(0, -1, (-0.5,) * 3, (0.5,) * 3, shape_type, 0, look, up, "")
+    points = np.array(block_vertices(cube), float)
+    hull = ConvexHull(points)
+    inner = points[hull.vertices].mean(0)
+    volume, first, second = 0.0, np.zeros(3), np.zeros(3)
+    for face in hull.simplices:
+        corners = np.vstack([inner, points[face]])
+        own = abs(np.linalg.det(corners[1:] - corners[0])) / 6
+        total = corners.sum(0)
+        volume += own
+        first += own * total / 4
+        # second moment of a tetrahedron: V / 20 * (sum of squares + square of the sum)
+        second += own / 20 * ((corners**2).sum(0) + total**2)
+    centroid = first / volume
+    return volume, tuple(centroid), tuple(second / volume - centroid**2)
+
+
+def shape_moments(block: Block) -> tuple[float, tuple, tuple]:
+    """(volume, centre of mass, variance per axis) of a block.
+
+    The volume is the one the game counts, which for some shapes is not the geometric one.
+    """
+    size = block.size
+    centre = tuple((low + high) / 2 for low, high in zip(block.lower, block.upper))
+    box = math.prod(size)
+    factor = _volume_factors().get(str(block.type), 1.0)
+    if shape_of(block.type) == "Box":
+        return box * factor, centre, tuple(s * s * _BOX_VARIANCE for s in size)
+    _, centroid, variance = _unit_moments(block.type, block.look, block.up)
+    return (
+        box * factor,
+        tuple(c + o * s for c, o, s in zip(centre, centroid, size)),
+        tuple(v * s * s for v, s in zip(variance, size)),
+    )
+
+
+def component_of(type_id: int, data: dict) -> tuple[str, bool]:
+    """(component, whether it is only an assumption) of a block type."""
+    if type_id in HULL_IDS:
+        return "Hull", False
+    if type_id in QUARTERS_IDS:
+        return "Quarters", False
+    for name, entry in data["components"].items():
+        if entry["type"] == type_id:
+            return name, False
+    if any(shape["type"] == type_id for shape in data["armor_shapes"].values()):
+        return "Armor", False
+    return "Hull", True
+
+
+def part_of(block: Block, data: dict) -> tuple[Part, str | None]:
+    """The block as a part, and why its values are an estimate if they are."""
+    name, assumed = component_of(block.type, data)
+    materials = data["components"][name]["materials"]
+    material = usable_material(materials, block.material)
+    note = None
+    if assumed:
+        note = str(block.type)
+    elif material != block.material:
+        note = f"{name} im Material {block.material}"
+    volume, centre, spread = shape_moments(block)
+    part = Part(name, str(material), volume, block.size, centre, spread, block.look, block.up)
+    return part, note
+
+
+def axis_share(name: str, size, look: int) -> tuple[float, float, float]:
+    """Share of the force of a thruster, directional thruster or gyro on x, y and z."""
+    if name != "Thruster":
+        return tuple(1.0 if axis == look // 2 else 0.0 for axis in range(3))
+    weights = [1 / edge for edge in size]
+    return tuple(w / sum(weights) for w in weights)
+
+
+def _box_value(entry: dict, material: str, size) -> float:
+    t = entry["t"][material]
+    return entry["k"][material] * math.prod(max(edge - t, 0) for edge in size)
+
+
+def compute(parts: list[Part], data: dict) -> dict[str, float]:
+    """All values of a ship of these parts."""
+    components, formulas, base = data["components"], data["formulas"], data["base"]
+    total = dict.fromkeys(
+        ("money", "resources", "durability", "processing_power", "energy_required"), 0.0)
+    volume_by_type, places_by_type, masses = {}, {}, []
+    drain = 0.0
+    for part in parts:
+        entry = components[part.name]
+        volume_by_type[part.name] = volume_by_type.get(part.name, 0) + part.volume
+        for key in total:
+            if not (key == "energy_required" and part.name in PLACE_ENERGY):
+                total[key] += entry[key][part.material] * part.volume
+        if part.name in THRUSTING:
+            drain += entry["energy_drain"][part.material] * part.volume
+        if part.name in ("Quarters", *PLACE_ENERGY):
+            # places are counted per block, which gives the smaller number
+            places = math.floor(part.volume / entry["volume_per_unit"] + 1e-9)
+            places_by_type[part.name] = places_by_type.get(part.name, 0) + places
+        masses.append(entry["density"][part.material] * part.volume)
+
+    mass = sum(masses)
+    com = [sum(m * p.centre[a] for m, p in zip(masses, parts)) / mass for a in range(3)]
+    inertia, torque, gyro = [0.0] * 3, [0.0] * 3, [0.0] * 3
+    thrust = damping = brake_force = shield = cargo = hangar = torpedoes = 0.0
+    produced, stored = base["energy_produced"], base["energy_stored"]
+    own = formulas["inertia"]["own"] / _BOX_VARIANCE
+    offset = formulas["inertia"]["offset"]
+    for part, block_mass in zip(parts, masses):
+        d = [c - o for c, o in zip(part.centre, com)]
+        for a in range(3):
+            b, c = (a + 1) % 3, (a + 2) % 3
+            inertia[a] += block_mass * (
+                own * (part.spread[b] + part.spread[c]) + offset * (d[b] ** 2 + d[c] ** 2))
+        entry = components[part.name]
+        if part.name in ("Thruster", "DirectionalThruster"):
+            strength = entry["k"][part.material] * part.volume
+            force = [strength * s for s in axis_share(part.name, part.size, part.look)]
+            brake_force += force[2]
+            for a in range(3):
+                b, c = (a + 1) % 3, (a + 2) % 3
+                torque[a] += force[b] * abs(d[c]) + force[c] * abs(d[b])
+        elif part.name == "Gyro":
+            strength = entry["k"][part.material] * part.volume
+            share = axis_share(part.name, part.size, part.look)
+            gyro = [g + strength * s for g, s in zip(gyro, share)]
+        elif part.name in BOX_STATS and part.name != "ComputerCore":
+            value = _box_value(entry, part.material, part.size)
+            value *= part.volume / math.prod(part.size)
+            if part.name == "Engine":
+                thrust += value
+            elif part.name == "InertiaDampener":
+                damping += value
+            elif part.name == "Generator":
+                produced += value
+            elif part.name == "EnergyContainer":
+                stored += value
+            elif part.name == "ShieldGenerator":
+                shield += value
+            elif part.name == "CargoBay":
+                cargo += value
+            elif part.name == "Hangar":
+                hangar += value
+            else:
+                torpedoes += value
+
+    speed, turn, brake = formulas["speed"], formulas["turn"], formulas["brake"]
+    rates = [
+        min(turn["cap"], max(turn["floor"], turn["thruster"] * torque[a] / inertia[a])
+            + turn["gyro"] * gyro[a] / inertia[a])
+        for a in range(3)
+    ]
+    crew = {}
+    for profession in ("engineers", "mechanics"):
+        need = sum(
+            volume / components[name]["crew"][profession]
+            for name, volume in volume_by_type.items() if components[name]["crew"][profession]
+        )
+        crew[profession] = max(1, math.ceil(need - 1e-9))
+    for name in PLACE_ENERGY:
+        total["energy_required"] += (
+            components[name].get("energy_per_place", 0) * places_by_type.get(name, 0))
+    power = total["processing_power"]
+    return {
+        **total,
+        **crew,
+        "mass": mass,
+        "thrust": thrust,
+        "max_velocity": speed["base"] + speed["slope"] * math.log1p(thrust / speed["scale"]),
+        "acceleration": thrust / (brake["force_per_mass"] * mass),
+        "brake": brake["base"] + max(brake["minimum_damping"], damping / (brake["force_per_mass"] * mass))
+                 + brake_force / (brake["force_per_mass"] * mass),
+        "yaw": rates[1],
+        "pitch": rates[0],
+        "roll": rates[2],
+        "energy_produced": produced,
+        "energy_thrust": total["energy_required"] + drain,
+        "energy_stored": stored,
+        "crew_places": base["crew_places"] + places_by_type.get("Quarters", 0),
+        "sockets": 1 + sum(power >= needed for needed in data["socket_thresholds"]),
+        "shield": shield,
+        "cargo": cargo,
+        "hangar": hangar,
+        "torpedoes": torpedoes,
+    }
+
+
+def ship_values(ship: Ship, data: dict | None = None) -> Values:
+    """The values the game would show for the ship."""
+    data = data or load_data()
+    parts, notes = [], set()
+    for block in ship.blocks:
+        part, note = part_of(block, data)
+        parts.append(part)
+        if note is not None:
+            notes.add(note)
+    found = compute(parts, data)
+
+    estimated = []
+    unknown = sorted((n for n in notes if n.isdigit()), key=int)
+    if unknown:
+        estimated.append(f"Blocktypen {', '.join(unknown)} wie Hülle gerechnet")
+    estimated += [f"{n}: nicht baubar, Ersatzwerte" for n in sorted(notes - set(unknown))]
+    if ship.blocks:
+        extent = max(
+            max(b.upper[a] for b in ship.blocks) - min(b.lower[a] for b in ship.blocks)
+            for a in range(3))
+        if extent > MEASURED_SIZE:
+            estimated.append(f"Tempo und Drehen: nur bis {MEASURED_SIZE} Blocklängen gemessen")
+
+    renamed = {
+        "energy_yield": "energy_produced", "energy_use": "energy_required",
+        "energy_use_thrust": "energy_thrust", "stored_energy": "energy_stored",
+    }
+    fields = {
+        name: found[renamed.get(name, name)] for name in Values.__dataclass_fields__
+        if name not in ("estimated", "crew_needed")
+    }
+    return Values(
+        **fields, crew_needed=found["engineers"] + found["mechanics"], estimated=tuple(estimated))
