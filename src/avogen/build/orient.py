@@ -1,19 +1,26 @@
 """Straighten a mesh along its own axis and put the bow to +z, the front in the game.
 
-The mirror plane of a ship gives its long axis, the slender end is the bow.
+The mirror plane of a ship gives its long axis, the slender end is the bow. A shape that keeps
+the tilt of its image is rolled until that plane is vertical and pitched until its flat decks
+are level.
 """
 
 import math
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 import numpy as np
 import trimesh
 from scipy.optimize import minimize, minimize_scalar
 from scipy.spatial import cKDTree
 
+from avogen.build import views
+from avogen.build.camera import Camera, view_angles, view_axes
+
 BOW_NOTE = "Vorn und hinten sind nicht sicher erkannt. Falls nötig: Bug/Heck tauschen."
 # surface points: to compare against, for the coarse search and for the fine one
 _POINTS, _COARSE_POINTS, _FINE_POINTS = 6000, 1200, 3000
+# for the coarse search over all normals
+_COARSEST_POINTS = 500
 # distance that still counts as "on the shape", as a share of its size: coarse and fine
 _WIDE, _NARROW = 0.04, 0.02
 # a mirror plane is believed from this quality on, and turning needs this much more
@@ -28,6 +35,17 @@ _MIDDLE = 0.004
 _NO_BOW = 0.02
 # below a probability of 0.75 the bow is not sure
 _UNSURE = math.log(3)
+# roll and pitch are searched up to this many degrees, smaller ones than _SMALL_TILT are kept
+_MAX_TILT, _SMALL_TILT = 45.0, 2.5
+# a tilted mirror plane has to be this much better than the best vertical one
+_TILT_BETTER = 0.03
+# a surface is level within a few degrees (gaussian width); to pitch a ship, this share of
+# its surface has to be level afterwards, and that many times more than before. Of 39 real
+# shapes the tilted ones had 0.07 to 0.20 and 2 to 17 times more, level ones at most 1.6.
+# A rolled ship has a tilted image for sure and is turned anyway: then less is enough
+_FLAT_SPREAD, _FLAT_SHARE, _FLAT_GAIN, _ROLLED_GAIN = 4.0, 0.05, 1.8, 1.1
+# and the ship must not get much higher by it; antennas make some higher when level
+_HIGHER = 1.2
 # 90 degrees about the up axis, (x, y, z) -> (z, y, -x): swaps length and width
 QUARTER_TURN = ((0, 0, 1, 0), (0, 1, 0, 0), (-1, 0, 0, 0), (0, 0, 0, 1))
 
@@ -35,7 +53,7 @@ QUARTER_TURN = ((0, 0, 1, 0), (0, 1, 0, 0), (-1, 0, 0, 0), (0, 0, 0, 1))
 @dataclass
 class Alignment:
     mesh: trimesh.Trimesh  # the given one if nothing is turned
-    yaw: float  # degrees it was turned about the y axis
+    yaw: float  # degrees it was turned about the y axis; a tilted ship is turned by more
     mirror: float | None  # x of the mirror plane, None if none was found
     bow: float  # how clearly the bow was told from the stern, sign before turning
     notes: list[str]
@@ -46,18 +64,24 @@ def align(mesh: trimesh.Trimesh, turn: bool = False, drawn: bool = False) -> Ali
     """Mirror plane to x = const, then `turn` (length and width swapped), then the bow to +z.
     After a turn only a plane across the first one can be the mirror plane. A shape made from
     drawings (drawn) is only turned around if the bow is sure to be at -z: else it stays as
-    drawn."""
+    drawn. It is level already, so it is neither rolled nor pitched."""
     given = mesh
     total = np.eye(4)
-    yaw, mirror = _mirror_plane(mesh)
-    if yaw:
+    search = _Mirror(mesh)
+    yaw, mirror, quality = _mirror_plane(search)
+    tilt = None if drawn else _tilt(search, yaw, mirror, quality)
+    if tilt is not None:
+        yaw, matrix = tilt
+    elif yaw:
         angle = math.radians(yaw)
-        normal = np.array([math.cos(angle), 0.0, -math.sin(angle)])
         matrix = np.eye(4)
-        matrix[:3, :3] = [normal, [0, 1, 0], [math.sin(angle), 0, math.cos(angle)]]
+        matrix[:3, :3] = [_normal(yaw), [0, 1, 0], [math.sin(angle), 0, math.cos(angle)]]
+    if tilt is not None or yaw:
         mesh = mesh.copy()
         mesh.apply_transform(matrix)
         total = matrix
+        if tilt is not None:
+            mirror = _unturned_plane(mesh)
     if mirror is not None:
         middle = float(mesh.bounds[:, 0].mean())
         if abs(mirror - middle) < _MIDDLE * float(mesh.extents.max()):
@@ -78,6 +102,23 @@ def align(mesh: trimesh.Trimesh, turn: bool = False, drawn: bool = False) -> Ali
         mirror = None if mirror is None else -mirror
     notes = [BOW_NOTE] if abs(value) < _UNSURE else []
     return Alignment(mesh, yaw, mirror, value, notes, total)
+
+
+def moved(analysis, matrix: np.ndarray):
+    """The colours of images (views.analyse) after the mesh was turned by matrix."""
+    found = views.moved(analysis, matrix)
+    rotation = np.asarray(matrix)[:3, :3]
+    if np.allclose(rotation[1], (0, 1, 0)):
+        return found
+    # also rolled or pitched: views.moved only knows turns about the up axis for the camera
+    return replace(found, camera=_turned_camera(analysis.camera, rotation))
+
+
+def _turned_camera(camera: Camera, rotation: np.ndarray) -> Camera:
+    yaw, pitch, roll = view_angles(
+        view_axes(camera.yaw, camera.pitch, camera.roll) @ rotation.T)
+    return replace(camera, yaw=yaw, pitch=pitch, roll=roll, rivals=tuple(
+        _turned_camera(rival, rotation) for rival in camera.rivals))
 
 
 def bow(mesh: trimesh.Trimesh) -> float:
@@ -105,14 +146,17 @@ class _Mirror:
         points, faces = trimesh.sample.sample_surface(mesh, _POINTS, seed=0)
         self.centre = mesh.bounds.mean(0)
         self.points = np.asarray(points) - self.centre
+        self.vertices = np.asarray(mesh.vertices) - self.centre
         self.normals = np.asarray(mesh.face_normals)[faces]
         self.size = float(np.ptp(self.points, axis=0).max())
         self.tree = cKDTree(self.points)
 
     def __call__(self, yaw: float, offset: float, count: int, tolerance: float) -> float:
         """Share of the points with normal that are on the shape again when mirrored."""
-        angle = math.radians(yaw)
-        n = np.array([math.cos(angle), 0.0, -math.sin(angle)])
+        return self.at(_normal(yaw), offset, count, tolerance)
+
+    def at(self, n: np.ndarray, offset: float, count: int, tolerance: float) -> float:
+        """The same for a plane with any normal."""
         points, normals = self.points[:count], self.normals[:count]
         mirrored = points - 2 * (points @ n - offset)[:, None] * n
         reach = tolerance * self.size
@@ -152,6 +196,63 @@ class _Mirror:
             options={"xatol": 1e-4 * self.size}).x
         return self(0.0, found, _POINTS, _NARROW), 0.0, float(found)
 
+    def tilted(self) -> list[tuple]:
+        """(quality, yaw, roll, offset) of the best planes with any normal up to _MAX_TILT
+        from level, best first."""
+        def middle(yaw, roll):
+            return float((self.points @ _normal(yaw, roll)).mean())
+
+        coarse = sorted(
+            ((self.at(_normal(y, r), middle(y, r), _COARSEST_POINTS, _WIDE), y, r)
+             for y in range(-90, 90, 6) for r in range(-42, 43, 6)), reverse=True)
+        starts: list[tuple] = []
+        for plane in coarse:
+            normal = _normal(*plane[1:])
+            if all(abs(normal @ _normal(*s[1:])) < math.cos(math.radians(12)) for s in starts):
+                starts.append(plane)
+            if len(starts) == 3:
+                break
+        unit = np.array([1.0, 1.0, 0.01 * self.size])
+        found = []
+        for _, yaw, roll in starts:
+            start = np.array([yaw, roll, middle(yaw, roll)]) / unit
+            yaw, roll, offset = minimize(
+                lambda v: -self.at(
+                    _normal(v[0], v[1]), v[2] * unit[2], _FINE_POINTS, _NARROW),
+                start, method="Nelder-Mead", options={
+                    "initial_simplex": start + [[0, 0, 0], [4, 0, 0], [0, 4, 0], [0, 0, 2]],
+                    "maxiter": 120, "xatol": 0.05, "fatol": 1e-4}).x * unit
+            found.append((
+                self.at(_normal(yaw, roll), offset, _POINTS, _NARROW),
+                float(yaw), float(roll), float(offset)))
+        # a ship may have a level plane across its mirror plane: that one is not a roll
+        return sorted((p for p in found if abs(p[2]) <= _MAX_TILT), reverse=True)
+
+    def pitch(self, frame: np.ndarray, gain: float) -> float:
+        """Degrees to turn about x, after turning by frame, that make the decks level; 0 if
+        that is not clearly so."""
+        normals = self.normals @ frame.T
+        # only surfaces along the plane say something about the pitch
+        normals = normals[np.abs(normals[:, 0]) < 0.3]
+        angles = np.degrees(np.arctan2(normals[:, 2], normals[:, 1]))
+
+        def level(pitch):
+            off = (angles + pitch + 45) % 90 - 45  # to up, down, front or back
+            return float(np.exp(-(off / _FLAT_SPREAD) ** 2).sum() / len(self.normals))
+
+        vertices = self.vertices @ frame.T
+
+        def height(pitch):
+            angle = math.radians(pitch)
+            return float(np.ptp(
+                vertices[:, 1] * math.cos(angle) - vertices[:, 2] * math.sin(angle)))
+
+        best = max(np.arange(-_MAX_TILT, _MAX_TILT + 0.25, 0.5), key=level)
+        clear = (abs(best) >= _SMALL_TILT and level(best) >= _FLAT_SHARE
+                 and level(best) >= gain * level(0.0)
+                 and height(best) <= _HIGHER * height(0.0))
+        return float(best) if clear else 0.0
+
     def length(self, yaw: float) -> float:
         """Length along z relative to the width, after turning by yaw."""
         angle = math.radians(yaw)
@@ -160,9 +261,53 @@ class _Mirror:
         return float(np.ptp(z) / max(np.ptp(x), 1e-12))
 
 
-def _mirror_plane(mesh) -> tuple[float, float | None]:
-    """(degrees to turn about y, x of the mirror plane after turning or None)."""
-    mirror = _Mirror(mesh)
+def _normal(yaw: float, roll: float = 0.0) -> np.ndarray:
+    y, r = math.radians(yaw), math.radians(roll)
+    return np.array([math.cos(r) * math.cos(y), math.sin(r), -math.cos(r) * math.sin(y)])
+
+
+def _frame(normal: np.ndarray) -> np.ndarray:
+    """Rows of the turn that takes this normal to x and keeps up up."""
+    up = np.array([0.0, 1.0, 0.0]) - normal[1] * normal
+    up /= np.linalg.norm(up)
+    return np.stack([normal, up, np.cross(normal, up)])
+
+
+def _tilt(mirror: _Mirror, yaw: float, offset: float | None, quality: float):
+    """(degrees about y, matrix) for a shape that is rolled or pitched, else None. yaw, offset
+    and quality are those of the best vertical mirror plane."""
+    planes = mirror.tilted() or [(0.0, 0.0, 0.0, 0.0)]
+    best = planes[0]
+    rolled = (abs(best[2]) >= _SMALL_TILT and best[0] >= _PLANE
+              and best[0] >= quality + _TILT_BETTER)
+    if rolled:
+        def length(plane):
+            turned = mirror.vertices @ _frame(_normal(plane[1], plane[2])).T
+            return np.ptp(turned[:, 2]) / max(np.ptp(turned[:, 0]), 1e-12)
+
+        # a ship that is also the same front and back has two planes: the length lies along z
+        _, yaw, roll, _ = max(
+            (p for p in planes if p[0] >= best[0] - _TIE), key=length)
+        frame = _frame(_normal(yaw, roll))
+    elif offset is not None:
+        frame = _frame(_normal(yaw))
+    elif best[0] >= _PLANE:
+        # a pitched ship may show its plane only to the finer search over all normals
+        _, yaw, roll, _ = best
+        frame = _frame(_normal(yaw, roll))
+    else:
+        return None
+    pitch = mirror.pitch(frame, _ROLLED_GAIN if rolled else _FLAT_GAIN)
+    if not rolled and not pitch:
+        return None
+    matrix = trimesh.transformations.rotation_matrix(math.radians(pitch), (1, 0, 0))
+    matrix[:3, :3] = matrix[:3, :3] @ frame
+    return yaw, matrix
+
+
+def _mirror_plane(mirror: _Mirror) -> tuple[float, float | None, float]:
+    """(degrees to turn about y, x of the mirror plane after turning or None, its quality) of
+    the best vertical mirror plane."""
     coarse = sorted((mirror.coarse(float(yaw)) for yaw in range(-90, 90, 3)), reverse=True)
     starts: list[tuple] = []
     for plane in coarse:
@@ -175,7 +320,7 @@ def _mirror_plane(mesh) -> tuple[float, float | None]:
     planes = [_within_half_turn(p) for p in planes] + [unturned]
     best = max(planes)
     if best[0] < _PLANE:
-        return 0.0, None
+        return 0.0, None, best[0]
     # a ship that is also the same front and back has two planes: the length lies along z
     across = [p for p in planes if p[0] >= best[0] - _TIE and abs(abs(p[1] - best[1]) - 90) < 20]
     quality, yaw, offset = max([best, *across], key=lambda p: mirror.length(p[1]))
@@ -188,10 +333,10 @@ def _mirror_plane(mesh) -> tuple[float, float | None]:
     if abs(yaw) < 1 or (abs(yaw) < _SMALL_TURN and quality < unturned[0] + _BETTER):
         quality, yaw, offset = unturned
     if quality < _PLANE:
-        return 0.0, None
+        return 0.0, None, quality
     angle = math.radians(yaw)
     centre = mirror.centre[0] * math.cos(angle) - mirror.centre[2] * math.sin(angle)
-    return yaw, float(centre + offset)
+    return yaw, float(centre + offset), quality
 
 
 def _unturned_plane(mesh) -> float | None:

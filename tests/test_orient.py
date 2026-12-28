@@ -7,7 +7,7 @@ from PIL import Image
 
 from avogen.build import colors as coloring
 from avogen.build import occupancy, orient
-from avogen.build.camera import Camera
+from avogen.build.camera import Camera, project
 from avogen.build.hull import HullOptions, build_ship, check_ship
 
 
@@ -174,3 +174,68 @@ def test_a_far_mirror_plane_does_not_widen_the_raster():
     far = occupancy.rasterise(triangles, 64, "off", 0.8, 3.0)
     assert near.mirrored and not far.mirrored
     assert far.inside.shape == plain.inside.shape
+
+
+def ship():
+    """Flat decks, a narrow bow, a broad stern and a bridge: one mirror plane."""
+    return join(box((3, 0.8, 4), (0, 0, -1)), box((1.4, 0.8, 3), (0, 0, 2.5)),
+                box((1, 0.6, 1.2), (0, 0.7, -2)))
+
+
+def tilted(mesh, yaw, pitch, roll):
+    mesh = mesh.copy()
+    for degrees, axis in ((roll, (0, 0, 1)), (pitch, (1, 0, 0)), (yaw, (0, 1, 0))):
+        mesh.apply_transform(
+            trimesh.transformations.rotation_matrix(np.radians(degrees), axis))
+    return mesh
+
+
+def left_over(found, *angles):
+    """Degrees between the alignment of the tilted ship and the level one."""
+    rotation = found.matrix[:3, :3] @ tilted_matrix(*angles)
+    return np.degrees(np.arccos(np.clip((np.trace(rotation) - 1) / 2, -1, 1)))
+
+
+def tilted_matrix(yaw, pitch, roll):
+    matrix = np.eye(4)
+    for degrees, axis in ((roll, (0, 0, 1)), (pitch, (1, 0, 0)), (yaw, (0, 1, 0))):
+        matrix = trimesh.transformations.rotation_matrix(np.radians(degrees), axis) @ matrix
+    return matrix[:3, :3]
+
+
+@pytest.mark.parametrize("angles", [
+    (0, 17, 0), (0, -25, 0), (0, 0, 20), (30, 15, -10), (-20, -30, 25), (10, 35, 35)])
+def test_a_tilted_ship_is_levelled(angles):
+    found = orient.align(tilted(ship(), *angles))
+    assert left_over(found, *angles) < 3
+    assert found.mesh.extents == pytest.approx(ship().extents, rel=0.08)
+    assert found.mirror == pytest.approx(0, abs=0.05)
+    assert found.mesh.vertices == pytest.approx(
+        trimesh.transform_points(tilted(ship(), *angles).vertices, found.matrix))
+
+
+@pytest.mark.parametrize("top", [(0.5, 2.0), (2.0, 0.5), (1.0, 2.2)])
+def test_a_sloping_top_is_not_laid_on_its_slope(top):
+    stern, nose = top
+    mesh = trimesh.convex.convex_hull(
+        [(x, 0, z) for x in (-1.5, 1.5) for z in (-3, 3)]
+        + [(x, y, z) for x in (-1.5, 1.5) for y, z in ((stern, -3), (nose, 3))])
+    found = orient.align(mesh)
+    assert found.matrix[1] == pytest.approx((0, 1, 0, 0))
+
+
+def test_a_drawn_ship_is_not_levelled():
+    found = orient.align(tilted(ship(), 0, 17, 0), drawn=True)
+    assert found.matrix[1] == pytest.approx((0, 1, 0, 0))
+
+
+def test_the_camera_of_the_colours_turns_along_with_roll_and_pitch():
+    points = np.array([(1.0, 0.0, 0.0), (0.0, 1.0, 2.0), (-1.0, 0.5, -1.0)])
+    camera = Camera(40.0, 25.0, 0.0, 1.0, rivals=(Camera(220.0, 25.0, 0.0, 0.9),))
+    analysis = coloring.ImageColors(
+        points, points, np.zeros(3, int), [(0, 0, 0)], camera, (), ())
+    matrix = np.eye(4)
+    matrix[:3, :3] = tilted_matrix(20, -30, 15)
+    found = orient.moved(analysis, matrix)
+    for new, old in ((found.camera, camera), (found.camera.rivals[0], camera.rivals[0])):
+        assert project(found.points, new, 5) == pytest.approx(project(points, old, 5))

@@ -146,7 +146,7 @@ class Job:
     # (shape, laid flat, turned over)
     choice: "views.Choice | None" = None
     cameras: dict[tuple, dict] = field(default_factory=dict)
-    # and the colours of all images on such a pose, which any turn about the up axis keeps
+    # and the colours of all images on such a pose, which any further turn keeps
     analyses: dict[tuple, object] = field(default_factory=dict)
 
 
@@ -664,7 +664,7 @@ class JobStore:
                     *_analysis_task(job, key, pictures), stop=lambda: job.cancel)
             except views.Stopped as error:
                 raise BuildError("Abgebrochen.") from error
-        return mesh, mirror, notes, pictures[0][1], views.moved(job.analyses[key], turn)
+        return mesh, mirror, notes, pictures[0][1], orient.moved(job.analyses[key], turn)
 
     def _search(self, job: Job, keys: list[tuple]) -> None:
         """Search and keep the cameras of those (shape, laid flat, turned over) not known."""
