@@ -16,6 +16,7 @@ from functools import cache
 import numpy as np
 from PIL import Image
 from scipy import ndimage
+from scipy.sparse import csgraph
 
 from avogen.blockshapes import block_vertices
 from avogen.build import colors as coloring
@@ -120,7 +121,7 @@ def build(mesh, image_rgba: Image.Image | None, options, analysis=None):
     ship = model.ship(pieces, best.pitch, image, options)
     result = hull.BuildResult(
         ship, best.iou, model.symmetric, notes, image.camera if image else None, image,
-        parts=model.raster.parts)
+        parts=_count_parts(best.layout))
     return result
 
 
@@ -147,6 +148,21 @@ def _coloured(model, best, compare: int, wanted: int):
                 continue
         return result, None
     return None, plain or model.fit(best.axis, wanted, 0)
+
+
+def _count_parts(layout: tuple | None) -> int:
+    """Number of separate one-sided parts as built: what was dropped does not count.
+
+    Blocks that touch at all, also in an edge only, look like one part.
+    """
+    count = 0
+    for _, own in layout[1] if layout else ():
+        if own:
+            lower, upper = (np.array([piece[i] for piece in own]) for i in (0, 1))
+            touching = (np.minimum(upper[:, None], upper)
+                        >= np.maximum(lower[:, None], lower)).all(-1)
+            count += csgraph.connected_components(touching, directed=False)[0]
+    return count
 
 
 class _Result:
@@ -434,9 +450,11 @@ class _Model:
                 continue
             piece = (max(lower[0], 0), *lower[1:]), upper, wedge, colour
             region = _region(piece)
-            taken[region] += _cells(piece)
             if wedge:
+                taken[region] += _cells(piece)
                 slopes.append(piece)
+            else:
+                taken[region] += 1
 
         paints = self.paints(pitch, patches, side) if patches and self.samples else None
         boxes = np.full(shape, -1, np.int8)
@@ -492,16 +510,17 @@ class _Model:
                 lower, upper, wedge, colour = piece
                 if any(x < 0 for x in lower) or any(x > n for x, n in zip(upper, counts)):
                     continue
-                region, cells = _region(piece), _cells(piece)
+                region = _region(piece)
                 free = taken[region] == 0
-                if wedge and free[cells].all():
-                    wedges.append(piece)
-                    slanted[region] |= cells
-                    continue
                 if wedge:
+                    cells = _cells(piece)
+                    if free[cells].all():
+                        wedges.append(piece)
+                        slanted[region] |= cells
+                        continue
                     # it reaches into the hull: boxes for the cells that are mostly inside it
-                    cells = _cells(piece, centres=True)
-                boxes[region][cells & free] = colour
+                    free &= _cells(piece, centres=True)
+                boxes[region][free] = colour
 
         boxes[slanted] = -1
         filled = boxes >= 0

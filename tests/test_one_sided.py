@@ -11,9 +11,9 @@ from scipy.spatial import ConvexHull
 from avogen.app.server import _result_json
 from avogen.blockshapes import block_vertices
 from avogen.build import colors as coloring
-from avogen.build import occupancy
+from avogen.build import occupancy, plates
 from avogen.build.camera import Camera
-from avogen.build.hull import HullOptions, build_ship, check_ship
+from avogen.build.hull import MAX_BLOCKS, HullOptions, build_ship, check_ship
 
 LENGTH = 30.0
 # the body is 2 x 1 x 6, so one mesh unit is 5 ship units and its side lies at x = 5
@@ -170,8 +170,7 @@ def test_a_part_keeps_its_own_colour(style):
         mesh, Image.new("RGBA", (8, 8)), options(style=style), analysis).ship
     assert check_ship(ship) == []
     red = [b for b in ship.blocks if b.color == "ffc80000"]
-    assert red and all(b.upper[0] > 5 for b in red)
-    assert min(b.lower[0] for b in red) > 3
+    assert red and min(b.lower[0] for b in red) > 4.5
 
 
 def test_the_same_mesh_gives_the_same_ship():
@@ -182,3 +181,110 @@ def test_the_same_mesh_gives_the_same_ship():
 def test_the_api_tells_the_number_of_parts():
     assert _result_json(build("two"))["one_sided"] == 2
     assert _result_json(build("two", symmetry="off"))["one_sided"] == 0
+
+
+# opposite each other, of different shape: they overlap in the mirror image
+PODS = [((0.8, 0.8, 1.6), (1.4, 0, 0)), ((0.4, 0.4, 2.6), (-1.4, 0, 0))]
+# a pod on a thin strut
+STRUT = [((0.8, 0.12, 0.12), (1.4, 0, 0)), ((0.6, 0.6, 1.2), (2.0, 0, 0))]
+
+
+@pytest.mark.parametrize("style", ["plates", "cells"])
+def test_opposite_parts_of_different_shape(style):
+    # the thin pod shows on its side as two ends, before and behind what both sides share
+    result = build_ship(mesh_of([BODY, *PODS]), None, options(style=style))
+    assert check_ship(result.ship) == []
+    assert result.symmetric and result.parts == 3
+    assert_parts_only_on_their_side(result.ship, PODS)
+
+
+@pytest.mark.parametrize("style", ["plates", "cells"])
+def test_a_pod_on_a_thin_strut(style):
+    # the strut is too thin for blocks: a bar of boxes may hold the pod elsewhere
+    result = build_ship(mesh_of([BODY, *STRUT]), None, options(style=style))
+    assert check_ship(result.ship) == []
+    assert result.symmetric and result.parts == 1
+    points = samples(-12, 12)
+    here = occupied(result.ship, points)
+    pod = in_boxes(points, [STRUT[1]], -0.6)
+    assert here[pod].mean() > 0.9
+    assert not here[points[:, 0] < -5.6].any()
+    between = (points[:, 0] > 5.6) & ~in_boxes(points, [STRUT[1]], 0.6)
+    assert here[between].sum() < 0.15 * here[pod].sum()  # the strut or the bar
+
+
+@pytest.mark.parametrize("style", ["plates", "cells"])
+def test_a_part_that_is_not_built_is_not_counted(style):
+    # too far off and too small: the plates drop it (the cells join it with a bar)
+    far = ((0.4, 0.4, 0.6), (2.7, 0, 0))
+    result = build_ship(mesh_of([BODY, far]), None, options(style=style))
+    built = max(b.upper[0] for b in result.ship.blocks) > 5.5
+    assert result.parts == built
+    assert built == (style == "cells")
+
+
+@pytest.mark.parametrize("style", ["plates", "cells"])
+def test_a_notch_on_one_side_stays_on_its_side(style):
+    # the body without x > 0.4, -0.6 < z < 0.6
+    mesh = mesh_of([
+        ((1.4, 1, 6), (-0.3, 0, 0)), ((0.6, 1, 2.4), (0.7, 0, -1.8)),
+        ((0.6, 1, 2.4), (0.7, 0, 1.8))])
+    result = build_ship(mesh, None, options(style=style))
+    assert check_ship(result.ship) == []
+    assert result.symmetric and result.parts == 1
+    axes = np.meshgrid(np.arange(2.6, 4.6, 0.3), np.arange(-2, 2, 0.31),
+                       np.arange(-2.4, 2.4, 0.37), indexing="ij")
+    notch = np.stack(axes, -1).reshape(-1, 3)
+    assert occupied(result.ship, notch).mean() < 0.02
+    assert occupied(result.ship, notch * (-1, 1, 1)).mean() > 0.98
+
+
+@pytest.mark.parametrize("style", ["plates", "cells"])
+def test_hull_colours_next_to_a_part_stay_mirrored(style):
+    mesh = mesh_of([BODY, SIDE])
+    points, faces = trimesh.sample.sample_surface(mesh, 60_000, seed=0)
+    points = np.asarray(points)
+    # the hull has a blue band across the place of the part, the part is red
+    labels = np.where(points[:, 0] > 1.02, 1, 2 * (np.abs(points[:, 2] - 0.6) < 0.6))
+    analysis = coloring.ImageColors(
+        points, mesh.face_normals[faces], labels,
+        [(200, 200, 200), (200, 0, 0), (0, 0, 200)], Camera(0.0, 0.0, 0.0, 1.0), (), ())
+    ship = build_ship(mesh, Image.new("RGBA", (8, 8)), options(style=style), analysis).ship
+    assert check_ship(ship) == []
+    at = samples(-5.5, 5.5)
+    at = at[~in_boxes(at, centred([SIDE])[1:], 0.6) & ~in_boxes(at, centred([mirrored(SIDE)])[1:], 0.6)]
+
+    def colours(points):
+        found = np.full(len(points), "", object)
+        for colour in sorted({b.color for b in ship.blocks}):
+            part = type(ship)([b for b in ship.blocks if b.color == colour])
+            found[occupied(part, points)] = colour
+        return found
+
+    here, there = colours(at), colours(at * (-1, 1, 1))
+    assert (here == "ff0000c8").sum() > 20
+    assert not (here == "ffc80000").any()
+    assert (here == there).mean() > 0.998
+
+
+def test_the_block_limit_holds_with_parts():
+    mesh = trimesh.creation.icosphere(subdivisions=5)
+    x, y, z = mesh.vertices.T
+    mesh.vertices *= (1 + 0.18 * np.cos(9 * x) * np.sin(9 * y) * np.sin(9 * z))[:, None]
+    mesh.apply_scale((2.5, 2.5, 4))
+    pod = trimesh.creation.box(extents=(1.6, 1.2, 2))
+    pod.apply_translation((3.1, 0, 0))
+    result = build_ship(
+        trimesh.util.concatenate([mesh, pod]), None, options(detail=2000, resolution=192))
+    assert result.parts >= 1 and 1000 < len(result.ship.blocks) <= MAX_BLOCKS
+    assert check_ship(result.ship) == []
+
+
+def test_blocks_that_touch_in_an_edge_are_one_part():
+    def box(low, high):
+        return low, high, None, 0
+
+    edge = [box((0, 0, 0), (2, 2, 2)), box((2, 2, 0), (4, 4, 2))]
+    apart = [box((0, 0, 5), (2, 2, 7))]
+    assert plates._count_parts((set(), [(1, set(edge))])) == 1
+    assert plates._count_parts((set(), [(1, set(edge + apart)), (-1, set(apart))])) == 3

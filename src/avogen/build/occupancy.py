@@ -97,15 +97,20 @@ def _one_sided(inside: np.ndarray, resolution: int):
         small = blocks.sum((1, 3, 5), dtype=np.uint8) * 2 >= factor**3
     size = resolution / factor
     alone = small & ~small[::-1]
+    if not alone.any():
+        return 0, None
+    volume = np.count_nonzero(small)
+    # only the bounds of what differs matter, with free steps around them
+    around = _bounds(alone, 2)
+    alone = alone[around]
     core = ndimage.distance_transform_edt(alone)
     labels, count = ndimage.label(core > _CORE * size)
     if not count:
         return 0, None
     radius = ndimage.maximum(core, labels, range(1, count + 1))
-    volume = np.count_nonzero(small)
     reach = _PART_REACH * size
     pad = int(reach) + 1
-    found = np.zeros(small.shape, bool)
+    found = np.zeros(alone.shape, bool)
     parts = 0
     for number, box in enumerate(ndimage.find_objects(labels)):
         if radius[number] < _PART_RADIUS * size:
@@ -118,13 +123,29 @@ def _one_sided(inside: np.ndarray, resolution: int):
             parts += 1
     if not parts:
         return 0, None
+    start = [s.start for s in around]
     if factor > 1:
         # one step more, so that no rim of the part is left on the hull
-        found = ndimage.maximum_filter(found, 3)
+        window = _bounds(found, 2)
+        start = [(a + w.start) * factor for a, w in zip(start, window)]
+        found = ndimage.maximum_filter(found[window], 3)
         for axis in range(3):
             found = found.repeat(factor, axis)
-        found = np.pad(found, [(0, n - m) for n, m in zip(inside.shape, found.shape)])
-    return parts, found & (inside > 0) & (inside[::-1] == 0)
+    window = tuple(
+        slice(a, min(a + n, m)) for a, n, m in zip(start, found.shape, inside.shape))
+    found = found[tuple(slice(s.stop - s.start) for s in window)]
+    result = np.zeros(inside.shape, bool)
+    result[window] = found & (inside[window] > 0) & (inside[::-1][window] == 0)
+    return parts, result
+
+
+def _bounds(mask: np.ndarray, margin: int) -> tuple:
+    """Slices around the set voxels of a mask that has some."""
+    result = []
+    for axis in range(3):
+        used = np.flatnonzero(mask.any(axis=tuple(k for k in range(3) if k != axis)))
+        result.append(slice(max(int(used[0]) - margin, 0), int(used[-1]) + 1 + margin))
+    return tuple(result)
 
 
 def _winding_along(points: np.ndarray, axis: int, shape: np.ndarray) -> np.ndarray:

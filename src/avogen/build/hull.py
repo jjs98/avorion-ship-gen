@@ -186,7 +186,7 @@ class _Fitter:
             centre=self.centre,
             scale=self.ship_scale,
             mirrored=self.mirrored,
-            parts=self.raster.parts,
+            parts=_count_parts(labels, one_sided),
             one_sided=one_sided,
         )
 
@@ -347,6 +347,16 @@ def _merged_all(
     apart = one_sided | one_sided[::-1]
     hull_blocks = _merged(np.where(apart, 0, labels), colors, symmetric)
     return hull_blocks + _merged(np.where(apart, labels, 0), colors, False)
+
+
+def _count_parts(labels: np.ndarray, one_sided: np.ndarray | None) -> int:
+    """Number of separate one-sided parts as built: cells with nothing opposite them."""
+    if one_sided is None:
+        return 0
+    alone = one_sided & (labels > 0) & (labels[::-1] == 0)
+    half = len(labels) // 2
+    return sum(
+        ndimage.label(side, np.ones((3, 3, 3)))[1] for side in (alone[:half], alone[half:]))
 
 
 def build_ship(
