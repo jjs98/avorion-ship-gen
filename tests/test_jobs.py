@@ -43,9 +43,14 @@ if mode == "sleep":
     (folder / "pids.tmp").write_text(json.dumps([os.getpid(), child.pid]))
     os.replace(folder / "pids.tmp", folder / "pids.json")
     time.sleep(60)
-with Image.open(folder / "input.png") as image:
-    image.save(folder / "cutout.png")
-shutil.copy(mesh, folder / "mesh.glb")
+for path in sorted(folder.glob("input*.png")):
+    number = path.stem[5:]
+    with Image.open(path) as image:
+        image.save(folder / f"cutout{number}.png")
+    if mode == "partial" and number == "2":
+        continue
+    other = Path(mesh).with_name(f"mesh{number}.glb")
+    shutil.copy(other if other.is_file() else mesh, folder / f"mesh{number}.glb")
 report(done=True)
 """
 
@@ -692,3 +697,62 @@ def test_a_lying_ship_is_aligned_unless_switched_off(make, lying):
     again = build({})
     assert again["blocks"] == aligned["blocks"] and again["notes"] == aligned["notes"]
     assert api.post(f"/api/jobs/{job}/build", json={"align": "on"}).status_code == 422
+
+
+@pytest.fixture(scope="module")
+def two_shapes(tmp_path_factory):
+    """Two images of a ship; the shape of the first is wrong, that of the second right."""
+    folder = tmp_path_factory.mktemp("two")
+    right, colors = painted(
+        (box((2.4, 0.5, 4)), GREY), (box((0.6, 0.6, 1), (0.9, 0.4, -1)), GREY),
+        (box((0.5, 0.4, 2), (0, 0, 2.5)), GREY))
+    box((4, 1.5, 4)).export(folder / "mesh.glb")
+    right.export(folder / "mesh2.glb")
+    images = []
+    for view in ({"yaw": 35, "pitch": 35}, {"yaw": 10, "pitch": 80}):
+        data = io.BytesIO()
+        render(right, colors, **view).save(data, "PNG")
+        images.append(data.getvalue())
+    return folder / "mesh.glb", images
+
+
+def several(api, images):
+    job = api.store.create(images)
+    assert finish(api, job, 60)["state"] == "done"
+    return job
+
+
+def test_the_best_of_the_shapes_is_built_and_each_can_be_picked(make, two_shapes, monkeypatch):
+    mesh, images = two_shapes
+    api = make(mesh=mesh)
+    job = several(api, images)
+    result = api.store.result(job)
+    assert (result.shape, result.shapes) == (2, (1, 2))
+
+    compare = jobs.views.compare
+    calls = []
+    monkeypatch.setattr(jobs.views, "compare", lambda *a, **k: calls.append(1) or compare(*a, **k))
+    picked = api.post(f"/api/jobs/{job}/build", json={"shape": 1})
+    assert picked.status_code == 200 and api.store.result(job).shape == 1
+    again = api.post(f"/api/jobs/{job}/build", json={}).json()
+    assert api.store.result(job).shape == 2 and not calls
+    assert again != picked.json()
+    missing = api.post(f"/api/jobs/{job}/build", json={"shape": 3})
+    assert missing.status_code == 422 and "Bild 3" in missing.json()["detail"]
+
+
+def test_an_image_without_a_shape_is_a_note(make, two_shapes):
+    mesh, images = two_shapes
+    api = make("partial", mesh=mesh)
+    result = api.store.result(several(api, images))
+    assert (result.shape, result.shapes) == (1, (1,))
+    assert "Aus Bild 2 ließ sich keine 3D-Form erzeugen." in result.notes
+
+
+def test_a_bad_image_among_several_is_named(make):
+    api = make()
+    with pytest.raises(jobs.JobError, match="^Bild 2: "):
+        api.store.create([picture(), b"nothing"])
+    with pytest.raises(jobs.JobError, match="1 bis 6"):
+        api.store.create([picture()] * 7)
+    assert not api.store.busy()

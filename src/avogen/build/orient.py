@@ -39,12 +39,14 @@ class Alignment:
     mirror: float | None  # x of the mirror plane, None if none was found
     bow: float  # how clearly the bow was told from the stern, sign before turning
     notes: list[str]
+    matrix: np.ndarray  # turns the given mesh into the aligned one
 
 
 def align(mesh: trimesh.Trimesh, turn: bool = False) -> Alignment:
     """Mirror plane to x = const, then `turn` (length and width swapped), then the bow to +z.
     After a turn only a plane across the first one can be the mirror plane."""
     given = mesh
+    total = np.eye(4)
     yaw, mirror = _mirror_plane(mesh)
     if yaw:
         angle = math.radians(yaw)
@@ -53,6 +55,7 @@ def align(mesh: trimesh.Trimesh, turn: bool = False) -> Alignment:
         matrix[:3, :3] = [normal, [0, 1, 0], [math.sin(angle), 0, math.cos(angle)]]
         mesh = mesh.copy()
         mesh.apply_transform(matrix)
+        total = matrix
     if mirror is not None:
         middle = float(mesh.bounds[:, 0].mean())
         if abs(mirror - middle) < _MIDDLE * float(mesh.extents.max()):
@@ -60,6 +63,7 @@ def align(mesh: trimesh.Trimesh, turn: bool = False) -> Alignment:
     if turn:
         mesh = mesh.copy()
         mesh.apply_transform(QUARTER_TURN)
+        total = np.array(QUARTER_TURN) @ total
         # the old plane lies across the ship now; one of a ship that is also the same
         # front and back lies along it
         mirror = _unturned_plane(mesh)
@@ -68,9 +72,10 @@ def align(mesh: trimesh.Trimesh, turn: bool = False) -> Alignment:
     if value > _NO_BOW:
         mesh = mesh.copy() if mesh is given else mesh
         mesh.apply_transform(np.diag([-1.0, 1.0, -1.0, 1.0]))
+        total = np.diag([-1.0, 1.0, -1.0, 1.0]) @ total
         mirror = None if mirror is None else -mirror
     notes = [BOW_NOTE] if abs(value) < _UNSURE else []
-    return Alignment(mesh, yaw, mirror, value, notes)
+    return Alignment(mesh, yaw, mirror, value, notes, total)
 
 
 def bow(mesh: trimesh.Trimesh) -> float:

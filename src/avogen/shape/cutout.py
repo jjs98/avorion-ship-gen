@@ -8,6 +8,14 @@ from avogen.shape.setup import MODELS_DIR
 # Share of fully transparent and of fully opaque pixels a cutout needs at least.
 # TripoSG's image_process.py uses the same limit to accept an alpha channel.
 MIN_SHARE = 0.01
+# images of the same ship that one job takes
+MAX_IMAGES = 6
+
+
+def numbered(name: str, number: int) -> str:
+    """File of an image in a job folder: "mesh.glb" for the first, "mesh2.glb" for the second."""
+    stem, _, ending = name.rpartition(".")
+    return name if number == 1 else f"{stem}{number}.{ending}"
 
 
 class ShapeError(RuntimeError):
@@ -36,27 +44,44 @@ def check_cutout(img: Image.Image) -> None:
         )
 
 
-def cutout(img: Image.Image) -> Image.Image:
+def cutout(img: Image.Image, remove=None) -> Image.Image:
     """Return the image as RGBA with a transparent background."""
     if img.mode == "P" or "A" in img.getbands():
         rgba = img.convert("RGBA")
         if has_usable_alpha(rgba):
             return rgba
-    return _remove_background(img.convert("RGB"))
+    return (remove or _remove_background)(img.convert("RGB"))
 
 
-def _remove_background(rgb: Image.Image) -> Image.Image:
-    """Cut out the object with BiRefNet (needs the dependency group "ai" and a GPU)."""
-    import torch
-    from skimage.morphology import remove_small_objects
-    from torchvision.transforms import functional as F
+def background_remover():
+    """For several images: loads the model once, which leaves the GPU with the function."""
+    model = None
+
+    def remove(rgb: Image.Image) -> Image.Image:
+        nonlocal model
+        model = model or _load_model()
+        return _remove_background(rgb, model)
+
+    return remove
+
+
+def _load_model():
     from transformers import AutoModelForImageSegmentation
 
     # trust_remote_code runs birefnet.py from the model folder (pinned in setup.py).
     model = AutoModelForImageSegmentation.from_pretrained(
         str(MODELS_DIR / "BiRefNet"), trust_remote_code=True, local_files_only=True
     )
-    model.to("cuda").eval().half()
+    return model.to("cuda").eval().half()
+
+
+def _remove_background(rgb: Image.Image, model=None) -> Image.Image:
+    """Cut out the object with BiRefNet (needs the dependency group "ai" and a GPU)."""
+    import torch
+    from skimage.morphology import remove_small_objects
+    from torchvision.transforms import functional as F
+
+    model = model or _load_model()
     pixels = F.to_tensor(F.resize(rgb, [1024, 1024]))
     pixels = F.normalize(pixels, [0.485, 0.456, 0.406], [0.229, 0.224, 0.225])
     with torch.no_grad():

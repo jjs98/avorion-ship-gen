@@ -160,6 +160,11 @@ def analyse_image(mesh, image_rgba: Image.Image, max_colors: int = 5) -> ImageCo
     return ImageColors(points, normals, labels, palette, camera, notes, glow, accents)
 
 
+def ship_mask(image_rgba: Image.Image) -> np.ndarray | None:
+    """The ship in a cut out image, None if there is none to be seen."""
+    return _cut_to_ship(image_rgba)[1]
+
+
 def _cut_to_ship(image_rgba: Image.Image):
     """(colours, mask, problem): the image cut to the ship, at most _MAX_SIDE pixels long.
 

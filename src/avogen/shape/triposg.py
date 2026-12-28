@@ -53,15 +53,21 @@ def _prepare(rgba: Image.Image) -> Image.Image:
     return prepared
 
 
-def _generate(image: Image.Image, seed: int):
+def _load_pipeline():
+    import torch
+    from triposg.pipelines.pipeline_triposg import TripoSGPipeline
+
+    return TripoSGPipeline.from_pretrained(
+        str(MODELS_DIR / "TripoSG"), local_files_only=True
+    ).to("cuda", torch.float16)
+
+
+def _generate(image: Image.Image, seed: int, pipe=None):
     """Run TripoSG with the values of its scripts/inference_triposg.py."""
     import torch
     import trimesh
-    from triposg.pipelines.pipeline_triposg import TripoSGPipeline
 
-    pipe = TripoSGPipeline.from_pretrained(
-        str(MODELS_DIR / "TripoSG"), local_files_only=True
-    ).to("cuda", torch.float16)
+    pipe = pipe or _load_pipeline()
     try:
         with torch.no_grad():
             vertices, faces = pipe(
@@ -80,6 +86,40 @@ def _generate(image: Image.Image, seed: int):
     return trimesh.Trimesh(vertices.astype(np.float32), np.ascontiguousarray(faces))
 
 
+def _add_triposg() -> None:
+    for folder in (TRIPOSG_DIR, TRIPOSG_DIR / "scripts"):
+        if str(folder) not in sys.path:
+            sys.path.append(str(folder))
+
+
+def cutouts_to_meshes(pairs: list[tuple[Path, Path]], report, seed: int = 42) -> None:
+    """(cutout, GLB to write) for several images with one loaded model. report(k) is called
+    before the k-th; one that fails is left out, and only if all fail the last error is raised."""
+    import torch
+
+    _add_triposg()
+    _free_vram()
+    pipe, made, failure = None, 0, None
+    try:
+        for k, (source, out_glb) in enumerate(pairs, 1):
+            report(k)
+            try:
+                pipe = pipe or _load_pipeline()
+                with Image.open(source) as picture:
+                    rgba = picture.convert("RGBA")
+                _generate(_prepare(rgba), seed, pipe).export(out_glb)
+                made += 1
+            except Exception as error:
+                traceback.print_exc()
+                failure = error
+            _free_vram()
+    finally:
+        pipe = None
+        _free_vram()
+    if not made:
+        raise failure
+
+
 def image_to_mesh(image: Path, out_glb: Path, seed: int = 42) -> MeshReport:
     """Create a GLB mesh from one image."""
     try:
@@ -91,10 +131,7 @@ def image_to_mesh(image: Path, out_glb: Path, seed: int = 42) -> MeshReport:
 
     import torch
 
-    for folder in (TRIPOSG_DIR, TRIPOSG_DIR / "scripts"):
-        if str(folder) not in sys.path:
-            sys.path.append(str(folder))
-
+    _add_triposg()
     started = time.perf_counter()
     _free_vram()
     torch.cuda.reset_peak_memory_stats()

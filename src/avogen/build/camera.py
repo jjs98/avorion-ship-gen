@@ -181,6 +181,16 @@ def find_camera(mesh, mask: np.ndarray) -> Camera:
     return replace(found, yaw=found.yaw % 360, rivals=rivals)
 
 
+def front_view(mesh, mask: np.ndarray) -> Camera:
+    """The best view near the one from +z, found much faster than by find_camera."""
+    outline = _Outline(mesh, mask, _RASTER, _POINTS)
+    start = max(
+        (outline(Camera(yaw, pitch, perspective, 0.0))
+         for yaw in (-20, 0, 20) for pitch in (-20, 0, 20) for perspective in (0.0, 0.25)),
+        key=lambda c: c.score)
+    return _refine(outline, start, 5.0, 0.6)
+
+
 def _refine(outline: _Outline, camera: Camera, step: float, smallest: float) -> Camera:
     """Climb to the best score: angles step degrees, the other values in proportion."""
     units = np.array([1.0, 1.0, 0.01, 0.0, 0.004, 0.004, 0.004])

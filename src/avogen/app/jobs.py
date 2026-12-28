@@ -15,18 +15,21 @@ import threading
 import time
 import warnings
 from collections.abc import Sequence
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Literal
 
+import numpy as np
 import trimesh
 from PIL import Image, ImageOps
 from pydantic import BaseModel, ConfigDict, Field
 
 from avogen.app.export import ExportError, save_ship
 from avogen.blockshapes import SHAPES_FILE
-from avogen.build import orient
+from avogen.build import orient, views
+from avogen.build import colors as coloring
 from avogen.build.hull import BuildError, BuildResult, HullOptions, build_ship
+from avogen.shape.cutout import MAX_IMAGES, numbered
 from avogen.shape.setup import REPO_DIR
 from avogen.shipfile import Block, Ship
 
@@ -40,6 +43,7 @@ IMAGE_FORMATS = ("PNG", "JPEG", "WEBP", "BMP")
 _JOB_ID = re.compile(r"[0-9a-f]{16}")
 _WORKER = (sys.executable, "-m", "avogen.build.worker")
 _BUILDING = "Blöcke und Farben bauen"
+_COMPARING = "Formen vergleichen"
 _AI_BUSY = (
     "Die KI ist gerade belegt: Die App oder „mise run ship“ erzeugt schon ein Schiff. "
     "Bitte warten."
@@ -72,6 +76,8 @@ class BuildOptions(BaseModel):
     align: Literal["auto", "off"] = "auto"
     style: Literal["plates", "cells"] = "plates"
     layers: Literal["auto", "vertical", "sideways", "lengthwise"] = "auto"
+    # number of the image whose 3D shape is built, 0: the one that fits all images best
+    shape: int = Field(0, ge=0, le=MAX_IMAGES)
 
 
 @dataclass
@@ -87,6 +93,8 @@ class Job:
     requests: int = 0  # number of the newest build request
     result: BuildResult | None = None
     dropped: bool = False  # deleted by the user: nothing is cached for it any more
+    # by "align": what views.compare found, so that several images are compared only once
+    compared: dict[str, dict] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -94,11 +102,12 @@ class _Cache:
     """What a further build of the newest job does not have to do again."""
 
     job: str
-    shape: tuple  # (turn, align) of the mesh
+    shape: tuple  # (turn, align, number) of the mesh
     mesh: trimesh.Trimesh  # turned and aligned
     mirror: float | None  # x of its mirror plane
-    notes: list[str]  # of the alignment
-    image: Image.Image
+    notes: list[str]  # of the shapes and the alignment
+    image: Image.Image  # the first one
+    analysis: "coloring.ImageColors | None"  # of several images, else that of the result
     options: tuple  # (detail, symmetry, glow, style, layers) of the result
     result: BuildResult  # unflipped, at the default length
 
@@ -125,6 +134,25 @@ def read_image(data: bytes) -> Image.Image:
     except Exception as error:  # Pillow raises many kinds of errors for broken files
         raise JobError(
             422, "Die Datei ist kein lesbares Bild (PNG, JPG, WEBP oder BMP).") from error
+
+
+def check_count(count: int) -> None:
+    if not 1 <= count <= MAX_IMAGES:
+        raise JobError(422, f"Bitte 1 bis {MAX_IMAGES} Bilder hochladen.")
+
+
+def _images(folder: Path) -> dict[int, tuple]:
+    """(cutout as RGBA, mask of the ship) by image number, for those that show a ship."""
+    found = {}
+    for n in range(1, MAX_IMAGES + 1):
+        path = folder / numbered("cutout.png", n)
+        if path.is_file():
+            with Image.open(path) as picture:
+                rgba = picture.convert("RGBA")
+            mask = coloring.ship_mask(rgba)
+            if mask is not None:
+                found[n] = rgba, mask
+    return found
 
 
 def stretch(ship: Ship, length: float) -> Ship:
@@ -207,8 +235,10 @@ class JobStore:
                 raise JobError(409, "Für diesen Auftrag gibt es noch kein Schiff.")
             return job.result
 
-    def create(self, data: bytes) -> str:
-        """Check the image and start a job for it."""
+    def create(self, data: bytes | Sequence[bytes]) -> str:
+        """Check the image, or the images of one ship, and start a job."""
+        uploads = [data] if isinstance(data, (bytes, bytearray)) else list(data)
+        check_count(len(uploads))
         with self._lock:
             if self._closed:
                 raise JobError(503, "Der Server wird beendet.")
@@ -224,9 +254,17 @@ class JobStore:
             job_id = secrets.token_hex(8)
             job = self._jobs[job_id] = Job(job_id, self.folder / job_id)
         try:
-            picture = read_image(data)
+            pictures = []
+            for n, upload in enumerate(uploads, 1):
+                try:
+                    pictures.append(read_image(upload))
+                except JobError as error:
+                    if len(uploads) == 1:
+                        raise
+                    raise JobError(error.status, f"Bild {n}: {error}") from error
             job.folder.mkdir(parents=True)
-            picture.save(job.folder / "input.png")
+            for n, picture in enumerate(pictures, 1):
+                picture.save(job.folder / numbered("input.png", n))
             self._prune(job_id)
             with self._lock:
                 if self._closed:
@@ -313,21 +351,20 @@ class JobStore:
         """
         with self._lock:
             cache = self._cache
-        shape = (options.turn, options.align)
+        shapes = tuple(
+            n for n in range(1, MAX_IMAGES + 1)
+            if (job.folder / numbered("mesh.glb", n)).is_file()) or (1,)
+        compared = self._compare(job, options.align)
+        chosen = options.shape or (views.best(compared) if compared else shapes[0])
+        if chosen not in shapes:
+            raise BuildError(f"Für Bild {chosen} gibt es keine 3D-Form.")
+        shape = (options.turn, options.align, chosen)
         if cache is None or (cache.job, cache.shape) != (job.id, shape):
             cache = None
-            mesh = trimesh.load(job.folder / "mesh.glb", force="mesh")
-            mirror, notes = None, []
-            # an empty or broken shape is refused by the build, in plain words
-            if options.align == "auto" and len(mesh.faces) and mesh.area > 0:
-                aligned = orient.align(mesh, options.turn)
-                mesh, mirror, notes = aligned.mesh, aligned.mirror, aligned.notes
-            elif options.turn:
-                mesh.apply_transform(orient.QUARTER_TURN)
-            with Image.open(job.folder / "cutout.png") as cutout:
-                image = cutout.convert("RGBA")
+            mesh, mirror, notes, image, analysis = self._shape(job, options, chosen, compared)
         else:
             mesh, mirror, notes, image = cache.mesh, cache.mirror, cache.notes, cache.image
+            analysis = cache.analysis
         # the plate axis means nothing to the cells
         layers = options.layers if options.style == "plates" else "auto"
         key = (options.detail, options.symmetry, options.glow, options.style, layers)
@@ -337,13 +374,74 @@ class JobStore:
             result = build_ship(mesh, image, HullOptions(
                 detail=options.detail, symmetry=options.symmetry, glow=options.glow,
                 style=options.style, layers=layers, mirror=mirror,
-                resolution=self.resolution), cache.result.analysis if cache else None)
-            result = replace(result, notes=result.notes + notes)
+                resolution=self.resolution),
+                analysis or (cache.result.analysis if cache else None))
+            result = replace(result, notes=result.notes + notes, shape=chosen, shapes=shapes)
             with self._lock:
                 if job.id == self._newest and not job.dropped:
-                    self._cache = _Cache(job.id, shape, mesh, mirror, notes, image, key, result)
+                    self._cache = _Cache(
+                        job.id, shape, mesh, mirror, notes, image, analysis, key, result)
         ship = stretch(result.ship, options.length)
         return replace(result, ship=flip(ship, options.flip_front, options.flip_up))
+
+    def _compare(self, job: Job, align: str) -> dict:
+        """Every shape of a job with several images against all of them; {} with one image."""
+        if align not in job.compared:
+            count = sum(
+                (job.folder / numbered("input.png", n)).is_file()
+                for n in range(1, MAX_IMAGES + 1))
+            masks = {n: image[1] for n, image in _images(job.folder).items()} if count > 1 else {}
+            meshes = {
+                n: job.folder / numbered("mesh.glb", n) for n in range(1, MAX_IMAGES + 1)
+                if (job.folder / numbered("mesh.glb", n)).is_file()}
+            if not masks or not meshes:
+                return {}
+            with self._lock:
+                step, job.step = job.step, _COMPARING
+            job.compared[align] = views.compare(meshes, masks, stand=align == "auto")
+            with self._lock:
+                job.step = step
+        return job.compared[align]
+
+    def _shape(self, job: Job, options: BuildOptions, number: int, compared: dict) -> tuple:
+        """(mesh, mirror, notes, first image, colours of several images or None)."""
+        found = _images(job.folder)
+        notes = []
+        for n in range(1, MAX_IMAGES + 1):
+            if not (job.folder / numbered("input.png", n)).is_file() or not compared:
+                continue
+            if n not in found:
+                notes.append(f"Bild {n} ließ sich nicht freistellen.")
+            elif not (job.folder / numbered("mesh.glb", n)).is_file():
+                notes.append(f"Aus Bild {n} ließ sich keine 3D-Form erzeugen.")
+
+        path = job.folder / numbered("mesh.glb", number)
+        mesh = trimesh.load(path, force="mesh")
+        mirror, stood, turn = None, np.eye(4), np.eye(4)
+        # an empty or broken shape is refused by the build, in plain words
+        if options.align == "auto" and len(mesh.faces) and mesh.area > 0:
+            stood = (compared[number][0] if number in compared else
+                     views.stand_up(mesh, found[number][1] if number in found else None))
+            mesh.apply_transform(stood)
+            aligned = orient.align(mesh, options.turn)
+            mesh, mirror, turn = aligned.mesh, aligned.mirror, aligned.matrix
+            notes += aligned.notes
+        elif options.turn:
+            turn = np.array(orient.QUARTER_TURN, float)
+            mesh.apply_transform(turn)
+
+        if number not in compared:
+            with Image.open(job.folder / "cutout.png") as cutout:
+                return mesh, mirror, notes, cutout.convert("RGBA"), None
+
+        pictures = [(n, picture) for n, (picture, _) in found.items()]
+        cameras = [views.turned(camera, turn) for camera in compared[number][1].values()]
+        if options.align == "auto" and views.upside_down(cameras):
+            mesh.apply_transform(views.TURNED_OVER)
+            matrix = views.TURNED_OVER @ turn @ stood
+            mirror = None if mirror is None else -mirror
+            cameras = views.cameras([(path, matrix, mask) for _, mask in found.values()])
+        return mesh, mirror, notes, pictures[0][1], None
 
     def _watch(self, job: Job) -> None:
         """Follow the worker of a job, then build the first ship."""

@@ -12,7 +12,9 @@ from pathlib import Path
 
 from PIL import Image
 
-from avogen.shape.cutout import ShapeError, check_cutout, cutout
+from avogen.shape.cutout import (
+    MAX_IMAGES, ShapeError, background_remover, check_cutout, cutout, numbered,
+)
 from avogen.shape.setup import MARKER, MODELS, MODELS_DIR, TRIPOSG_DIR
 
 _SETUP = "Bitte einmal ausführen: mise run setup-ai"
@@ -36,6 +38,10 @@ def _check_environment() -> None:
 
 
 def _run(folder: Path, report) -> None:
+    numbers = [n for n in range(1, MAX_IMAGES + 1) if (folder / numbered("input.png", n)).is_file()]
+    if len(numbers) > 1:
+        _run_several(folder, numbers, report)
+        return
     report(step="Bild freistellen")
     _check_environment()
     with Image.open(folder / "input.png") as picture:
@@ -48,6 +54,35 @@ def _run(folder: Path, report) -> None:
 
     # the cutout has a usable alpha channel, so it is not cut out a second time
     image_to_mesh(folder / "cutout.png", folder / "mesh.glb")
+
+
+def _run_several(folder: Path, numbers: list[int], report) -> None:
+    """All cutouts first, then all shapes, so that each model is loaded once. An image that
+    fails has no file afterwards, which tells the app."""
+    report(step=f"Bild 1 von {len(numbers)} freistellen")
+    _check_environment()
+    remove = background_remover()
+    cut, failure = [], None
+    for k, n in enumerate(numbers, 1):
+        report(step=f"Bild {k} von {len(numbers)} freistellen")
+        try:
+            with Image.open(folder / numbered("input.png", n)) as picture:
+                rgba = cutout(picture, remove)
+            check_cutout(rgba)
+            rgba.save(folder / numbered("cutout.png", n))
+            cut.append(n)
+        except Exception as error:
+            traceback.print_exc()
+            failure = error
+    remove = None  # BiRefNet leaves the GPU before TripoSG is loaded
+    if not cut:
+        raise failure
+
+    from avogen.shape.triposg import cutouts_to_meshes
+
+    cutouts_to_meshes(
+        [(folder / numbered("cutout.png", n), folder / numbered("mesh.glb", n)) for n in cut],
+        lambda k: report(step=f"3D-Form {k} von {len(cut)} erzeugen"))
 
 
 def main(argv: list[str]) -> int:
