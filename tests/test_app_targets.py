@@ -1,5 +1,6 @@
 """Target values in the job system, the API and the command line."""
 
+import math
 import threading
 
 import pytest
@@ -75,7 +76,10 @@ def test_targets_give_checks_and_the_final_size(make, calls):
     flipped = build(api, job, flip_front=True, interior={},
                     targets={"min_speed": speed, "min_slots": 40})
     assert length(flipped) == pytest.approx(length(ship))
-    centre = lambda blocks: sum(b["lower"][2] + b["upper"][2] for b in blocks) / len(blocks)
+    size = lambda b: math.prod(u - l for l, u in zip(b["lower"], b["upper"]))
+    # by volume: crumbs that fill gaps say nothing about where the engines are
+    centre = lambda blocks: (sum((b["lower"][2] + b["upper"][2]) * size(b) for b in blocks)
+                             / sum(map(size, blocks)))
     engines = [b for b in flipped["blocks"] if b["type"] == ENGINE]
     assert centre(engines) < centre(flipped["blocks"])
 
