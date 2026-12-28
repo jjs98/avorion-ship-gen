@@ -16,8 +16,8 @@ from avogen.shipfile import Ship
 
 # slots a player can use with the building knowledge of each material (buildingknowledgeutility.lua)
 KNOWLEDGE = (4, 5, 6, 8, 10, 12, 15)
-# hangar space of one small fighter: an assumption, not measured in the game
-FIGHTER_SPACE = 15.0
+# hangar space of the smallest fighter (measured in the game: diameter cubed)
+FIGHTER_SPACE = float(min(f["volume"] for f in load_data()["round_3"]["fighter_volume"]))
 # rad/s about the slowest of the three axes
 AGILITY = {"low": 0.2, "medium": 0.5, "high": 1.0}
 AGILITY_WORDS = {"low": "träge", "medium": "mittel", "high": "wendig"}
@@ -27,6 +27,8 @@ MAX_LENGTH, MIN_SCALE = 1000.0, 0.1
 # what the search aims for above a minimum and below a limit, as the estimate is not exact
 _ABOVE = {"slots": 1.03, "fighters": 1.04, "torpedoes": 1.04, "speed": 1.005}
 _BELOW = 0.98
+# growth from which a note names the target that asks for it
+_MUCH_LONGER = 5
 # in this order: a later one never costs an earlier one
 _ORDER = ("slots", "fighters", "torpedoes", "speed", "agility")
 _FIELDS = {
@@ -206,6 +208,7 @@ class _Search:
         self.builds: list[_Build] = []
         self._estimates: dict = {}
         self.tried: set[str] = set()  # adjustments of the components
+        self.unreachable: dict[str, str] = {}  # reason of goals that no size gives
 
     def build(self, scale: float, options: InteriorOptions) -> _Build:
         result = build_interior(_scaled(self.ship, scale), options)
@@ -217,6 +220,31 @@ class _Search:
         if key not in self._estimates:
             self._estimates[key] = ship_values(_scaled(source.result.ship, scale / source.scale))
         return self._estimates[key]
+
+    def drop_unreachable(self, source: _Build) -> None:
+        """A goal that even the largest size misses must not make the ship grow."""
+        if not source.result.placed:
+            return
+        for name in [n for n in self.goals if n != "agility"]:
+            values = self.estimate(source, self.largest)
+            if self.ratio(name, values) >= 1 or name in _PARTS and not self.ratio(name, values):
+                continue  # reachable, or the part is not in the ship yet
+            highest = _reached(name, self.goals[name], values, self.options.material)
+            if highest >= 100:  # two leading digits are as exact as this is
+                highest = round(highest, 1 - int(math.log10(highest)))
+            unit = {"speed": " m/s", "torpedoes": " Lagerraum"}.get(name, "")
+            self.unreachable[name] = (
+                f"{_FIELDS[name][1]}: höchstens etwa {highest:.0f}{unit} bei Länge "
+                f"{_length(self.ship) * self.largest:.0f}.")
+            del self.goals[name]
+
+    def cause(self, build: _Build) -> str | None:
+        """The goal that asks for the largest ship."""
+        needed = {}
+        for name in (n for n in self.goals if n != "agility"):
+            met = lambda s: self.ratio(name, self.estimate(build, s), above=True) >= 1
+            needed[name] = 1.0 if met(1.0) else self.boundary(met, 1.0, self.largest)
+        return max(needed, key=needed.get, default=None)
 
     def fits(self, values, below: float = 1.0) -> bool:
         return all(_reached(n, w, values, self.options.material) <= w * below
@@ -309,6 +337,7 @@ class _Search:
             options = replace(options, select={**options.select, **switched})
         self.build(1.0, options)
         while len(self.builds) < MAX_BUILDS:
+            self.drop_unreachable(self.best())
             source = self.best()
             # the last attempt keeps further away from a limit that was not kept yet
             last = len(self.builds) == MAX_BUILDS - 1
@@ -334,12 +363,15 @@ class _Search:
                 break
             self.tried |= set(changes)
             self.build(scale, options)
+        self.drop_unreachable(self.best())
         return self.best()
 
     def reason(self, name: str, build: _Build) -> str:
         label = _FIELDS[name][1]
         if name in self.blocked:
             return self.blocked[name]
+        if name in self.unreachable:
+            return self.unreachable[name]
         if name in self.limits:
             return f"{label}: auch die kleinste mögliche Größe dieser Hülle liegt darüber."
         if self.options.enabled and not build.result.placed and name != "slots":
@@ -359,8 +391,6 @@ class _Search:
         if name in _PARTS and not _reached(name, self.goals[name], build.result.values, 0):
             part = "einen nutzbaren Hangar" if name == "fighters" else "nutzbare Torpedoräume"
             return f"{label}: in dieser Form ist kein Platz für {part}."
-        if build.scale >= self.largest * 0.99:
-            return f"{label}: auch bei der größten Länge von {MAX_LENGTH:g} nicht erreichbar."
         return f"{label}: beim Bauen knapp verfehlt."
 
 
@@ -399,7 +429,12 @@ def build_with_targets(ship: Ship, options: InteriorOptions, targets: Targets) -
             name, value, reached, met, None if met else search.reason(name, build)))
 
     notes = []
-    if abs(scale - 1) > 0.005:
+    cause = search.cause(build) if scale > _MUCH_LONGER else None
+    if cause:
+        notes.append(
+            f"Die Vorgabe {_FIELDS[cause][1]} macht das Schiff mehr als {_MUCH_LONGER}-mal so "
+            f"lang: {_length(result.ship):.0f} statt {_length(ship):.0f}.")
+    elif abs(scale - 1) > 0.005:
         notes.append(
             f"Die Länge ändert sich durch die Zielvorgaben von {_length(ship):.0f} auf "
             f"{_length(result.ship):.0f}.")
@@ -409,7 +444,8 @@ def build_with_targets(ship: Ship, options: InteriorOptions, targets: Targets) -
            for n in ("Engine", "Gyro", "Thruster")):
         notes.append("Für Tempo oder Wendigkeit sind mehr Antriebsteile eingebaut.")
     if wanted.get("fighters"):
+        largest = max(f["volume"] for f in load_data()["round_3"]["fighter_volume"])
         notes.append(
-            f"Fighter-Slots sind geschätzt: ein kleiner Jäger zählt {FIGHTER_SPACE:g} Hangarraum "
-            "(nicht im Spiel gemessen).")
+            f"Fighter-Slots zählen kleine Jäger mit {FIGHTER_SPACE:g} Hangarraum, große brauchen "
+            f"bis zu {largest:g}.")
     return TargetResult(result, scale, checks, notes, len(search.builds))

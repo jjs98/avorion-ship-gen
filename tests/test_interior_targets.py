@@ -104,6 +104,29 @@ def test_slots_can_be_met_by_growing():
     assert result.scale > 1
 
 
+def test_a_speed_no_size_gives_does_not_grow_the_ship():
+    result = aimed(min_speed=5000)
+    found = check(result, "speed")
+    assert result.scale == 1 and result.builds == 1 and not found.met
+    assert "höchstens etwa" in found.reason and "m/s bei Länge 1000" in found.reason
+    assert result.result.ship.blocks == plain().ship.blocks
+
+
+def test_the_other_targets_size_the_ship_beside_an_unreachable_one():
+    alone = aimed(material=6, min_slots=9)
+    both = aimed(material=6, min_slots=9, min_speed=5000)
+    assert both.scale == alone.scale and check(both, "slots").met
+    assert not check(both, "speed").met and "höchstens etwa" in check(both, "speed").reason
+
+
+def test_much_longer_ships_name_the_target_that_asks_for_it():
+    result = aimed(min_speed=1100, min_slots=2)
+    assert check(result, "speed").met and result.scale > 5
+    note = next(n for n in result.notes if "5-mal" in n)
+    assert "Tempo" in note and f"{length(HULL):.0f}" in note
+    assert f"{length(result.result.ship):.0f}" in note
+
+
 def test_the_cost_limit_wins_over_slots():
     limit = plain(material=6).values.money
     result = aimed(material=6, max_credits=limit, min_slots=12)
@@ -179,7 +202,8 @@ def test_fighters_get_a_hangar():
     found = check(result, "fighters")
     assert found.met and found.reached >= 12
     assert result.result.values.hangar >= 12 * FIGHTER_SPACE
-    assert any("Jäger" in note for note in result.notes)
+    assert FIGHTER_SPACE == 1
+    assert any("kleine Jäger" in note and "bis zu 8" in note for note in result.notes)
 
 
 def test_a_material_without_hangars_has_no_fighters():
