@@ -7,6 +7,8 @@ from scipy import ndimage
 
 # coordinates closer than this are the same face
 _SAME = 1e-4
+# at least this many cells across every axis
+_ACROSS = 24
 
 
 class Grid:
@@ -15,10 +17,13 @@ class Grid:
     def __init__(self, blocks: list, step: float):
         self.lines = []
         for axis in range(3):
+            # a flat ship needs finer cells across, or its layers come in coarse steps
+            extent = max(b.upper[axis] for b in blocks) - min(b.lower[axis] for b in blocks)
+            own = min(step, extent / _ACROSS)
             values = [v for b in blocks for v in (b.lower[axis], b.upper[axis])]
             if axis == 0:
                 values += [-v for v in values] + [0.0]
-            self.lines.append(_lines(values, step, mirrored=axis == 0))
+            self.lines.append(_lines(values, own, mirrored=axis == 0))
         self.widths = [np.diff(line) for line in self.lines]
         self.shape = tuple(len(w) for w in self.widths)
 
@@ -134,29 +139,55 @@ def grow(grid: Grid, free: np.ndarray, seed: tuple, target: float) -> tuple | No
     return tuple(lower), tuple(upper)
 
 
-def largest_boxes(volumes: np.ndarray, mask: np.ndarray, count: int, least: float) -> list:
-    """Up to `count` disjoint large boxes (lower, upper) of set cells, the largest first."""
+def decompose(volumes: np.ndarray, mask: np.ndarray) -> list:
+    """Cover the set cells with boxes (lower, upper), growing large ones from deep inside first."""
     free = mask.copy()
+    depth = ndimage.distance_transform_cdt(np.pad(mask, 1), "chessboard")[1:-1, 1:-1, 1:-1]
+    cells = np.argwhere(mask)
+    cells = cells[np.argsort(-depth[mask], kind="stable")]
     boxes = []
-    while len(boxes) < count and free.any():
-        depth = ndimage.distance_transform_cdt(np.pad(free, 1), "chessboard")[1:-1, 1:-1, 1:-1]
-        cells = np.argwhere(free)
-        cells = cells[np.argsort(-depth[free], kind="stable")]
-        seeds = []
-        for cell in cells[:: max(len(cells) // 600, 1)]:
-            if all(np.abs(cell - other).max() > 5 for other in seeds):
-                seeds.append(cell)
-                if len(seeds) == 24:
-                    break
-        volume, box = max(
-            (float(volumes[_slices(box)].sum()), box)
-            for seed in seeds for way in ((0, 2, 1), (2, 0, 1), (1, 2, 0))
-            for box in [_extend(tuple(seed.tolist()), free, way)])
-        if volume < least:
-            break
+    for seed in map(tuple, cells.tolist()):
+        if not free[seed]:
+            continue
+        box = max(
+            (_extend(seed, free, way) for way in ((0, 2, 1), (2, 0, 1), (1, 2, 0))),
+            key=lambda b: volumes[_slices(b)].sum())
         free[_slices(box)] = False
         boxes.append(box)
     return boxes
+
+
+def split_zone(volumes: np.ndarray, zone: np.ndarray, box: tuple, least: float) -> list:
+    """Cut a box into (box, in zone) parts. A part counts as in the zone only if all of it is;
+    parts below the volume `least` are not cut further."""
+    cells = zone[_slices(box)]
+    if cells.all() or not cells.any():
+        return [(box, bool(cells.flat[0]))]
+    if volumes[_slices(box)].sum() < least:
+        return [(box, False)]
+    lower, upper = box
+    best = None  # (volume of the pure slab, axis, cut)
+    for axis in range(3):
+        rest = tuple(a for a in range(3) if a != axis)
+        full, none = cells.all(rest), ~cells.any(rest)
+        for pure in (full, none):
+            for backwards in (False, True):
+                line = pure[::-1] if backwards else pure
+                run = len(line) if line.all() else int(line.argmin())
+                if run:
+                    cut = upper[axis] - run if backwards else lower[axis] + run
+                    low, up = list(lower), list(upper)
+                    (low if backwards else up)[axis] = cut
+                    volume = volumes[_slices((low, up))].sum()
+                    if best is None or volume > best[0]:
+                        best = volume, axis, cut
+    if best is None:  # no pure layer at any end: halve the longest side
+        axis = int(np.argmax([upper[a] - lower[a] for a in range(3)]))
+        best = 0, axis, (lower[axis] + upper[axis]) // 2
+    _, axis, cut = best
+    first = lower, (*upper[:axis], cut, *upper[axis + 1:])
+    second = (*lower[:axis], cut, *lower[axis + 1:]), upper
+    return split_zone(volumes, zone, first, least) + split_zone(volumes, zone, second, least)
 
 
 def subtract(box: tuple, cutters: list) -> list:

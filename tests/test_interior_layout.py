@@ -152,12 +152,77 @@ def test_a_symmetric_hull_gets_a_symmetric_interior():
     assert sorted(key(b, 1) for b in blocks) == sorted(key(b, -1) for b in blocks)
 
 
-def test_four_armour_levels_give_more_and_more_armour():
-    shares = [
-        volume([b for b in built(armor=level).ship.blocks if b.type in ARMOR_TYPES])
-        for level in ("none", "low", "medium", "high")
-    ]
-    assert shares[0] == 0 and shares == sorted(shares) and len(set(shares)) == 4
+LEVELS = ("none", "low", "medium", "high")
+# a thick box with a flat stern, and a flat one
+BLOCK = ship_of(box((-5, -4, -12), (5, 4, 0)), box((-5, -4, 0), (5, 4, 12), RED))
+FLAT = ship_of(box((-6, -1, -14), (6, 1, 14)))
+
+
+def armour_volume(ship):
+    return volume([b for b in ship.blocks if b.type in ARMOR_TYPES])
+
+
+@pytest.mark.parametrize("ship", [SHIP, BLOCK, FLAT], ids=["ship", "block", "flat"])
+def test_armour_levels_add_armour_and_leave_room(ship):
+    results = [build_interior(ship, InteriorOptions(armor=level)) for level in LEVELS]
+    armour = [armour_volume(r.ship) for r in results]
+    assert armour[0] == 0
+    assert armour[2] > 1.15 * armour[1] > 0 and armour[3] > 1.15 * armour[2]
+    for result, share in zip(results[1:], (0.75, 0.6, 0.45)):
+        assert result.interior >= share * results[0].interior
+
+
+@pytest.mark.parametrize("level", LEVELS[1:])
+def test_only_the_outer_layer_is_armour(level):
+    ship = build_interior(BLOCK, InteriorOptions(armor=level)).ship
+    reach = {"low": 0.007, "medium": 0.015, "high": 0.03}[level] * 24 + 0.35
+    for b in ship.blocks:
+        if b.type in ARMOR_TYPES:
+            # some point of every armour block is that close to the outside
+            assert min(*(b.lower[a] - low for a, low in enumerate((-5, -4, -12))),
+                       *(high - b.upper[a] for a, high in enumerate((5, 4, 12)))) <= reach, b
+
+
+@pytest.mark.parametrize("ship_class", list(CLASSES))
+@pytest.mark.parametrize("ship", [SHIP, BLOCK], ids=["ship", "block"])
+def test_the_interior_is_filled_with_components(ship, ship_class):
+    result = build_interior(ship, InteriorOptions(ship_class=ship_class))
+    assert result.filled >= 0.85
+    assert check_ship(result.ship) == []
+
+
+@pytest.mark.parametrize("ship_class", list(CLASSES))
+def test_engines_fill_a_quarter_of_the_stern(ship_class):
+    result = build_interior(BLOCK, InteriorOptions(ship_class=ship_class))
+    shown = sum(b.size[0] * b.size[1] for b in result.ship.blocks if b.type == 3 and b.lower[2] == -12)
+    assert shown >= 0.25 * 10 * 8
+    assert result.stern == pytest.approx(shown / 80, abs=0.01)
+
+
+def test_turret_bases_sit_flush_on_top_and_below_in_pairs():
+    result = build_interior(BLOCK, InteriorOptions(extras=frozenset({"TurretBase"})))
+    bases = [b for b in result.ship.blocks if b.type == 20]
+    top = [b for b in bases if b.upper[1] == 4]
+    below = [b for b in bases if b.lower[1] == -4]
+    assert top and below and len(top) + len(below) == len(bases)
+    for side in (top, below):
+        assert sorted((b.lower[0], b.lower[2]) for b in side) == sorted((-b.upper[0], b.lower[2]) for b in side)
+    assert check_ship(result.ship) == []
+
+
+@pytest.mark.parametrize("ship", [BLOCK, FLAT, ship_of(box((-1, -1, -3), (1, 1, 3)))], ids=["block", "flat", "small"])
+def test_torpedoes_and_hangar_hold_something_or_are_left_out(ship):
+    options = InteriorOptions(material=3, select={"Hangar": True, "Torpedoes": True})
+    result = build_interior(ship, options)
+    for names, types, value in (
+            (("TorpedoStorage", "TorpedoLauncher"), (18, 19), result.values.torpedoes),
+            (("Hangar",), (10,), result.values.hangar)):
+        if value >= 1:
+            assert any(b.type in types for b in result.ship.blocks)
+        else:
+            assert not any(b.type in types for b in result.ship.blocks)
+            assert not any(n in result.placed for n in names)
+            assert any(("Torpedo" if 19 in types else "Hangar") in note for note in result.notes)
 
 
 @pytest.mark.parametrize("ship_class", list(CLASSES))
@@ -176,19 +241,25 @@ def test_freighter_and_miner_carry_cargo():
     assert miner.placed["CargoBay"] >= 0.2 * sum(miner.placed.values())
 
 
-def test_unbuildable_choices_take_the_next_material_with_a_note():
+def test_unbuildable_blocks_take_the_next_lower_material():
+    result = built("warship")
+    assert {b.material for b in result.ship.blocks if b.type == 15} == {0}
+    assert any("Trägheitsdämpfer" in note and "Eisen" in note for note in result.notes)
+
+
+def test_without_a_lower_material_the_higher_one_is_named():
     assert "ShieldGenerator" not in built("warship").placed
     options = InteriorOptions(ship_class="warship", material=1, select={"ShieldGenerator": True})
     result = build_interior(SHIP, options)
-    shields = [b for b in result.ship.blocks if b.type == 50]
-    assert shields and {b.material for b in shields} == {2}
-    assert any("Schild" in note and "Naonit" in note for note in result.notes)
+    assert {b.material for b in result.ship.blocks if b.type == 50} == {2}
+    assert any("Schild" in n and "Naonit" in n and "freigeschaltet" in n for n in result.notes)
 
 
-def test_armour_material_that_exists():
-    result = built("warship", material=4)
-    assert {b.material for b in result.ship.blocks if b.type in ARMOR_TYPES} == {5}
-    assert any("Panzerung" in note and "Ogonit" in note for note in result.notes)
+@pytest.mark.parametrize("material, armour, name", [(2, 1, "Titan"), (4, 3, "Trinium"), (6, 5, "Ogonit")])
+def test_armour_material_that_exists(material, armour, name):
+    result = built("warship", material=material)
+    assert {b.material for b in result.ship.blocks if b.type in ARMOR_TYPES} == {armour}
+    assert any("Panzerung" in note and name in note for note in result.notes)
 
 
 def test_colours_are_brightened_without_hue_shift():

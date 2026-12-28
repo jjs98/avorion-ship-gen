@@ -8,7 +8,9 @@ from avogen.interior.values import load_data
 Amount = Literal["less", "normal", "more"]
 AMOUNTS = {"less": 0.5, "normal": 1.0, "more": 1.8}
 # armour thickness as a share of the ship's length
-ARMOR = {"none": 0.0, "low": 0.015, "medium": 0.03, "high": 0.05}
+ARMOR = {"none": 0.0, "low": 0.007, "medium": 0.015, "high": 0.03}
+# share of the interior without armour that stays; a flat ship gets a thinner layer
+ROOM = {"none": 1.0, "low": 0.75, "medium": 0.6, "high": 0.45}
 MATERIALS = ("Eisen", "Titan", "Naonit", "Trinium", "Xanion", "Ogonit", "Avorion")
 ALWAYS = ("Engine", "Generator", "Quarters", "Thruster", "Gyro", "EnergyContainer", "InertiaDampener")
 # "Torpedoes" are storage and launcher together

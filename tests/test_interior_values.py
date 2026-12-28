@@ -111,3 +111,8 @@ def test_ships_beyond_the_measured_size_are_marked():
 def test_predict_ship_takes_every_hull_block():
     specs = [["Hull", 1, [0, 0, 0], [4, 4, 4]], ["EdgeHull", 1, [4, 0, 0], [4, 4, 4]]]
     assert components.predict_ship(specs, DATA)["mass"] == pytest.approx(64 * 1.5 * 30, rel=1e-3)
+
+
+def test_answered_questions_are_no_longer_unknown():
+    questions = " ".join(u["what"] for u in DATA["unknown"])
+    assert "Energy shortage" not in questions and "Integrity field" not in questions

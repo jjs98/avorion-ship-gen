@@ -5,6 +5,7 @@ merged again into armour (outer layer) and hull. Wedges and glowing blocks keep 
 With a symmetric hull the interior is planned on the right half and mirrored.
 """
 
+import heapq
 from collections import Counter
 from dataclasses import dataclass, field, replace
 
@@ -14,13 +15,14 @@ from scipy import ndimage
 from avogen.blockshapes import block_vertices, shape_of
 from avogen.build.hull import MAX_BLOCKS, MAX_COLORS, BuildError, link
 from avogen.interior.grid import (
-    Grid, eroded, grow, join, largest_boxes, subtract, thickness,
+    Grid, decompose, eroded, grow, join, split_zone, subtract, thickness,
 )
 from avogen.interior.options import (
-    ALWAYS, AMOUNTS, ARMOR, CLASSES, EXTRAS, LABELS, MATERIALS, OPTIONAL, InteriorOptions,
-    buildable,
+    ALWAYS, AMOUNTS, ARMOR, CLASSES, EXTRAS, LABELS, MATERIALS, OPTIONAL, ROOM, InteriorOptions,
 )
-from avogen.interior.values import Values, load_data, ship_values, usable_material
+from avogen.interior.values import (
+    Values, load_data, ship_values, usable_material,
+)
 from avogen.shipfile import Block, Ship
 
 ARMOR_TYPE = 8
@@ -29,16 +31,23 @@ ARMOR_OF = {100: 104, 101: 105, 102: 106, 103: 107, 108: 110, 109: 111, 112: 113
 GLOW_IDS = range(150, 158)
 BRIGHTNESS = {0: 1.12, 1: 1.12, 2: 1.08}
 # as shares of the ship's length: the thinnest outer layer and the widest grid cell
-_SKIN, _CELL = 0.0075, 0.011
+_SKIN, _CELL = 0.0075, 0.0065
 # share of the usable volume that has its mirror image, from which the interior is mirrored
 _SYMMETRIC = 0.6
 # share of the interior that the class fills
-_FILL = 0.92
+_FILL = 0.95
 _ROUNDS = 7
 # storage loses a fixed margin on every edge: smaller blocks hold next to nothing
 _LEAST_EDGE = {"CargoBay": 0.65, "Hangar": 0.8, "TorpedoStorage": 0.4}
-# large boxes that make up the space behind the armour (per half): fewer give fewer blocks
-_CORE_BOXES = (48, 24, 10, 4)
+# if the ship has too many blocks: (smallest gap filled, smallest armour part cut off),
+# as edges of a cube in units of the thinnest layer
+_COARSENESS = ((1.6, 3.0), (2.5, 5.0), (4.0, 100.0))
+# what the second round may put into gaps
+_FILLERS = (
+    "Engine", "Thruster", "Gyro", "Generator", "EnergyContainer", "Quarters", "InertiaDampener",
+    "CargoBay", "ShieldGenerator", "ComputerCore", "HyperspaceCore", "TorpedoStorage",
+)
+_GYRO_AXES = ((1, 3), (3, 5), (5, 1))
 
 
 @dataclass
@@ -47,6 +56,9 @@ class InteriorResult:
     values: Values
     placed: dict[str, float] = field(default_factory=dict)  # volume per component
     notes: list[str] = field(default_factory=list)
+    interior: float = 0.0  # volume behind the armour that components can take
+    filled: float = 0.0  # share of the interior that is components
+    stern: float = 0.0  # share of the ship seen from behind that is engine
 
 
 def brighten(color: str, material: int) -> str:
@@ -72,7 +84,8 @@ class _Cube:
 class _Hull:
     """The hull as cells, and where functional blocks may go."""
 
-    def __init__(self, ship: Ship, armor: float):
+    def __init__(self, ship: Ship, level: str):
+        armor = ARMOR[level]
         lower = np.min([b.lower for b in ship.blocks], 0)
         upper = np.max([b.upper for b in ship.blocks], 0)
         self.length = float(upper[2] - lower[2])
@@ -92,54 +105,53 @@ class _Hull:
                 self.full[region] = True
                 self.color[region] = self.colors.index(block.color)
 
-        # armour is measured from the outside; wedges are part of it. A thin layer of plain
-        # boxes stays between a functional block and the empty half of a wedge.
-        thick = thickness(self.grid, self.occupied)
-        wanted = np.maximum(self.skin, np.minimum(armor * self.length, thick / 3))
-        # a few levels of depth are enough
-        levels = np.linspace(self.skin, max(wanted.max(initial=self.skin), self.skin), 6)
-        level = np.clip(np.searchsorted(levels, wanted + 1e-9) - 1, 0, len(levels) - 1)
-        covered = eroded(self.grid, self.full, self.skin)
-        self.inner = np.zeros(self.grid.shape, bool)
-        for i in np.unique(level[covered]):
-            self.inner |= (level == i) & eroded(self.grid, self.occupied, float(levels[i]))
-        self.inner &= covered
-
         self.volumes = self.grid.volumes()
-        both = self.inner & self.inner[::-1]
-        total = self.volumes[self.inner].sum()
-        self.symmetric = bool(total) and self.volumes[both].sum() >= _SYMMETRIC * total
         self.armored = armor > 0
+        covered = eroded(self.grid, self.full, self.skin)
+        both = covered & covered[::-1]
+        total = self.volumes[covered].sum()
+        self.symmetric = bool(total) and self.volumes[both].sum() >= _SYMMETRIC * total
+        usable = both if self.symmetric else covered
+
+        # armour is measured from the outside, wedges are part of it. What lies deeper is
+        # never armour; a flat ship gets a thinner layer so that room stays inside.
+        deep = self.full.copy()
+        if self.armored:
+            thick = thickness(self.grid, self.occupied)
+            room = ROOM[level] * self.volumes[usable].sum()
+            low, high = 0.0, 1.0
+            for attempt in range(7):
+                factor = 1.0 if not attempt else (low + high) / 2
+                found = self._deep(thick, factor * armor * self.length)
+                if self.volumes[found & usable].sum() >= room:
+                    deep, low = found, factor
+                    if not attempt:
+                        break
+                else:
+                    high = factor
+            if low == 0.0:
+                deep = self._deep(thick, high * armor * self.length)
+        self.armour = self.full & ~deep
+        self.inner_usable = usable & deep
+        self.interior = float(self.volumes[self.inner_usable].sum())
         self._exposed = {}
 
-    def plan(self, boxes: int) -> None:
-        """The space for functional blocks. Behind armour it is made of a few large boxes,
-        which keeps the armour in large blocks too."""
-        usable = self.inner & self.inner[::-1] if self.symmetric else self.inner
-        self.core = []
-        if self.armored:
-            count = self.grid.shape[0]
-            half = count // 2 if self.symmetric else 0
-            usable = np.zeros(self.grid.shape, bool)
-            mask = self.inner & self.inner[::-1] if self.symmetric else self.inner
-            for lower, upper in largest_boxes(
-                    self.volumes[half:], mask[half:], boxes, (2.5 * self.skin) ** 3):
-                low, high = (lower[0] + half, *lower[1:]), (upper[0] + half, *upper[1:])
-                found = [(low, high)]
-                if self.symmetric:
-                    other = (count - high[0], *lower[1:]), (count - low[0], *upper[1:])
-                    found = [(other[0], high)] if lower[0] == 0 else [(low, high), other]
-                for box in found:
-                    usable[_slices(box)] = True
-                    self.core.append(box)
-        self.inner_usable = usable
-        self.interior = float(self.volumes[usable].sum())
+    def _deep(self, thick: np.ndarray, depth: float) -> np.ndarray:
+        """Plain cells deeper below the surface than the armour, at most a third of the local
+        thickness."""
+        wanted = np.minimum(depth, thick / 3)
+        levels = np.linspace(depth / 6, depth, 6)
+        level = np.clip(np.searchsorted(levels, wanted + 1e-9) - 1, 0, len(levels) - 1)
+        deep = np.zeros(self.grid.shape, bool)
+        for i in np.unique(level[self.full]):
+            deep |= (level == i) & eroded(self.grid, self.occupied, float(levels[i]))
+        return deep & self.full
 
-    def exposed(self, axis: int, direction: int) -> tuple:
+    def exposed(self, axis: int, direction: int, rim: float = 1.0) -> tuple:
         """(cells that may get a block with a free face in this direction, per column the
         index of the last occupied cell)."""
-        if (axis, direction) not in self._exposed:
-            usable = eroded(self.grid, self.full, self.skin, (axis, direction))
+        if (axis, direction, rim) not in self._exposed:
+            usable = eroded(self.grid, self.full, rim * self.skin, (axis, direction))
             if self.symmetric and axis != 0:
                 usable &= usable[::-1]
             occupied = np.moveaxis(self.occupied, axis, 2)
@@ -148,8 +160,8 @@ class _Hull:
             else:
                 end = occupied.shape[2] - 1 - occupied[:, :, ::-1].argmax(2)
             end = np.where(occupied.any(2), end, -1)
-            self._exposed[axis, direction] = usable, end
-        return self._exposed[axis, direction]
+            self._exposed[axis, direction, rim] = usable, end
+        return self._exposed[axis, direction, rim]
 
 
 class _Packing:
@@ -229,11 +241,9 @@ class _Packing:
             chosen = np.flatnonzero(depth >= least)
             chosen = chosen[np.argsort(score[chosen], kind="stable")]
             seeds = []
-            for i in chosen:
-                if all(np.abs(cells[i] - cells[j]).max() > 6 for j in seeds):
-                    seeds.append(i)
-                if len(seeds) == 6:
-                    break
+            while len(chosen) and len(seeds) < 6:
+                seeds.append(chosen[0])
+                chosen = chosen[np.abs(cells[chosen] - cells[chosen[0]]).max(1) > 6]
             for i in seeds:
                 seed = tuple(int(v) for v in cells[i])
                 box = grow(_Half(self.grid, self.half), free, seed, target)
@@ -268,13 +278,11 @@ class _Packing:
             return -w + 0.3 * np.abs(u)
         return u**2 + v**2 + w**2
 
-    def exposed(self, name: str, target: float, axis: int, direction: int, depth: float,
-                **kind) -> float:
-        """Blocks with one face on the surface that looks in the direction; that face keeps
-        its colour."""
-        hull, grid = self.hull, self.grid
-        usable, end = hull.exposed(axis, direction)
-        others = [a for a in range(3) if a != axis]
+    def _faces(self, axis: int, direction: int, rim: float) -> tuple:
+        """Per column whether its outermost cell can get a block, its index and its colour;
+        None where only the left side would be served, which the mirror image does."""
+        hull = self.hull
+        usable, end = hull.exposed(axis, direction, rim)
         usable = np.moveaxis(usable, axis, 2)
         free = np.moveaxis(~self.taken, axis, 2)
         color = np.moveaxis(hull.color, axis, 2)
@@ -282,70 +290,188 @@ class _Packing:
         at = np.maximum(end, 0)
         face = np.where(end >= 0, usable[index[0], index[1], at] & free[index[0], index[1], at], False)
         paint = color[index[0], index[1], at]
-        mirrored = self.half and axis != 0
+        mirrored = bool(self.half) and axis != 0
         if mirrored:
             face &= (paint == paint[::-1]) & (end == end[::-1])
             face[:self.half] = False
-        elif self.half:  # sideways: the right side, the left one gets the mirror image
-            if direction < 0:
-                return 0.0
-        widths = [grid.widths[a] for a in others]
-        smallest = 1.6 * hull.skin
-        placed, spent = 0.0, np.zeros(end.shape, bool)
-        while placed < 0.92 * target:
-            open_face = face & ~spent
-            if not open_face.any():
-                break
-            best = None
-            keys = {(int(end[i, j]), int(paint[i, j])) for i, j in zip(*np.nonzero(open_face))}
-            for level, shade in sorted(keys):
-                mask = open_face & (end == level) & (paint == shade)
+        elif self.half and direction < 0:
+            return None
+        return face, end, paint, usable, mirrored
+
+    def _patches(self, face, end, paint, mirrored: bool, axis: int, smallest: float):
+        """Rectangles of one plane and one colour: (area, level, colour, lower, upper), the
+        largest of each plane and colour first."""
+        widths = [self.grid.widths[a] for a in range(3) if a != axis]
+        keys = {(int(end[i, j]), int(paint[i, j])) for i, j in zip(*np.nonzero(face))}
+        for level, shade in sorted(keys):
+            mask = face & (end == level) & (paint == shade)
+            while mask.any():
                 lower, upper = _rectangle(mask, *widths)
                 if lower is None:
-                    continue
+                    break
                 size = [float(widths[k][lower[k]:upper[k]].sum()) for k in (0, 1)]
                 across = size[0] * (2 if mirrored and lower[0] == self.half else 1)
-                if min(across, size[1]) >= smallest and (best is None or size[0] * size[1] > best[0]):
-                    best = size[0] * size[1], level, shade, lower, upper
-            if best is None:
-                break
-            area, level, shade, lower, upper = best
-            share = max(target - placed, 0) / (2 if self.half else 1)
-            # no wider than needed to reach the depth that looks like an engine or a bay
-            while True:
-                wide = [float(widths[k][lower[k]:upper[k]].sum()) for k in (0, 1)]
-                k = int(np.argmax(wide))
-                if wide[0] * wide[1] * min(depth, wide[k]) <= 1.5 * share or wide[k] < 2 * smallest:
+                mask = mask.copy()
+                mask[lower[0]:upper[0], lower[1]:upper[1]] = False
+                if min(across, size[1]) >= smallest:
+                    yield size[0] * size[1], level, shade, lower, upper
+
+    def _extrude(self, name, axis, direction, usable, patch, wanted: float, shortest: float,
+                 kind: dict) -> float:
+        """A block behind the patch, about `wanted` deep; returns its volume."""
+        _, level, shade, lower, upper = patch
+        others = [a for a in range(3) if a != axis]
+        free = np.moveaxis(~self.taken, axis, 2)
+        region = (slice(lower[0], upper[0]), slice(lower[1], upper[1]))
+        layer, length = level, 0.0
+        while (0 <= layer < usable.shape[2] and length < wanted
+               and usable[region][..., layer].all() and free[region][..., layer].all()):
+            length += float(self.grid.widths[axis][layer])
+            layer -= direction
+        if length < shortest:
+            return 0.0
+        first, last = sorted((level, layer + direction))
+        low, high = [0] * 3, [0] * 3
+        for k, a in enumerate(others):
+            low[a], high[a] = lower[k], upper[k]
+        low[axis], high[axis] = first, last + 1
+        colour = self.hull.colors[shade] if shade >= 0 else None
+        if self.half:
+            return self._commit_exposed(name, (tuple(low), tuple(high)), axis, colour, kind)
+        return self._commit(name, (tuple(low), tuple(high)), color=colour, **kind)
+
+    def exposed(self, name: str, target: float, axis: int, direction: int, depth: float,
+                **kind) -> float:
+        """One bay with a face on the surface that looks in the direction; that face keeps its
+        colour."""
+        found = self._faces(axis, direction, 1.0)
+        if found is None:
+            return 0.0
+        face, end, paint, usable, mirrored = found
+        smallest = 1.6 * self.hull.skin
+        patches = list(self._patches(face, end, paint, mirrored, axis, smallest))
+        for patch in sorted(patches, reverse=True):
+            wanted = min(depth, max(target / (2 if self.half else 1) / patch[0], smallest))
+            placed = self._extrude(name, axis, direction, usable, patch, wanted, smallest, kind)
+            if placed:
+                return placed
+        return 0.0
+
+    def engines(self, target: float, depth: float) -> float:
+        """Engines on every plane and colour of the stern, side by side: as large a face as
+        the hull allows, as deep as the volume reaches."""
+        face, end, paint, usable, mirrored = self._faces(2, -1, 0.5)
+        smallest = 0.6 * self.hull.skin
+        patches = sorted(self._patches(face, end, paint, mirrored, 2, smallest), reverse=True)
+        total = sum(p[0] for p in patches) * (2 if self.half else 1)
+        if not total:
+            return 0.0
+        wanted = min(depth, max(target / total, smallest))
+        return sum(
+            self._extrude("Engine", 2, -1, usable, patch, wanted, smallest, {})
+            for patch in patches)
+
+    def turrets(self, edge: float, pairs: int) -> float:
+        """Small bases flush with the surface, on top and below, left and right."""
+        placed = 0.0
+        widths = [self.grid.widths[0], self.grid.widths[2]]
+        thin = 0.6 * self.hull.skin
+        for direction in (1, -1):
+            face, end, paint, usable, mirrored = self._faces(1, direction, 0.5)
+            face = face.copy()
+            if self.half:  # pairs: not on the middle line
+                face[:self.half + 1] = False
+            done = 0
+            for patch in sorted(self._patches(face, end, paint, mirrored, 1, 0.5 * edge), reverse=True):
+                _, level, shade, lower, upper = patch
+                # a square of about the wanted edge in the middle of the patch
+                low, up = list(lower), list(upper)
+                for k in (0, 1):
+                    while (up[k] - low[k] > 1
+                           and widths[k][low[k]:up[k]].sum() - widths[k][up[k] - 1] >= edge):
+                        up[k] -= 1
+                        if up[k] - low[k] > 1 and widths[k][low[k]:up[k]].sum() - widths[k][low[k]] >= edge:
+                            low[k] += 1
+                area = float(widths[0][low[0]:up[0]].sum() * widths[1][low[1]:up[1]].sum())
+                small = area, level, shade, tuple(low), tuple(up)
+                volume = self._extrude("TurretBase", 1, direction, usable, small, thin, 0.0, {})
+                placed += volume
+                done += bool(volume)
+                if done == pairs:
                     break
-                if k == 0 and mirrored:
-                    upper = (upper[0] - 1, upper[1])
-                else:
-                    upper = tuple(u - (a == k) for a, u in enumerate(upper))
-            area = float(np.prod([widths[k][lower[k]:upper[k]].sum() for k in (0, 1)]))
-            region = (slice(lower[0], upper[0]), slice(lower[1], upper[1]))
-            layer, step = level, -direction
-            length = 0.0
-            wanted = min(depth, max(share / area, smallest))
-            while (0 <= layer < usable.shape[2] and length < wanted
-                   and usable[region][..., layer].all() and free[region][..., layer].all()):
-                length += float(grid.widths[axis][layer])
-                layer += step
-            spent[region] = True
-            if length < smallest:
-                continue
-            first, last = sorted((level, layer - step))
-            low, high = [0] * 3, [0] * 3
-            for k, a in enumerate(others):
-                low[a], high[a] = lower[k], upper[k]
-            low[axis], high[axis] = first, last + 1
-            colour = hull.colors[shade] if shade >= 0 else None
-            if mirrored or (self.half and axis == 0):
-                placed += self._commit_exposed(name, (tuple(low), tuple(high)), axis, colour, kind)
-            else:
-                placed += self._commit(name, (tuple(low), tuple(high)), color=colour, **kind)
-            # the other cube may not be cut again
-            free = np.moveaxis(~self.taken, axis, 2)
         return placed
+
+    def capacity(self, name: str, material: int) -> float:
+        entry = load_data()["components"][name]
+        m = str(material)
+        total = 0.0
+        for cube in self.cubes:
+            if cube.name == name:
+                lower, upper = self.grid.bounds(cube.box)
+                edges = [b - a for a, b in zip(lower, upper)]
+                value = entry["k"][m] * np.prod([max(e - entry["t"][m], 0) for e in edges])
+                total += float(value)
+        return total
+
+    def remove(self, names: tuple) -> None:
+        for cube in [c for c in self.cubes if c.name in names]:
+            region = _slices(cube.box)
+            self.taken[region] = False
+            self.free[region] = self.hull.inner_usable[region]
+            self.cubes.remove(cube)
+
+    def fill(self, targets: dict, least: float) -> None:
+        """Smaller blocks into the gaps, each for the component that is shortest of its share."""
+        names = [n for n in _FILLERS if targets.get(n, 0) > 0]
+        have = {n: self.volume(n) for n in names}
+        axes = [sum(float(self.hull.volumes[_slices(c.box)].sum()) for c in self.cubes
+                    if c.name == "Gyro" and c.look // 2 == a) for a in range(3)]
+        start, half = self.half, self.half
+        volumes = self.hull.volumes[start:]
+        grid = self.grid
+        thin = 0.6 * self.hull.skin
+
+        def entry(box):
+            return -float(volumes[_slices(box)].sum()), box
+
+        queue = [entry(b) for b in decompose(volumes, self.free[start:])]
+        heapq.heapify(queue)
+        while queue:
+            volume, (lower, upper) = heapq.heappop(queue)
+            volume = -volume
+            size = [float(grid.lines[a][upper[a] + (start if a == 0 else 0)]
+                          - grid.lines[a][lower[a] + (start if a == 0 else 0)]) for a in range(3)]
+            if half and lower[0] == 0:
+                size[0] *= 2
+            if min(size) < thin or volume < least:
+                continue
+            eligible = [n for n in names if min(size) >= _LEAST_EDGE.get(n, 0)]
+            if not eligible:
+                continue
+            name = min(eligible, key=lambda n: (have[n] / targets[n], -targets[n]))
+            # a large gap is shared: cut off what is missing
+            need = max(targets[name] - have[name], 0.25 * targets[name]) / (2 if half else 1)
+            axis = int(np.argmax(size))
+            if have[name] < targets[name] and volume > 1.5 * need and upper[axis] - lower[axis] > 1:
+                widths = grid.widths[axis][(start if axis == 0 else 0):]
+                reach = np.cumsum(widths[lower[axis]:upper[axis]])
+                cut = lower[axis] + 1 + int(np.searchsorted(reach, reach[-1] * need / volume))
+                if cut < upper[axis]:
+                    first = lower, (*upper[:axis], cut, *upper[axis + 1:])
+                    second = (*lower[:axis], cut, *lower[axis + 1:]), upper
+                    if first[1][axis] - first[0][axis] and reach[cut - lower[axis] - 1] >= max(
+                            thin, _LEAST_EDGE.get(name, 0)):
+                        lower, upper = first
+                        heapq.heappush(queue, entry(second))
+            kind = {}
+            if name == "Gyro":
+                axis = int(np.argmin(axes))
+                kind = dict(zip(("look", "up"), _GYRO_AXES[axis]))
+            added = self._commit(
+                name, ((lower[0] + start, *lower[1:]), (upper[0] + start, *upper[1:])), **kind)
+            have[name] += added
+            if name == "Gyro":
+                axes[axis] += added
 
     def _commit_exposed(self, name, box, axis, colour, kind) -> float:
         if axis != 0:
@@ -421,14 +547,19 @@ def _wanted(options: InteriorOptions, notes: list) -> dict[str, float]:
 def _material(name: str, wanted: int, notes: list) -> int:
     material = usable_material(load_data()["components"][name]["materials"], wanted)
     if material != wanted:
-        note = (f"{LABELS[name]}: in {MATERIALS[wanted]} nicht baubar, "
-                f"verwendet wird {MATERIALS[material]}.")
+        if material < wanted:
+            note = (f"{LABELS[name]}: in {MATERIALS[wanted]} nicht baubar, "
+                    f"verwendet wird {MATERIALS[material]}.")
+        else:
+            note = (f"{LABELS[name]}: erst ab {MATERIALS[material]} baubar. Verwendet wird "
+                    f"{MATERIALS[material]}, das muss erst freigeschaltet sein.")
         if note not in notes:
             notes.append(note)
     return material
 
 
-def _pack(hull: _Hull, options: InteriorOptions, shares: dict, floors: dict) -> _Packing:
+def _pack(hull: _Hull, options: InteriorOptions, shares: dict, floors: dict, found: dict,
+          least: float) -> _Packing:
     packing = _Packing(hull)
     interior = hull.interior
     amount = lambda name: AMOUNTS[options.amounts.get(name, "normal")]
@@ -437,9 +568,9 @@ def _pack(hull: _Hull, options: InteriorOptions, shares: dict, floors: dict) -> 
         targets[name] = max(targets.get(name, 0), volume)
     length = hull.length
 
-    stern = lambda name, target: packing.exposed(
-        name, target, 2, -1, 0.12 * length, look=1, up=3)
-    placed = stern("Engine", targets["Engine"])
+    placed = packing.engines(targets["Engine"], 0.12 * length)
+    if "TurretBase" in options.extras:
+        packing.turrets(max(0.04 * length, 2 * hull.skin), max(1, round(2 * amount("TurretBase"))))
     if placed < 0.9 * targets["Engine"]:
         packing.place("Engine", targets["Engine"] - placed, "rear", 2)
     if "Torpedoes" in targets:
@@ -484,11 +615,26 @@ def _pack(hull: _Hull, options: InteriorOptions, shares: dict, floors: dict) -> 
             packing.place(name, target, where, count, **(kind[0] if kind else {}))
 
     for name in EXTRAS:
-        if name in options.extras:
+        if name in options.extras and name != "TurretBase":
             packing.place(name, _extra_size(name, interior) * amount(name), "front",
                           4 if name == "TurretBase" else 1)
     if "Torpedoes" in targets:
         packing.place("TorpedoStorage", 0.7 * targets["Torpedoes"], "centre", 2)
+
+    fillers = dict(targets)
+    if "Torpedoes" in targets:
+        fillers["TorpedoStorage"] = 0.7 * targets["Torpedoes"]
+    packing.fill(fillers, least)
+    # too small to hold anything: better without, and the room goes to the others
+    hollow = []
+    if "Torpedoes" in targets and packing.capacity("TorpedoStorage", found["TorpedoStorage"]) < 1:
+        hollow += ["TorpedoStorage", "TorpedoLauncher"]
+    if "Hangar" in targets and packing.capacity("Hangar", found["Hangar"]) < 1:
+        hollow += ["Hangar"]
+    if hollow:
+        packing.remove(tuple(hollow))
+        packing.fill({n: v for n, v in fillers.items() if n not in hollow}, least)
+    packing.hollow = hollow
     return packing
 
 
@@ -501,7 +647,7 @@ def _extra_size(name: str, interior: float) -> float:
 
 
 def _blocks(hull: _Hull, packing: _Packing, options: InteriorOptions, materials: dict,
-            armor_material: int) -> list:
+            armor_material: int, least: float) -> list:
     """All blocks of the ship: the hull around the functional boxes, then these."""
     grid = hull.grid
     hidden = hull.full.copy()
@@ -511,8 +657,8 @@ def _blocks(hull: _Hull, packing: _Packing, options: InteriorOptions, materials:
             hidden &= np.roll(padded, shift, axis)[1:-1, 1:-1, 1:-1]
 
     cubes = [c.box for c in packing.cubes]
-    outer = 1 if hull.armored else 0  # kind of the outside: armour or hull
     blocks, pieces = [], []
+    lows, ups = (np.array([c[side] for c in cubes]).reshape(-1, 3) for side in (0, 1))
     for block, plain, region in zip(hull.blocks, hull.plain, hull.regions):
         box = tuple(s.start for s in region), tuple(s.stop for s in region)
         if not plain:
@@ -522,11 +668,14 @@ def _blocks(hull: _Hull, packing: _Packing, options: InteriorOptions, materials:
                 block, lower=lower, upper=upper, type=type_id,
                 material=armor_material if type_id != block.type else options.material))
             continue
-        for part in subtract(box, hull.core + cubes):
-            colour = -1 if hidden[_slices(part)].all() else hull.colors.index(block.color)
-            pieces.append((*part, outer, colour))
-    for box in hull.core:
-        pieces += [(*part, 0, -1) for part in subtract(box, cubes)]
+        near = np.flatnonzero(((ups > box[0]) & (lows < box[1])).all(1))
+        for part in subtract(box, [cubes[i] for i in near]):
+            zones = [(part, False)]
+            if hull.armored:
+                zones = split_zone(hull.volumes, hull.armour, part, least)
+            for piece, armoured in zones:
+                colour = -1 if hidden[_slices(piece)].all() else hull.colors.index(block.color)
+                pieces.append((*piece, int(armoured), colour))
 
     main = Counter()
     for block in hull.blocks:
@@ -546,15 +695,16 @@ def _blocks(hull: _Hull, packing: _Packing, options: InteriorOptions, materials:
 
 
 def _balanced(hull: _Hull, options: InteriorOptions, shares: dict, found: dict,
-              armor_material: int) -> tuple:
+              armor_material: int, coarseness: tuple) -> tuple:
     """(packing, blocks), repacked until energy and quarters are enough for the ship."""
     spec = CLASSES[options.ship_class]
     data = load_data()["components"]
     floors: dict[str, float] = {}
     best = None
     for attempt in range(_ROUNDS):
-        packing = _pack(hull, options, shares, floors)
-        blocks = _blocks(hull, packing, options, found, armor_material)
+        fill, cut = ((edge * hull.skin) ** 3 for edge in coarseness)
+        packing = _pack(hull, options, shares, floors, found, fill)
+        blocks = _blocks(hull, packing, options, found, armor_material, cut)
         values = ship_values(Ship(blocks))
         need = values.energy_use * (1 + spec.reserve)
         lacking_power = need - values.energy_yield
@@ -598,11 +748,10 @@ def build_interior(ship: Ship, options: InteriorOptions) -> InteriorResult:
     spec = CLASSES[options.ship_class]
     notes: list[str] = []
     level = options.armor or spec.armor
-    armored = ARMOR[level] > 0
     armor_material = options.material
-    if armored:
+    if ARMOR[level] > 0:
         armor_material = _material("Armor", options.material, notes)
-    hull = _Hull(ship, ARMOR[level])
+    hull = _Hull(ship, level)
     shares = _wanted(options, notes)
 
     names = [n for n in shares if n != "Torpedoes"]
@@ -612,21 +761,26 @@ def build_interior(ship: Ship, options: InteriorOptions) -> InteriorResult:
     found = {n: usable_material(load_data()["components"][n]["materials"], options.material)
              for n in names}
 
-    for boxes in _CORE_BOXES:
-        hull.plan(boxes)
-        packing, blocks = _balanced(hull, options, dict(shares), found, armor_material)
-        if len(blocks) <= MAX_BLOCKS or not hull.armored:
+    for coarse in _COARSENESS:
+        packing, blocks = _balanced(hull, options, dict(shares), found, armor_material, coarse)
+        if len(blocks) <= MAX_BLOCKS:
             break
     if len(blocks) > MAX_BLOCKS:
         notes.append("Das Schiff hat zu viele Blöcke für ein Innenleben.")
         return InteriorResult(ship, ship_values(ship), {}, notes)
-    if boxes != _CORE_BOXES[0]:
+    if coarse != _COARSENESS[0]:
         notes.append("Wegen der Blockzahl ist das Innenleben gröber aufgeteilt.")
 
     placed = {}
     for cube in packing.cubes:
         placed[cube.name] = packing.volume(cube.name)
+    for name in ("TorpedoStorage", "Hangar"):
+        if name in packing.hollow:
+            label = "Torpedos" if name == "TorpedoStorage" else "Hangar"
+            notes.append(f"{label}: kein Platz für eine nutzbare Größe, weggelassen.")
     for name in names:
+        if name in packing.hollow:
+            continue
         if name in placed:
             _material(name, options.material, notes)
         else:
@@ -645,4 +799,21 @@ def build_interior(ship: Ship, options: InteriorOptions) -> InteriorResult:
         notes.append("Die Blöcke der Hülle hängen nicht sauber zusammen: ohne Innenleben.")
         return InteriorResult(ship, ship_values(ship), {}, notes)
     result.accumulate_health, result.convex = ship.accumulate_health, ship.convex
-    return InteriorResult(result, ship_values(result), placed, notes)
+    inside = float(hull.volumes[packing.taken & hull.inner_usable].sum())
+    return InteriorResult(
+        result, ship_values(result), placed, notes, hull.interior,
+        inside / hull.interior if hull.interior else 0.0, _stern(hull, packing))
+
+
+def _stern(hull: _Hull, packing: _Packing) -> float:
+    """Share of the ship seen from behind that is engine."""
+    engines = np.zeros(hull.grid.shape, bool)
+    for cube in packing.cubes:
+        if cube.name == "Engine":
+            engines[_slices(cube.box)] = True
+    occupied = hull.occupied.any(2)
+    first = hull.occupied.argmax(2)
+    seen = np.take_along_axis(engines, first[..., None], 2)[..., 0] & occupied
+    area = np.outer(hull.grid.widths[0], hull.grid.widths[1])
+    total = area[occupied].sum()
+    return float(area[seen].sum() / total) if total else 0.0

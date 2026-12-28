@@ -8,7 +8,7 @@
   "crew is volume per crew member; the ship needs max(1, ceil(sum of volume / value)) per profession; 0: the block needs nobody",
   "energy_required is what the ship overview shows at rest, energy_drain the plan's total drain, which includes engines under thrust",
   "Academy and CloningPod use energy_per_place * places instead of energy_required * volume",
-  "a generator that does not cover the consumption lets turn rates collapse (threshold unknown)"
+  "the generator must cover the sum of energy_required, see round_2.energy"
  ],
  "base": {
   "crew_places": 4,
@@ -2692,10 +2692,6 @@
    "reason": "only server values were measured"
   },
   {
-   "what": "Energy shortage",
-   "reason": "turn rates collapse under a large deficit; no threshold or formula measured"
-  },
-  {
    "what": "Player ships",
    "reason": "measured on ships of an AI faction with their ideal crew, difficulty Veteran"
   },
@@ -2706,10 +2702,6 @@
   {
    "what": "Academy and cloning duration",
    "reason": "only the number of places is readable"
-  },
-  {
-   "what": "Integrity field for large blocks",
-   "reason": "measured with 0.25 blocks; how much of a block must be inside is unknown"
   },
   {
    "what": "Torpedo launcher storage",

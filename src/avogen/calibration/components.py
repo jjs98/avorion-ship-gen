@@ -55,7 +55,7 @@ NOTES = [
     "energy_required is what the ship overview shows at rest, energy_drain the plan's total drain, "
     "which includes engines under thrust",
     "Academy and CloningPod use energy_per_place * places instead of energy_required * volume",
-    "a generator that does not cover the consumption lets turn rates collapse (threshold unknown)",
+    "the generator must cover the sum of energy_required, see round_2.energy",
 ]
 ORIENTATIONS = {
     "Engine": "look/up change neither thrust nor any ship value",
@@ -77,11 +77,9 @@ UNKNOWN = [
      "and covering it changed nothing"),
     ("TurretBase slots", "the block adds no value; turret slots come from system upgrades"),
     ("Engine exhaust blocked in the game client", "only server values were measured"),
-    ("Energy shortage", "turn rates collapse under a large deficit; no threshold or formula measured"),
     ("Player ships", "measured on ships of an AI faction with their ideal crew, difficulty Veteran"),
     ("Sockets per material", "the material limit is the player's building knowledge, not measured"),
     ("Academy and cloning duration", "only the number of places is readable"),
-    ("Integrity field for large blocks", "measured with 0.25 blocks; how much of a block must be inside is unknown"),
     ("Torpedo launcher storage", "shaft storage did not scale with the launcher volume"),
 ]
 

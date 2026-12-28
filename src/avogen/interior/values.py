@@ -79,8 +79,9 @@ def _volume_factors() -> dict:
 
 
 def usable_material(allowed: list, wanted: int) -> int:
-    """The wanted material, else the next higher one the block exists in, else the next lower."""
-    return min((m for m in allowed if m >= wanted), default=max(allowed))
+    """The wanted material, else the next lower one the block exists in, else the next higher:
+    players cannot build above what they have unlocked."""
+    return max((m for m in allowed if m <= wanted), default=min(allowed))
 
 
 def component_of(type_id: int, data: dict) -> tuple[str, bool]:

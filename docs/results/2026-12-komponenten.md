@@ -9,7 +9,7 @@ Alle Werte sind die der Schiffsübersicht des Spiels (`CraftStatsOverview`). Dam
 
 - Runde 1: drei Prüfschiffe aus Quadern (25 bis 70 Längen), größte Abweichung 0,9 %; Slots, Crew und Plätze gleich.
 - Runde 2 (`round_2` in der Datei): ein Schiff mit sechs schrägen Panzerformen und ein 155 Längen langes Schiff mit allen Komponenten. Crew, Quartiere, Akademie-, Klonplätze und Slots gleich; die übrigen Werte innerhalb 0,5 % oder der Anzeigerundung.
-- Die Runde-2-Werte gelten mit den Regeln unten (`component_checks.game_values`). `components.predict_ship` weicht beim großen Schiff ab (Hangar, siehe unten) und rundet Plätze je Block.
+- Die Runde-2-Werte gelten mit den Regeln unten (`component_checks.game_values`). `components.predict_ship` und das Wertemodell (`interior/values.py`) rechnen nach denselben Regeln.
 - Drehraten großer Schiffe liegen nahe der Untergrenze 0,2; dort prüfen die Schiffe die Formel kaum.
 
 ## Formeln
@@ -34,9 +34,9 @@ Gemessener Bereich: Schub 2·10⁶ bis 5·10¹¹ (Triebwerkswürfel Kante 1 bis 
 - Gyroskop: dreht nur um die Achse von `look` (x Nicken, y Gieren, z Rollen). Die Lage ist egal.
 - Triebwerk und Steuerdüse: alle 24 Ausrichtungen gemessen, kein Wert ändert sich. In welche Richtung sie optisch schieben, ist am Server nicht lesbar.
 
-**Schräge Blöcke** (Panzerung und Hülle): Das Spiel rechnet jede Form als Quader mit Volumen · Volumenfaktor in der Mitte des Blocks, für Masse, Schwerpunkt und Trägheit. Beleg ist vor allem ein Rollwert (gemessen 0,22; als Quader 0,2197, mit wahrer Form 0,2147), der Schwerpunkt ist nicht direkt lesbar. Die wahre Geometrie zählt demnach nicht (`src/avogen/interior/values.py` rechnet derzeit mit ihr).
+**Schräge Blöcke** (Panzerung und Hülle): Das Spiel rechnet jede Form als Quader mit Volumen · Volumenfaktor in der Mitte des Blocks, für Masse, Schwerpunkt und Trägheit. Beleg ist vor allem ein Rollwert (gemessen 0,22; als Quader 0,2197, mit wahrer Form 0,2147), der Schwerpunkt ist nicht direkt lesbar. Die wahre Geometrie zählt demnach nicht.
 
-**Hangar:** Werte, Kosten und Crew gehören zum vollen Quadervolumen, nicht zum Volumenfaktor 0,2 (`values.py` und `predict_ship` rechnen derzeit ein Fünftel: Preis, Material, Rechenleistung, Hangarraum).
+**Hangar:** Werte, Kosten und Crew gehören zum vollen Quadervolumen, nicht zum Volumenfaktor 0,2.
 
 ## Crew, Plätze, Energie
 
