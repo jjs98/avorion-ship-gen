@@ -239,3 +239,33 @@ def test_a_long_stripe_of_an_accent_colours_the_plates(paint):
     ship = build(mesh, image, paint=paint).ship
     red = [b for b in ship.blocks if b.color == "ffbe1e1e" and b not in fields(ship)]
     assert red and all(b.lower[0] > 0 for b in red)
+
+
+def grained(points):
+    """Fine lines: black for more than half of the surface, grey for the rest."""
+    return (np.floor(points[:, 2] * 40) % 5 < 2).astype(int)
+
+
+def test_a_texture_of_black_and_grey_is_dark_grey():
+    """Most samples are nearly black, but no block may be: from afar the lines mix."""
+    mesh = box((4, 1, 10))
+    image = replace(surface(mesh, lambda p, n: grained(p)), palette=[(15, 15, 15), (75, 75, 75)])
+    ship = build(mesh, image).ship
+    main = max(ship.blocks, key=lambda b: np.prod(b.size))
+    value = int(main.color[2:4], 16)
+    assert 28 <= value <= 50, main.color
+
+
+def test_whole_blocks_take_the_tone_they_show():
+    """Tones cost no fields where a block lies in them as a whole; both halves stay alike."""
+    mesh = trimesh.util.concatenate([
+        box((4, 1, 10)), box((1, 0.8, 2), (1.2, 0.9, 1)), box((1, 0.8, 2), (-1.2, 0.9, 1))])
+    image = surface(mesh, lambda p, n: (p[:, 1] > 0.55).astype(int))
+    image = replace(
+        image, palette=[(34, 33, 32)], labels=np.zeros(len(image.points), int),
+        detail=image.labels, tones=((80, 79, 78),))
+    ship = build(mesh, image, symmetry="on").ship
+    middle = max(b.upper[1] for b in ship.blocks) / 2
+    towers = [b for b in ship.blocks if b.lower[1] > 0 and b.upper[1] > middle and b not in fields(ship)]
+    assert towers and {b.color for b in towers} == {"ff504f4e"}
+    assert not fields(ship)

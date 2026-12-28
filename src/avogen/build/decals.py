@@ -80,7 +80,7 @@ def place(
 
     paints = _lab(np.array(palette, float))
     marks = [palette[k] for k in accents]
-    views = [(points, normals, _channels(colours, paints, marks) * weights[:, None], weights)
+    views = [(points, normals, _channels(colours, marks) * weights[:, None], weights)
              for points, normals, colours, weights in views if len(points)]
     sides = [(axis, side) for axis in range(3) for side in (1, -1)]
     owners, takens, exposed = {}, {}, {}
@@ -90,7 +90,7 @@ def place(
         # two free cells in front, so that fields facing each other never meet
         exposed[axis, side] = ((owners[axis] >= 0) & ~np.roll(takens[axis], -side, 0)
                                & ~np.roll(takens[axis], -2 * side, 0))
-    sums = {key: _sums(views, len(palette) + len(accents) + 1, faces, low, *key)
+    sums = {key: _sums(views, 3 + len(accents) + 1, faces, low, *key)
             for key, faces in exposed.items()}
 
     fields = []  # (-worth, order, pieces)
@@ -102,7 +102,7 @@ def place(
         owner = owners[axis]
 
         def decide(total, where=faces):
-            return _decide(total, where, owner, len(palette), accents, fine)
+            return _decide(total, where, owner, paints, accents, fine)
 
         label, gain = decide(sums[axis, side])
         mirrored = np.zeros(faces.shape, bool)
@@ -176,15 +176,13 @@ def place(
     return result
 
 
-def _channels(colours: np.ndarray, paints: np.ndarray, marks: list) -> np.ndarray:
-    """Per sample: its distance to every paint, whether it is of each accent, and 1."""
-    lab = _lab(colours)
-    result = np.zeros((len(colours), len(paints) + len(marks) + 1), np.float32)
-    for k, paint in enumerate(paints):
-        result[:, k] = np.sqrt(((lab - paint) ** 2).sum(1))
+def _channels(colours: np.ndarray, marks: list) -> np.ndarray:
+    """Per sample: its colour (CIELAB), whether it is of each accent, and 1."""
+    result = np.zeros((len(colours), 3 + len(marks) + 1), np.float32)
+    result[:, :3] = _lab(colours)
     mark = accent_of(colours, marks)
     for n in range(len(marks)):
-        result[:, len(paints) + n] = mark == n
+        result[:, 3 + n] = mark == n
     result[:, -1] = 1
     return result
 
@@ -218,7 +216,7 @@ def _sums(views, channels: int, exposed, low, axis: int, side: int) -> np.ndarra
     return result
 
 
-def _decide(sums, faces, owner, colours: int, accents, fine: bool) -> tuple:
+def _decide(sums, faces, owner, paints: np.ndarray, accents, fine: bool) -> tuple:
     """(colour of a field per face cell or -1, what it is worth there)."""
     label = np.full(faces.shape, -1)
     gain = np.zeros(faces.shape, np.float32)
@@ -236,18 +234,21 @@ def _decide(sums, faces, owner, colours: int, accents, fine: bool) -> tuple:
     seen = where & (total > _SEEN * spread)
     cells = smooth[:, seen] / total[seen]
     hosts = owner[planes][seen]
-    error = cells[:colours]
+    # the distance of the mean colour, not the mean distance of the samples: a texture of black
+    # and grey reads as dark grey, while most of its samples are closer to black
+    error = np.stack([np.linalg.norm(cells[:3] - paint[:, None], axis=0) for paint in paints])
+    owned = error.copy()
     error[list(accents)] = np.inf  # accents are chosen by their hue
     best = error.argmin(0)
     at = np.arange(len(best))
-    better = cells[:colours][hosts, at] - error[best, at]
+    better = owned[hosts, at] - error[best, at]
     better = np.where(np.isin(hosts, accents), np.inf, better)
     chosen = np.where((better >= _MARGIN[fine]) & (best != hosts), best, -1)
     worth = np.where(chosen >= 0, np.minimum(better, 60), 0)
     if len(accents):
         close = np.array([
             ndimage.gaussian_filter(np.where(where, channel[planes], 0), (0, _ACCENT_BLUR, _ACCENT_BLUR))
-            for channel in (*sums[colours:-1], sums[-1])])
+            for channel in sums[3:]])
         shares = close[:-1, seen] / np.maximum(close[-1, seen], 1e-9)
         mark = shares.argmax(0)
         strong = shares[mark, at] >= _ACCENT_SHARE

@@ -76,6 +76,13 @@ _WORTH = 0.015
 # colours: smoothing over lattice cells, votes a cell needs, and lattice units squared below
 # which a patch of one plate is a speck
 _COLOR_BLUR, _SEEN, _SPECK = 1.0, 0.05, 6
+# whole blocks take a tone of the paint that is this much closer (CIELAB) if they are seen by
+# this many samples
+_TONE_GAIN, _TONE_SEEN = 3.0, 5.0
+# side in lattice units of the regions whose mean colours give the main colour
+_REGION = 2
+# accents on less than this share of the surface get twice the votes
+_RARE = 0.02
 _COLOR_NOTE = "Die Farbflächen brauchen zu viele Blöcke. Das Schiff ist einfarbig."
 
 # A piece is (lower, upper, wedge, colour) on the lattice; wedge is None for a box, else
@@ -115,6 +122,10 @@ def build(mesh, image_rgba: Image.Image | None, options, analysis=None):
     best = coloured or best
     uncoloured = painted and coloured is None
     pieces = best.pieces
+    if image is not None:
+        model.settle_main(best, coloured is not None)
+    if image is not None and options.paint != "off":
+        pieces, best.layout = model.toned(pieces, best.pitch, best.layout)
     cap = round(_FIELDS[options.paint] * max(len(pieces), min(wanted, _FIELD_BASE)))
     room = min(cap, options.block_limit - len(pieces))
     limited = False
@@ -158,7 +169,7 @@ def _coloured(model, plain, wanted: int):
             if 0 < len(pieces) <= limit:
                 return _Result(
                     shape.axis, pieces, shape.scale, shape.pitch,
-                    model.overlap(pieces, shape.pitch), wanted, layout)
+                    model.overlap(pieces, shape.pitch), wanted, layout, patches)
     return None
 
 
@@ -178,8 +189,9 @@ def _count_parts(layout: tuple | None) -> int:
 
 
 class _Result:
-    def __init__(self, axis, pieces, scale, pitch, iou, wanted, layout):
+    def __init__(self, axis, pieces, scale, pitch, iou, wanted, layout, patches=0):
         self.layout = layout  # see _Model.pieces
+        self.patches = patches  # coarseness of its colour patches, 0 without colours
         self.axis, self.pieces, self.pitch, self.iou = axis, pieces, pitch, iou
         self.scale = scale
         count = len(pieces)
@@ -589,8 +601,9 @@ class _Model:
         if key not in self._paints:
             points, _, labels, colours = (self.part_samples[side] if side else self.samples)[:4]
             counts, sizes = self.lattice(pitch)
-            # accents would lose every vote against the surface around them
-            weights = np.where(np.isin(labels, self.accents), 2.0, 1.0)
+            # small accents would lose every vote against the surface around them
+            rare = np.bincount(labels, minlength=colours) < _RARE * len(labels)
+            weights = np.where(np.isin(labels, self.accents) & rare[labels], 2.0, 1.0)
 
             def blurred(points):
                 index = [
@@ -628,15 +641,119 @@ class _Model:
                 members = np.bincount(parts.ravel())
                 # accents and lights get no smaller ones with fields: these cost little
                 least = (self.size * _PATCH / pitch) ** 2 * patches / 4
-                limit = least if k in self.glowing or k in self.accents else area
+                # a frequent accent has many patches: they split the plates only if they are
+                # as large as those of other paints
+                small_mark = k in self.accents and rare[k]
+                limit = least if k in self.glowing or small_mark else area
                 small = members < limit
-                if k in self.accents:
+                if small_mark:
                     for n, box in enumerate(ndimage.find_objects(parts), 1):
                         if max(s.stop - s.start for s in box) >= length and members[n] >= limit / 4:
                             small[n] = False
                 cells[(parts > 0) & small[parts]] = 0
             self._paints[key] = cells, surface
         return self._paints[key]
+
+    def settle_main(self, plates, coloured: bool) -> None:
+        """The main colour covers all that got no paint of its own, such as small patches of
+        others: it becomes the typical colour of that, without the accents, which are fields.
+        Typical is the median of small regions, each with its mean colour: a texture of black
+        and grey reads as dark grey, though the median of its pixels is nearly black."""
+        if not self.samples:
+            return
+        points, _, colours, weights = self.field_samples
+        plain = coloring.accent_of(colours, [self.palette[k] for k in self.accents]) < 0
+        counts, sizes = self.lattice(plates.pitch)
+        if coloured:
+            at = points.copy()
+            if self.symmetric:
+                at[:, 0] = np.abs(at[:, 0])
+            index = tuple(
+                np.clip((at[:, k] / sizes[k]).astype(int), 0, counts[k] - 1) for k in range(3))
+            cells = self.paints(plates.pitch, plates.patches)[0]
+            plain &= cells[index] == 0
+        if not plain.any():
+            return
+        colours, weights = colours[plain], weights[plain]
+        regions = np.floor(points[plain] / sizes / _REGION).astype(int)
+        _, region = np.unique(regions, axis=0, return_inverse=True)
+        region = region.ravel()
+        total = np.maximum(np.bincount(region, weights), 1e-9)
+        middle = []
+        for channel in colours.T:
+            means = np.bincount(region, weights * channel) / total
+            order = np.argsort(means)
+            covered = np.cumsum(total[order])
+            middle.append(int(round(means[order][np.searchsorted(covered, covered[-1] / 2)])))
+        self.palette[0] = tuple(middle)
+
+    def toned(self, pieces: list, pitch: int, layout: tuple | None) -> tuple:
+        """(pieces, layout) with the steps of the paints, such as lighter and darker grey, on
+        whole blocks where most of what shows of a block is closer to one. This costs no
+        blocks, unlike a field. Both sides of a symmetric ship stay alike."""
+        if not self.samples or len(self.palette) < 2:
+            return pieces, layout
+        plain = [k for k in range(len(self.palette))
+                 if k not in self.accents and k not in self.glowing]
+        counts, sizes = self.lattice(pitch)
+        paints = coloring._lab(np.array([self.palette[k] for k in plain], float))
+        shift = np.array([counts[0] if self.symmetric else 0, 0, 0])
+        shape = np.array(counts) + shift
+        owner = np.full(shape, -1)
+        for number, piece in enumerate(pieces):
+            region = tuple(slice(a, b) for a, b in zip(piece[0] + shift, piece[1] + shift))
+            owner[region][_cells(piece, centres=True)] = number
+
+        # what every block shows: weights and the sum of its colours
+        seen, shown = np.zeros(len(pieces)), np.zeros((len(pieces), 3))
+        views = [self.field_samples]
+        for side, (points, normals, *rest) in self.part_fields.items():
+            views.append((points * (side, 1, 1), normals * (side, 1, 1), *rest))
+        if self.unseen_fields:
+            views.append(self.unseen_fields)
+        for number, (points, normals, colours, weights) in enumerate(views):
+            use = coloring.accent_of(colours, [self.palette[k] for k in self.accents]) < 0
+            points, normals, colours, weights = (v[use] for v in (points, normals, colours, weights))
+            lab = coloring._lab(colours)
+            block = np.full(len(points), -1)
+            for depth in (0, 1):  # the block may lie a little behind the surface
+                at = np.floor(points / sizes - normals * depth).astype(int) + shift
+                inside = ((at >= 0) & (at < shape)).all(1)
+                here = np.full(len(points), -1)
+                here[inside] = owner[tuple(at[inside].T)]
+                block = np.where(block < 0, here, block)
+            hit = block >= 0
+            if self.unseen_fields and number == len(views) - 1:
+                hit &= seen[block] == 0  # the mirrored side only where nothing else is seen
+            seen += np.bincount(block[hit], weights[hit], len(pieces))
+            for k in range(3):
+                shown[:, k] += np.bincount(block[hit], (weights * lab[:, k])[hit], len(pieces))
+
+        if self.symmetric:
+            numbers = {piece[:3]: n for n, piece in enumerate(pieces)}
+            twins = np.array([
+                numbers.get(image[:3], n)
+                for n, image in enumerate(_reflect(pieces))])
+            pairs = twins != np.arange(len(pieces))
+            seen = seen + np.where(pairs, seen[twins], 0)
+            shown = shown + np.where(pairs[:, None], shown[twins], 0)
+        # the mean colour: see decals._decide
+        mean = shown / np.maximum(seen, 1e-9)[:, None]
+        error = np.linalg.norm(mean[:, None] - paints, axis=2)
+        best = error.argmin(1)
+        result, changed = [], {}
+        for number, piece in enumerate(pieces):
+            colour = piece[3]
+            if colour in plain and seen[number] >= _TONE_SEEN:
+                gain = error[number, plain.index(colour)] - error[number, best[number]]
+                if gain >= _TONE_GAIN:
+                    colour = plain[best[number]]
+            changed[piece] = (*piece[:3], colour)
+            result.append(changed[piece])
+        if layout:
+            layout = ({changed[p] for p in layout[0]},
+                      [(side, {changed[p] for p in own}) for side, own in layout[1]])
+        return result, layout
 
     def fields(
         self, pieces: list, pitch: int, length: float, limit: int, fine: bool,
@@ -843,7 +960,7 @@ class _Model:
             for a in range(3)]
         used = sorted({0} | {p[3] for p in pieces})
         if image:
-            colours = [*image.palette, *image.tones]
+            colours = self.palette or image.palette
             palette = ["ff%02x%02x%02x" % colours[k] for k in used]
             glowing = {used.index(k) for k in image.glow if k in used}
         else:
