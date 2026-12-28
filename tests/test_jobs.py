@@ -6,6 +6,7 @@ import subprocess
 import sys
 import threading
 import time
+from contextlib import contextmanager
 from dataclasses import replace
 
 import numpy as np
@@ -47,6 +48,8 @@ if mode == "sleep":
     time.sleep(60)
 for path in sorted(folder.glob("input*.png")):
     number = path.stem[5:]
+    if mode == "first_fails" and not number:
+        continue
     with Image.open(path) as image:
         image.save(folder / f"cutout{number}.png")
     if mode == "partial" and number == "2":
@@ -724,12 +727,21 @@ def known_cameras(monkeypatch):
     """No camera search, for tests of the way through the app: shape 2 fits best."""
     camera = jobs.views.Camera(35, 35, 0.2, 0.9)
 
-    def compare(meshes, masks, stand):
-        return {
-            n: (np.eye(4), {i: replace(camera, score=0.7 + 0.1 * n) for i in masks})
-            for n in meshes}
+    def choose(meshes, masks, stop=None):
+        found = {(n, False): {i: camera for i in masks} for n in meshes}
+        return jobs.views.Choice(max(meshes), {n: False for n in meshes}, found, {})
 
-    monkeypatch.setattr(jobs.views, "compare", compare)
+    @contextmanager
+    def searching(tasks):
+        yield lambda: [camera] * len(tasks)
+
+    def search_each(groups, stop=None):
+        for key, tasks in groups.items():
+            yield key, [camera] * len(tasks)
+
+    monkeypatch.setattr(jobs.views, "choose", choose)
+    monkeypatch.setattr(jobs.views, "searching", searching)
+    monkeypatch.setattr(jobs.views, "search_each", search_each)
 
 
 def several(api, images):
@@ -745,9 +757,9 @@ def test_the_best_of_the_shapes_is_built_and_each_can_be_picked(make, two_shapes
     result = api.store.result(job)
     assert (result.shape, result.shapes) == (2, (1, 2))
 
-    compare = jobs.views.compare
+    choose = jobs.views.choose
     calls = []
-    monkeypatch.setattr(jobs.views, "compare", lambda *a, **k: calls.append(1) or compare(*a, **k))
+    monkeypatch.setattr(jobs.views, "choose", lambda *a, **k: calls.append(1) or choose(*a, **k))
     picked = api.post(f"/api/jobs/{job}/build", json={"shape": 1})
     assert picked.status_code == 200 and api.store.result(job).shape == 1
     again = api.post(f"/api/jobs/{job}/build", json={}).json()
@@ -830,14 +842,15 @@ def test_cancel_while_the_shapes_are_compared(make, two_shapes, known_cameras, m
     mesh, images = two_shapes
     api = make(mesh=mesh)
     started, go = threading.Event(), threading.Event()
-    compare = jobs.views.compare
+    choose, build, builds = jobs.views.choose, jobs.build_ship, []
 
     def slow(*args, **kwargs):
         started.set()
         assert go.wait(20)
-        return compare(*args, **kwargs)
+        return choose(*args, **kwargs)
 
-    monkeypatch.setattr(jobs.views, "compare", slow)
+    monkeypatch.setattr(jobs.views, "choose", slow)
+    monkeypatch.setattr(jobs, "build_ship", lambda *a: builds.append(1) or build(*a))
     job = api.store.create(images)
     assert started.wait(20)
     assert api.get(f"/api/jobs/{job}").json()["step"] == "Formen vergleichen"
@@ -846,3 +859,88 @@ def test_cancel_while_the_shapes_are_compared(make, two_shapes, known_cameras, m
     with api.store._build_lock:  # the build is over
         pass
     assert_stays_cancelled(api, job)
+    assert not builds
+
+
+def test_a_failing_comparison_still_offers_a_new_build(make, two_shapes, monkeypatch):
+    mesh, images = two_shapes
+    api = make(mesh=mesh)
+
+    def broken(*args, **kwargs):
+        raise RuntimeError("broken")
+
+    monkeypatch.setattr(jobs.views, "choose", broken)
+    job = api.store.create(images)
+    status = finish(api, job)
+    assert status["state"] == "failed" and status["step"] == "Blöcke und Farben bauen"
+
+
+def test_other_settings_search_no_camera_twice(make, two_shapes, monkeypatch):
+    mesh, images = two_shapes
+    api = make(mesh=mesh)
+    job = several(api, images)
+    searched = []
+    searching = jobs.views.searching
+    monkeypatch.setattr(
+        jobs.views, "searching", lambda tasks: searched.extend(tasks) or searching(tasks))
+    analyse = coloring.analyse_images
+    monkeypatch.setattr(
+        coloring, "analyse_images", lambda *a: searched.append("analyse") or analyse(*a))
+    for body in ({"align": "off"}, {"turn": True}, {"lay": "upright"}, {}):
+        assert api.post(f"/api/jobs/{job}/build", json=body).status_code == 200
+        assert api.store.result(job).shape == 2
+    assert not searched
+
+
+@pytest.fixture(scope="module")
+def standing_shape(tmp_path_factory):
+    """As high as a lying ship is long, and as deep as wide: one image cannot tell."""
+    path = tmp_path_factory.mktemp("standing") / "mesh.glb"
+    box((2, 5, 2)).export(path)
+    return path
+
+
+def test_the_pose_of_a_shape_can_be_chosen(make, standing_shape):
+    api = make(mesh=standing_shape)
+    job = done_job(api)
+
+    def build(body):
+        response = api.post(f"/api/jobs/{job}/build", json=body)
+        assert response.status_code == 200, response.json()
+        return response.json()
+
+    auto = build({})
+    assert auto["size"][1] > auto["size"][2]
+    assert any("Lage" in note for note in auto["notes"])
+    flat = build({"lay": "flat"})
+    assert flat["size"][2] > 2 * flat["size"][1]
+    assert not any("Lage" in note for note in flat["notes"])
+    assert build({"lay": "flat", "align": "off"})["size"][2] > 2 * flat["size"][1]
+    assert build({"lay": "upright"})["size"] == pytest.approx(auto["size"])
+    assert api.post(f"/api/jobs/{job}/build", json={"lay": "lying"}).status_code == 422
+
+
+def test_a_failed_first_image_leaves_the_others(make, two_shapes):
+    mesh, images = two_shapes
+    api = make("first_fails", mesh=mesh)
+    opaque = picture(size=(40, 30))
+    job = api.store.create([images[0], opaque])
+    assert finish(api, job)["state"] == "done", api.store.status(job)
+    assert api.store.result(job).shape == 2
+
+
+def test_the_other_shapes_are_made_ready_after_the_first_build(make, two_shapes, monkeypatch):
+    mesh, images = two_shapes
+    api = make(mesh=mesh)
+    job = several(api, images)
+    analyses = api.store.get(job).analyses
+    end = time.monotonic() + 30
+    while (1, False, False) not in analyses:
+        assert time.monotonic() < end
+        time.sleep(0.05)
+    searched = []
+    searching = jobs.views.searching
+    monkeypatch.setattr(
+        jobs.views, "searching", lambda tasks: searched.extend(tasks) or searching(tasks))
+    assert api.post(f"/api/jobs/{job}/build", json={"shape": 1}).status_code == 200
+    assert not searched

@@ -3,7 +3,7 @@ import pytest
 import trimesh
 
 from avogen.build import views
-from avogen.build.camera import find_camera
+from avogen.build.camera import find_camera, quick_cameras, refine_camera
 from test_colors import GREY, box, mask_of, painted, render
 
 
@@ -43,16 +43,61 @@ def test_other_shapes_stay_as_they_are(mesh, view):
     np.testing.assert_array_equal(views.stand_up(mesh, seen(mesh, **view)), np.eye(4))
 
 
+def slab(width, height, depth):
+    """A standing shape with something at one corner, so that its ends differ."""
+    return painted(
+        (box((width, height, depth)), GREY),
+        (box((width / 4, height / 5, depth), (width / 2, height / 4, depth / 2)), GREY))[0]
+
+
+def test_a_top_view_with_the_bow_to_the_side_is_laid_down_too():
+    for width, height in ((5.5, 2.4), (2.4, 5.5)):
+        mesh = slab(width, height, 0.6)
+        np.testing.assert_array_equal(
+            views.stand_up(mesh, seen(mesh, yaw=0, pitch=0)), views.LAY_FLAT)
+
+
+@pytest.mark.parametrize("yaw,pitch", [(0, 0), (0, 20), (20, 20), (30, 15)])
+def test_a_tall_ship_is_not_thrown_over_by_one_image(yaw, pitch):
+    mesh = box((3, 5, 2.1))
+    np.testing.assert_array_equal(
+        views.stand_up(mesh, seen(mesh, yaw=yaw, pitch=pitch)), np.eye(4))
+
+
+def files(tmp_path, *meshes):
+    paths = {}
+    for n, mesh in enumerate(meshes, 1):
+        paths[n] = tmp_path / f"{n}.glb"
+        mesh.export(paths[n])
+    return paths
+
+
 def test_the_shape_that_fits_all_images_wins(tmp_path):
     right = pointed((0, 0, 2.5))
-    wrong = painted((box((4, 1.5, 4)), GREY))[0]
-    paths = {1: tmp_path / "1.glb", 2: tmp_path / "2.glb"}
-    wrong.export(paths[1])
-    right.export(paths[2])
+    paths = files(tmp_path, painted((box((4, 1.5, 4)), GREY))[0], right)
     masks = {1: seen(right, yaw=35, pitch=35), 2: seen(right, yaw=10, pitch=80)}
-    compared = views.compare(paths, masks, stand=True)
-    fits = {n: [c.score for c in found.values()] for n, (_, found) in compared.items()}
-    assert np.mean(fits[2]) > np.mean(fits[1]) + 0.05 and views.best(compared) == 2
+    choice = views.choose(paths, masks)
+    assert choice.shape == 2 and choice.laid.get(2, False) is False
+    assert set(choice.cameras[2, False]) == {1, 2}
+
+
+@pytest.mark.parametrize("ship,laid", [
+    # truly tall: the images show it standing
+    (painted((box((3, 5, 2.1)), GREY), (box((1, 1, 2), (1, -1.5, 1.5)), GREY))[0], False),
+    # as deep as wide, which one image alone would not lay down
+    (pointed((0, 0, 2.5)), True),
+])
+def test_several_images_tell_whether_a_shape_stands_or_lies(tmp_path, ship, laid):
+    masks = {1: seen(ship, yaw=35, pitch=35), 2: seen(ship, yaw=-50, pitch=25)}
+    given = standing(ship) if laid else ship
+    choice = views.choose(files(tmp_path, given), masks)
+    assert choice.laid[1] is laid
+
+
+def test_the_comparison_can_be_stopped(tmp_path):
+    ship = pointed()
+    with pytest.raises(views.Stopped):
+        views.choose(files(tmp_path, ship), {1: seen(ship, yaw=35, pitch=35)}, lambda: True)
 
 
 @pytest.mark.parametrize("pitches,turned", [
@@ -83,3 +128,10 @@ def test_a_camera_turns_with_the_mesh():
     again = find_camera(ship, mask)
     moved = views.turned(camera, matrix)
     assert abs((moved.yaw - again.yaw + 180) % 360 - 180) < 6 and moved.pitch == camera.pitch
+
+
+def test_refining_a_rough_camera_fits_like_a_full_search():
+    ship = pointed((0, 0, 2.5))
+    mask = seen(ship, yaw=35, pitch=35)
+    [(_, starts)] = quick_cameras(ship, [mask])
+    assert refine_camera(ship, mask, starts).score > find_camera(ship, mask).score - 0.02

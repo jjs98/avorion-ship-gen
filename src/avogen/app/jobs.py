@@ -28,7 +28,7 @@ from avogen.app.export import ExportError, save_ship
 from avogen.blockshapes import SHAPES_FILE
 from avogen.build import orient, views
 from avogen.build import colors as coloring
-from avogen.build.hull import MAX_COLORS, BuildError, BuildResult, HullOptions, build_ship
+from avogen.build.hull import BuildError, BuildResult, HullOptions, build_ship
 from avogen.shape.cutout import MAX_IMAGES, numbered
 from avogen.shape.setup import REPO_DIR
 from avogen.shipfile import Block, Ship
@@ -50,6 +50,7 @@ _AI_BUSY = (
     "Bitte warten."
 )
 TOO_LARGE_TOGETHER = f"Die Bilder sind zusammen größer als {MAX_TOTAL // 1024 // 1024} MB."
+_STANDING_NOTE = "Falls das Schiff steht statt zu liegen: Lage auf „Hingelegt“ stellen."
 _log = logging.getLogger(__name__)
 
 
@@ -80,6 +81,9 @@ class BuildOptions(BaseModel):
     layers: Literal["auto", "vertical", "sideways", "lengthwise"] = "auto"
     # number of the image whose 3D shape is built, 0: the one that fits all images best
     shape: int = Field(0, ge=0, le=MAX_IMAGES)
+    # "auto": a standing shape of a lying ship is laid down (not with align "off"); "flat":
+    # laid down in any case; "upright": as the AI made it
+    lay: Literal["auto", "flat", "upright"] = "auto"
 
 
 @dataclass
@@ -95,8 +99,12 @@ class Job:
     requests: int = 0  # number of the newest build request
     result: BuildResult | None = None
     dropped: bool = False  # deleted by the user: nothing is cached for it any more
-    # by "align": what views.compare found, so that several images are compared only once
-    compared: dict[str, dict] = field(default_factory=dict)
+    # of several images: compared once, and every camera of a pose searched once, by
+    # (shape, laid flat, turned over)
+    choice: "views.Choice | None" = None
+    cameras: dict[tuple, dict] = field(default_factory=dict)
+    # and the colours of all images on such a pose, which any turn about the up axis keeps
+    analyses: dict[tuple, object] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -104,7 +112,7 @@ class _Cache:
     """What a further build of the newest job does not have to do again."""
 
     job: str
-    shape: tuple  # (turn, align, number) of the mesh
+    shape: tuple  # (turn, align, lay, number) of the mesh
     mesh: trimesh.Trimesh  # turned and aligned
     mirror: float | None  # x of its mirror plane
     notes: list[str]  # of the shapes and the alignment
@@ -155,6 +163,32 @@ def _images(folder: Path) -> dict[int, tuple]:
             if mask is not None:
                 found[n] = rgba, mask
     return found
+
+
+def _pose(laid: bool, turned_over: bool) -> np.ndarray:
+    matrix = views.LAY_FLAT if laid else np.eye(4)
+    return views.TURNED_OVER @ matrix if turned_over else matrix
+
+
+def _analysis_task(job: Job, key: tuple, pictures: list) -> tuple:
+    """The arguments of views.analyse for a (shape, laid flat, turned over)."""
+    number, laid, turned_over = key
+    return (
+        job.folder / numbered("mesh.glb", number), _pose(laid, turned_over), pictures,
+        [job.cameras[key][n] for n, _ in pictures])
+
+
+def _search_tasks(job: Job, key: tuple, masks: dict) -> list[tuple]:
+    """The camera searches for a (shape, laid flat, turned over) with all images."""
+    number, laid, turned_over = key
+    path = job.folder / numbered("mesh.glb", number)
+    matrix = _pose(laid, turned_over)
+    if turned_over:
+        return [(path, matrix, mask) for mask in masks.values()]
+    starts = job.choice.starts.get((number, laid), {})
+    return [
+        (path, matrix, mask, *((starts[n],) if n in starts else ()))
+        for n, mask in masks.items()]
 
 
 def stretch(ship: Ship, length: float) -> Ship:
@@ -363,17 +397,17 @@ class JobStore:
         shapes = tuple(
             n for n in range(1, MAX_IMAGES + 1)
             if (job.folder / numbered("mesh.glb", n)).is_file()) or (1,)
-        compared = self._compare(job, options.align)
-        best = views.best(compared) if compared else shapes[0]
+        choice = self._choose(job)
+        best = choice.shape if choice else shapes[0]
         chosen = options.shape or best
         images = sum(
             (job.folder / numbered("input.png", n)).is_file() for n in range(1, MAX_IMAGES + 1))
         if chosen not in shapes:
             raise BuildError(f"Für Bild {chosen} gibt es keine 3D-Form.")
-        shape = (options.turn, options.align, chosen)
+        shape = (options.turn, options.align, options.lay, chosen)
         if cache is None or (cache.job, cache.shape) != (job.id, shape):
             cache = None
-            mesh, mirror, notes, image, analysis = self._shape(job, options, chosen, compared)
+            mesh, mirror, notes, image, analysis = self._shape(job, options, chosen, choice)
         else:
             mesh, mirror, notes, image = cache.mesh, cache.mirror, cache.notes, cache.image
             analysis = cache.analysis
@@ -397,9 +431,12 @@ class JobStore:
         ship = stretch(result.ship, options.length)
         return replace(result, ship=flip(ship, options.flip_front, options.flip_up))
 
-    def _compare(self, job: Job, align: str) -> dict:
-        """Every shape of a job with several images against all of them; {} with one image."""
-        if align not in job.compared:
+    def _choose(self, job: Job) -> "views.Choice | None":
+        """The comparison of the shapes of a job with several images, made once; else None.
+
+        It does not depend on the settings, which only change the pose of a shape.
+        """
+        if job.choice is None:
             count = sum(
                 (job.folder / numbered("input.png", n)).is_file()
                 for n in range(1, MAX_IMAGES + 1))
@@ -408,21 +445,30 @@ class JobStore:
                 n: job.folder / numbered("mesh.glb", n) for n in range(1, MAX_IMAGES + 1)
                 if (job.folder / numbered("mesh.glb", n)).is_file()}
             if not masks or not meshes:
-                return {}
+                return None
             with self._lock:
                 step, job.step = job.step, _COMPARING
-            job.compared[align] = views.compare(meshes, masks, stand=align == "auto")
-            with self._lock:
-                if job.step == _COMPARING:  # not cancelled meanwhile
-                    job.step = step
-        return job.compared[align]
+            try:
+                job.choice = views.choose(meshes, masks, lambda: job.cancel)
+                job.cameras = {(*key, False): found for key, found in job.choice.cameras.items()}
+            except views.Stopped as error:
+                raise BuildError("Abgebrochen.") from error
+            finally:
+                with self._lock:
+                    if job.step == _COMPARING:  # not cancelled meanwhile
+                        job.step = step
+            if job.cancel:
+                raise BuildError("Abgebrochen.")
+        return job.choice
 
-    def _shape(self, job: Job, options: BuildOptions, number: int, compared: dict) -> tuple:
+    def _shape(
+        self, job: Job, options: BuildOptions, number: int, choice: "views.Choice | None"
+    ) -> tuple:
         """(mesh, mirror, notes, first image, colours of several images or None)."""
         found = _images(job.folder)
         notes = []
         for n in range(1, MAX_IMAGES + 1):
-            if not (job.folder / numbered("input.png", n)).is_file() or not compared:
+            if not (job.folder / numbered("input.png", n)).is_file() or not choice:
                 continue
             if n not in found:
                 notes.append(f"Bild {n} ließ sich nicht freistellen.")
@@ -431,32 +477,107 @@ class JobStore:
 
         path = job.folder / numbered("mesh.glb", number)
         mesh = trimesh.load(path, force="mesh")
-        mirror, stood, turn = None, np.eye(4), np.eye(4)
-        # an empty or broken shape is refused by the build, in plain words
-        if options.align == "auto" and len(mesh.faces) and mesh.area > 0:
-            stood = (compared[number][0] if number in compared else
-                     views.stand_up(mesh, found[number][1] if number in found else None))
-            mesh.apply_transform(stood)
-            aligned = orient.align(mesh, options.turn)
-            mesh, mirror, turn = aligned.mesh, aligned.mirror, aligned.matrix
-            notes += aligned.notes
-        elif options.turn:
-            turn = np.array(orient.QUARTER_TURN, float)
-            mesh.apply_transform(turn)
+        solid = len(mesh.faces) > 0 and mesh.area > 0
+        automatic = options.lay == "auto" and options.align == "auto"
+        laid = False
+        if solid and options.lay == "flat":
+            laid = bool(mesh.extents[1] > mesh.extents[2])
+        elif solid and automatic and choice:
+            laid = self._lies(job, number)
+        elif solid and automatic:
+            mask = found[number][1] if number in found else None
+            laid = not np.array_equal(views.stand_up(mesh, mask), np.eye(4))
+            if not laid and views.can_lie(mesh.extents):
+                notes.append(_STANDING_NOTE)
+        stood = views.LAY_FLAT if laid else np.eye(4)
 
-        if number not in compared:
-            with Image.open(job.folder / "cutout.png") as cutout:
+        key = (number, laid, False)
+        masks = {n: mask for n, (_, mask) in found.items()}
+        tasks = _search_tasks(job, key, masks) if (
+            choice and solid and key not in job.cameras) else []
+        mirror, turn = None, np.eye(4)
+        # the cameras are searched in other processes while the mesh is aligned here
+        with views.searching(tasks) as searched:
+            mesh.apply_transform(stood)
+            # an empty or broken shape is refused by the build, in plain words
+            if options.align == "auto" and solid:
+                aligned = orient.align(mesh, options.turn)
+                mesh, mirror, turn = aligned.mesh, aligned.mirror, aligned.matrix
+                notes += aligned.notes
+            elif options.turn:
+                turn = np.array(orient.QUARTER_TURN, float)
+                mesh.apply_transform(turn)
+            if tasks:
+                job.cameras[key] = dict(zip(masks, searched()))
+
+        if not choice or not solid:
+            first = next(
+                p for n in range(1, MAX_IMAGES + 1)
+                if (p := job.folder / numbered("cutout.png", n)).is_file())
+            with Image.open(first) as cutout:
                 return mesh, mirror, notes, cutout.convert("RGBA"), None
 
         pictures = [(n, picture) for n, (picture, _) in found.items()]
-        cameras = [views.turned(camera, turn) for camera in compared[number][1].values()]
-        if options.align == "auto" and views.upside_down(cameras):
+        if options.align == "auto" and views.upside_down(list(job.cameras[key].values())):
+            # the cameras of the turned over shape, again before it is aligned
+            key = (number, laid, True)
+            self._search(job, [key])
+            turn = views.TURNED_OVER @ turn @ views.TURNED_OVER
             mesh.apply_transform(views.TURNED_OVER)
-            matrix = views.TURNED_OVER @ turn @ stood
             mirror = None if mirror is None else -mirror
-            cameras = views.cameras([(path, matrix, mask) for _, mask in found.values()])
-        analysis = coloring.analyse_images(mesh, pictures, cameras, MAX_COLORS)
-        return mesh, mirror, notes, pictures[0][1], analysis
+        if key not in job.analyses:
+            job.analyses[key] = views.analyse(*_analysis_task(job, key, pictures))
+        return mesh, mirror, notes, pictures[0][1], views.moved(job.analyses[key], turn)
+
+    def _search(self, job: Job, keys: list[tuple], stop=None) -> None:
+        """Search and keep the cameras of those (shape, laid flat, turned over) not known."""
+        masks = {n: mask for n, (_, mask) in _images(job.folder).items()}
+        groups = {key: _search_tasks(job, key, masks) for key in keys if key not in job.cameras}
+        for key, found in views.search_each(groups, stop):
+            job.cameras[key] = dict(zip(masks, found))
+
+    def _lies(self, job: Job, number: int, stop=None) -> bool:
+        """Whether this shape of several images has to be laid flat."""
+        if number not in job.choice.laid:
+            keys = [(number, False, False), (number, True, False)]
+            self._search(job, keys, stop)
+            found = _images(job.folder)
+            job.choice.laid[number] = views.lies(
+                job.cameras[keys[0]], job.cameras[keys[1]],
+                job.folder / numbered("mesh.glb", number),
+                found[number][1] if number in found else None)
+        return job.choice.laid[number]
+
+    def _make_ready(self, job: Job) -> None:
+        """Search the cameras of the other shapes in their pose, so that picking one is as
+        quick as any other setting."""
+        def stop() -> bool:
+            return self._closed or job.cancel or job.dropped or job.id != self._newest
+
+        try:
+            numbers = [
+                n for n in range(1, MAX_IMAGES + 1)
+                if (job.folder / numbered("mesh.glb", n)).is_file()]
+            # all poses in one go; which one a shape takes follows from them
+            keys = [(n, False, False) for n in numbers]
+            keys += [(n, True, False) for n in numbers if (n, True) in job.choice.starts]
+            self._search(job, keys, stop)
+            # the shapes that turn out to be upside down
+            keys = [(n, self._lies(job, n, stop), False) for n in numbers]
+            keys = [
+                (n, laid, views.upside_down(list(job.cameras[n, laid, False].values())))
+                for n, laid, _ in keys]
+            self._search(job, keys, stop)
+            pictures = [(n, picture) for n, (picture, _) in _images(job.folder).items()]
+            tasks = {
+                key: _analysis_task(job, key, pictures)
+                for key in keys if key not in job.analyses}
+            for key, analysis in views.analyse_each(tasks, stop):
+                job.analyses[key] = analysis
+        except views.Stopped:
+            pass
+        except Exception:  # the next build searches them itself
+            _log.warning("Formen von Auftrag %s nicht vorbereitet", job.id, exc_info=True)
 
     def _watch(self, job: Job) -> None:
         """Follow the worker of a job, then build the first ship."""
@@ -502,6 +623,8 @@ class JobStore:
             with self._lock:
                 if not job.cancel:
                     job.result, job.state, job.step = result, "done", "Fertig"
+            if job.choice:
+                self._make_ready(job)
         except BuildError as error:
             self._fail(job, str(error))
         except Exception as error:  # the job must never stay "running"

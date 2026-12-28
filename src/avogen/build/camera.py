@@ -13,6 +13,8 @@ from scipy.spatial import cKDTree
 _RASTER, _FINE_RASTER = 96, 192
 _POINTS, _FINE_POINTS = 8_000, 30_000
 _MAX_PERSPECTIVE = 0.6
+# the rough search: points, and the views it hands on, at least this many degrees apart
+_QUICK_POINTS, _STARTS, _APART = 2_000, 6, 40.0
 # views this close to the best one count as equally good; images are usually taken from above
 _TIE = 0.02
 # views refined: the best ones and the best of other directions
@@ -95,12 +97,18 @@ def outline_box(mask: np.ndarray) -> np.ndarray:
     return np.array([xs.min(), ys.min(), xs.max() + 1, ys.max() + 1], float)
 
 
+def _surface(mesh, count: int) -> np.ndarray:
+    """Points of the surface, around the middle of the bounds."""
+    points, _ = trimesh.sample.sample_surface(mesh, count, seed=0)
+    return np.asarray(points) - mesh.bounds.mean(0)
+
+
 class _Outline:
     """Compares the outline of the mesh from a camera with the mask on a small raster."""
 
-    def __init__(self, mesh, mask: np.ndarray, raster: int, count: int):
-        points, _ = trimesh.sample.sample_surface(mesh, count, seed=0)
-        self.points = np.asarray(points) - mesh.bounds.mean(0)
+    def __init__(self, mesh, mask: np.ndarray, raster: int, count: int, points=None):
+        """points: those of _surface, if they were sampled already."""
+        self.points = _surface(mesh, count) if points is None else points
         self.radius = max(float(np.linalg.norm(self.points, axis=1).max()), 1e-12)
         self.cut = cut_sides(mask)
         box = outline_box(mask)
@@ -175,6 +183,44 @@ def find_camera(mesh, mask: np.ndarray) -> Camera:
     chosen = max(
         (c for c in refined if c.score >= best - _TIE),
         key=lambda c: (c.pitch >= 0, c.score))
+    fine = _Outline(mesh, mask, _FINE_RASTER, _FINE_POINTS)
+    found = _refine(fine, fine(chosen), 2.5, 0.3)
+    rivals = _rivals(chosen, refined, _is_mirrored(rough.points))
+    return replace(found, yaw=found.yaw % 360, rivals=rivals)
+
+
+def quick_cameras(mesh, masks: list) -> list[tuple[Camera, tuple[Camera, ...]]]:
+    """A rough find_camera for every mask, several times as fast: (the best view, enough to
+    rank shapes by its score; the views from which refine_camera starts)."""
+    points = _surface(mesh, _QUICK_POINTS)
+    return [_quick(_Outline(mesh, mask, _RASTER, _QUICK_POINTS, points)) for mask in masks]
+
+
+def _quick(outline: _Outline) -> tuple[Camera, tuple[Camera, ...]]:
+    coarse = sorted(
+        (outline(Camera(yaw, pitch, perspective, 0.0))
+         for yaw in range(0, 360, 20)
+         for pitch in range(-80, 91, 17)
+         for perspective in (0.0, 0.25)),
+        key=lambda c: -c.score)
+    starts = []
+    for camera in coarse:
+        if len(starts) < _STARTS and all(_angle(camera, other) > _APART for other in starts):
+            starts.append(camera)
+    refined = [_refine(outline, start, 5.0, 1.2) for start in starts[:2]]
+    best = max(refined, key=lambda c: c.score)
+    return best, (best, *starts)
+
+
+def refine_camera(mesh, mask: np.ndarray, starts: tuple[Camera, ...]) -> Camera:
+    """Nearly find_camera, from rough views instead of a search over all of them."""
+    rough = _Outline(mesh, mask, _RASTER, _POINTS)
+    refined = [_refine(rough, rough(start), 5.0, 2.0) for start in starts]
+    best = max(c.score for c in refined)
+    chosen = max(
+        (c for c in refined if c.score >= best - _TIE), key=lambda c: (c.pitch >= 0, c.score))
+    # as far as find_camera goes before the fine outline, which ends in the same place then
+    chosen = _refine(rough, chosen, 2.0, 0.6)
     fine = _Outline(mesh, mask, _FINE_RASTER, _FINE_POINTS)
     found = _refine(fine, fine(chosen), 2.5, 0.3)
     rivals = _rivals(chosen, refined, _is_mirrored(rough.points))
