@@ -22,7 +22,10 @@ from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from avogen.app.catalog import build_catalog
 from avogen.app.export import ExportError
-from avogen.app.interior import FIELD_LABELS, InteriorSettings, choices, values_json
+from avogen.app.interior import (
+    FIELD_LABELS, TARGET_LABELS, InteriorSettings, TargetSettings, choices, impossible_targets,
+    values_json,
+)
 from avogen.app.jobs import (
     MAX_TOTAL, MAX_UPLOAD, TOO_LARGE_TOGETHER, BuildOptions, JobError, JobStore, check_count,
 )
@@ -46,6 +49,11 @@ def default_ships_dir() -> Path:
 
 class ExportRequest(BaseModel):
     name: str
+
+
+class ImpossibleRequest(BaseModel):
+    interior: InteriorSettings = InteriorSettings()
+    targets: TargetSettings
 
 
 def create_app(
@@ -163,6 +171,11 @@ def create_app(
     def interior_options() -> dict:
         return choices()
 
+    # asked while the user types, long before a ship is built
+    @app.post("/api/interior/impossible")
+    def impossible(body: ImpossibleRequest) -> dict:
+        return impossible_targets(body.interior, body.targets)
+
     @app.get("/api/catalog")
     def get_catalog() -> dict:
         return catalog
@@ -239,6 +252,10 @@ def _ship_json(name: str, blocks: list[Block]) -> dict:
 
 def _field(location: tuple) -> str:
     """The name of a refused value."""
+    if location[1] == "targets":
+        if len(location) == 2:
+            return "Zielvorgaben"
+        return f"Zielvorgaben ({TARGET_LABELS.get(location[2], 'unbekannte Angabe')})"
     if location[1] != "interior":
         return str(location[1])
     if len(location) == 2:
@@ -256,7 +273,8 @@ def _result_json(result: BuildResult) -> dict:
         "images": result.images, "one_sided": result.parts,
         "values": values and values_json(values, placed),
         "placed": placed, "interior_notes": getattr(result, "interior_notes", []),
-        "interior": getattr(result, "interior", None)}
+        "interior": getattr(result, "interior", None),
+        "checks": getattr(result, "checks", []), "length": getattr(result, "length", None)}
 
 
 def _size(blocks: list[Block]) -> list[float]:

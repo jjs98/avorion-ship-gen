@@ -15,7 +15,7 @@ import threading
 import time
 import warnings
 from collections.abc import Sequence
-from dataclasses import dataclass, field, fields, replace
+from dataclasses import asdict, dataclass, field, fields, replace
 from pathlib import Path
 from typing import Literal
 
@@ -25,13 +25,16 @@ from PIL import Image, ImageOps
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from avogen.app.export import ExportError, save_ship
-from avogen.app.interior import WORDS, InteriorSettings, german
+from avogen.app.interior import (
+    TARGET_LABELS, WORDS, InteriorSettings, TargetSettings, german,
+)
 from avogen.blockshapes import SHAPES_FILE
 from avogen.build import orient, views
 from avogen.build import colors as coloring
 from avogen.build.hull import BuildError, BuildResult, HullOptions, build_ship
 from avogen.interior.layout import build_interior
 from avogen.interior.options import CLASSES, EXTRAS, MATERIALS, OPTIONAL
+from avogen.interior.targets import AGILITY_WORDS, build_with_targets
 from avogen.interior.values import Values
 from avogen.shape.cutout import MAX_IMAGES, numbered
 from avogen.shape.setup import REPO_DIR
@@ -99,6 +102,8 @@ class BuildOptions(BaseModel):
     paint: Literal["off", "normal", "fine"] = "normal"
     # None, as older pages send it: only the hull
     interior: InteriorSettings | None = None
+    # only with an interior; they may change the length
+    targets: TargetSettings | None = None
 
 
 @dataclass
@@ -109,6 +114,8 @@ class ShipResult(BuildResult):
     placed: dict | None = None  # volume per component
     interior_notes: list = field(default_factory=list)  # also part of notes
     interior: dict | None = None  # the settings of the request, also if switched off
+    checks: list = field(default_factory=list)  # one per target
+    length: dict | None = None  # with targets: {"chosen", "built"}
 
 
 @dataclass
@@ -127,6 +134,7 @@ class Job:
     lay: str = "auto"  # of the first build
     paint: str = "normal"
     interior: InteriorSettings | None = None
+    targets: TargetSettings | None = None
     # of several images: compared once, and every camera of a pose searched once, by
     # (shape, laid flat, turned over)
     choice: "views.Choice | None" = None
@@ -259,6 +267,10 @@ def flip(ship: Ship, front: bool, up: bool) -> Ship:
     return replace(ship, blocks=[turn(block) for block in ship.blocks])
 
 
+def _length(ship: Ship) -> float:
+    return max(b.upper[2] for b in ship.blocks) - min(b.lower[2] for b in ship.blocks)
+
+
 class JobStore:
     """The jobs of one server. Only one of them runs at a time."""
 
@@ -305,7 +317,7 @@ class JobStore:
 
     def create(
         self, data: bytes | Sequence[bytes], lay: str = "auto", paint: str = "normal",
-        interior: InteriorSettings | None = None,
+        interior: InteriorSettings | None = None, targets: TargetSettings | None = None,
     ) -> str:
         """Check the image, or the images of one ship, and start a job."""
         uploads = [data] if isinstance(data, (bytes, bytearray)) else list(data)
@@ -331,7 +343,8 @@ class JobStore:
                 raise JobError(500, "Der Auftrag konnte nicht starten.") from error
             job_id = secrets.token_hex(8)
             job = self._jobs[job_id] = Job(
-                job_id, self.folder / job_id, lay=lay, paint=paint, interior=interior)
+                job_id, self.folder / job_id, lay=lay, paint=paint, interior=interior,
+                targets=targets)
         try:
             pictures = []
             for n, upload in enumerate(uploads, 1):
@@ -456,6 +469,9 @@ class JobStore:
         key = (options.detail, options.symmetry, options.glow, options.style, layers, paint)
         hulls = dict(cache.hulls) if cache and cache.options == key else {}
         interior = options.interior if options.interior and options.interior.enabled else None
+        targets = options.targets.targets() if interior and options.targets else None
+        if targets and not targets.set():
+            targets = None
         limit = HULL_WITH_INTERIOR if interior else None
         result, limit_note = hulls.get(limit, (None, None))
         if result is None:
@@ -481,7 +497,7 @@ class JobStore:
         finished = None
         inner_key = (
             key, options.length, options.flip_front, options.flip_up,
-            interior and interior.model_dump_json())
+            interior and interior.model_dump_json(), targets)
         if interior and cache and cache.options == key and cache.interior:
             finished = cache.interior if cache.interior[0] == inner_key else None
         with self._lock:
@@ -497,12 +513,22 @@ class JobStore:
         if not interior:
             return ShipResult(**hull_values | {"ship": ship}, interior=settings)
         check()
-        inside = build_interior(ship, interior.options())
-        added = ([limit_note] if limit_note else []) + inside.notes
+        checks, length = [], None
+        if targets:
+            # the ship comes back in the size that meets them: not to be stretched again
+            found = build_with_targets(ship, interior.options(), targets)
+            inside = found.result
+            checks = [asdict(c) for c in found.checks]
+            length = {"chosen": options.length, "built": _length(inside.ship)}
+            added = ([limit_note] if limit_note else []) + inside.notes + found.notes
+        else:
+            inside = build_interior(ship, interior.options())
+            added = ([limit_note] if limit_note else []) + inside.notes
         answer = ShipResult(
             **hull_values | {"ship": inside.ship, "notes": result.notes + added},
             values=inside.values if inside.placed else None,
-            placed=inside.placed or None, interior_notes=added, interior=settings)
+            placed=inside.placed or None, interior_notes=added, interior=settings,
+            checks=checks, length=length)
         with self._lock:
             if self._cache and self._cache.job == job.id:
                 self._cache = replace(self._cache, interior=(inner_key, answer))
@@ -690,7 +716,7 @@ class JobStore:
                     return
                 self._forget_older(job)
                 result = self._build(job, BuildOptions(
-                    lay=job.lay, paint=job.paint, interior=job.interior))
+                    lay=job.lay, paint=job.paint, interior=job.interior, targets=job.targets))
             with self._lock:
                 if not job.cancel:
                     job.result, job.state, job.step = result, "done", "Fertig"
@@ -889,12 +915,14 @@ _windows = _Windows() if os.name == "nt" else None
 def run_ship(
     store: JobStore, images: Path | Sequence[Path], ships_dir: Path, lay: str = "auto",
     paint: str = "normal", interior: InteriorSettings | None = InteriorSettings(),
+    targets: TargetSettings | None = None,
 ) -> None:
     """Turn the images of one ship into <ships_dir>/<name of the first image>.xml."""
     images = [images] if isinstance(images, Path) else list(images)
     check_count(len(images))
     started = time.monotonic()
-    job_id = store.create([image.read_bytes() for image in images], lay, paint, interior)
+    job_id = store.create(
+        [image.read_bytes() for image in images], lay, paint, interior, targets)
     step = None
     while (status := store.status(job_id))["state"] == "running":
         if status["step"] != step:
@@ -910,6 +938,10 @@ def run_ship(
         print(f"Form aus Bild {result.shape}")
     if result.values:
         print(_summary(result.values))
+    if targets and not interior:
+        print("Ohne Innenleben wirken die Zielvorgaben nicht.")
+    for found in result.checks:
+        print(_check_line(found))
     for note in result.notes:
         print(f"Hinweis: {note}")
     print(f"{time.monotonic() - started:6.1f} s  {len(result.ship.blocks)} Blöcke: "
@@ -932,6 +964,50 @@ def _summary(values: Values) -> str:
     return "\n".join(lines + [f"geschätzt: {text}" for text in german(values.estimated)])
 
 
+def _check_line(check: dict) -> str:
+    """One target: met or missed, wanted, reached and why."""
+    def number(value) -> str:
+        return f"{value:.0f}" if value >= 100 else f"{round(value, 2):g}".replace(".", ",")
+
+    agility = check["name"] == "agility"
+    name = ("min_" if f"min_{check['name']}" in TARGET_LABELS else "max_") + check["name"]
+    wanted = AGILITY_WORDS[check["wanted"]] if agility else number(check["wanted"])
+    text = (f"{'erfüllt' if check['met'] else 'verfehlt'}: {TARGET_LABELS[name]}: gewünscht "
+            f"{wanted}, erreicht {number(check['reached'])}{' rad/s' if agility else ''}")
+    return text if check["met"] else f"{text}. {check['reason']}"
+
+
+# switch -> target
+_TARGET_SWITCHES = {
+    "--kosten": "max_credits", "--materialmenge": "max_material", "--slots": "min_slots",
+    "--jaeger": "min_fighters", "--torpedos": "min_torpedoes", "--tempo": "min_speed",
+    "--wendigkeit": "min_agility",
+}
+
+
+def _targets(argv: list[str]) -> TargetSettings | None:
+    """Take the targets out of argv; ValueError with the switch for a wrong value."""
+    found = {}
+    for switch, name in _TARGET_SWITCHES.items():
+        while switch in argv:
+            at = argv.index(switch)
+            word = "".join(argv[at + 1:at + 2]).lower()
+            del argv[at:at + 2]
+            if name == "min_agility":
+                steps = {german_word: key for key, german_word in AGILITY_WORDS.items()}
+                word = steps.get(word.replace("ae", "ä"), "")
+            else:
+                if re.fullmatch(r"\d{1,3}(\.\d{3})+", word):  # 40.000
+                    word = word.replace(".", "")
+                word = word.replace(",", ".")
+            try:
+                TargetSettings(**{name: word})
+            except ValidationError as error:
+                raise ValueError(f"{switch}: Dieser Wert geht nicht.") from error
+            found[name] = word
+    return TargetSettings(**found) if found else None
+
+
 _USAGE = f"""Aufruf: mise run ship -- [Schalter] <Bild> [weitere Bilder desselben Schiffs, höchstens {MAX_IMAGES}]
   --lage auto|liegend|ki       wie das Schiff liegt
   --farben aus|normal|fein     Farbdetails
@@ -941,6 +1017,14 @@ _USAGE = f"""Aufruf: mise run ship -- [Schalter] <Bild> [weitere Bilder desselbe
   --panzerung keine|wenig|mittel|viel   (ohne: nach Klasse)
   --mit Teil,...               zusätzlich einbauen
   --ohne Teil,...              weglassen
+Zielvorgaben (nur mit Innenleben, sie können die Länge ändern):
+  --kosten Zahl                höchstens so viele Credits
+  --materialmenge Zahl         höchstens so viel Material
+  --slots Zahl                 mindestens so viele Systemslots
+  --jaeger Zahl                Platz für mindestens so viele kleine Jäger (große brauchen bis zu 8-mal so viel)
+  --torpedos Zahl              mindestens so viel Torpedo-Lagerplatz (ein Torpedo braucht 1 bis 25)
+  --tempo Zahl                 mindestens so viele m/s
+  --wendigkeit träge|mittel|wendig
 Teile: {", ".join(WORDS)}
 Umlaute als ae, oe, ue. --help zeigt diese Hilfe."""
 
@@ -1014,6 +1098,10 @@ def main(argv: list[str]) -> None:
     lay = option("--lage", {"auto": "auto", "liegend": "flat", "ki": "upright"})
     paint = option("--farben", {"normal": "normal", "aus": "off", "fein": "fine"})
     try:
+        targets = _targets(argv)
+    except ValueError as error:
+        sys.exit(f"{error}\n{_USAGE}")
+    try:
         interior = _interior(argv)
     except ValueError:
         sys.exit(_USAGE)
@@ -1026,6 +1114,8 @@ def main(argv: list[str]) -> None:
     try:
         # only what differs from the default of run_ship
         changed = {} if interior == InteriorSettings() else {"interior": interior}
+        if targets:
+            changed["targets"] = targets
         run_ship(store, [Path(name) for name in argv], SHIPS_DIR, lay, paint, **changed)
     except (JobError, ExportError, OSError) as error:
         sys.exit(str(error))

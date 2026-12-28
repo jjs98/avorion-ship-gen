@@ -10,6 +10,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from avogen.interior.options import (
     ALWAYS, ARMOR, CLASSES, EXTRAS, LABELS, MATERIALS, OPTIONAL, InteriorOptions, buildable,
 )
+from avogen.interior.targets import AGILITY, AGILITY_WORDS, Targets, impossible
 from avogen.interior.values import Values, load_data, usable_material
 
 ARMOR_LABELS = {"none": "Keine", "low": "Wenig", "medium": "Mittel", "high": "Viel"}
@@ -39,6 +40,12 @@ FIELD_LABELS = {
     "enabled": "An/Aus", "ship_class": "Klasse", "material": "Material", "armor": "Panzerung",
     "amounts": "Mengen", "select": "Wählbare Teile", "extras": "Extras",
 }
+TARGET_LABELS = {
+    "max_credits": "Höchstkosten (Credits)", "max_material": "Höchstmenge Material",
+    "min_slots": "Slots mindestens", "min_fighters": "Kleine Jäger mindestens",
+    "min_torpedoes": "Torpedo-Lagerplatz mindestens", "min_speed": "Tempo mindestens (m/s)",
+    "min_agility": "Wendigkeit mindestens",
+}
 # names of the parts that the command line takes
 WORDS = {
     "frachtraum": "CargoBay", "schild": "ShieldGenerator", "integritaetsfeld": "IntegrityGenerator",
@@ -66,6 +73,39 @@ class InteriorSettings(BaseModel):
 
     def options(self) -> InteriorOptions:
         return InteriorOptions(**{**self.model_dump(), "extras": frozenset(self.extras)})
+
+
+def _target(highest: float):
+    return Field(None, ge=0, le=highest, allow_inf_nan=False)
+
+
+class TargetSettings(BaseModel):
+    """Targets as a request sends them; a missing one does not matter."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    max_credits: float | None = _target(1e15)
+    max_material: float | None = _target(1e15)
+    min_slots: int | None = _target(1000)
+    min_fighters: int | None = _target(1e5)
+    min_torpedoes: float | None = _target(1e7)
+    min_speed: float | None = _target(1e5)
+    min_agility: Literal[tuple(AGILITY)] | None = None
+
+    def targets(self) -> Targets:
+        return Targets(**self.model_dump())
+
+
+def impossible_targets(interior: InteriorSettings, targets: TargetSettings) -> dict[str, str]:
+    """By target what cannot be met whatever the hull looks like."""
+    if not interior.enabled:
+        return {}  # targets have no effect then
+    found = {}
+    for name, value in targets.model_dump(exclude_none=True).items():
+        reasons = impossible(interior.options(), Targets(**{name: value}))
+        if reasons:
+            found[name] = " ".join(reasons)
+    return found
 
 
 def _materials(name: str) -> list[int]:
@@ -97,6 +137,7 @@ def choices() -> dict:
              "built": _built(name)}
             for group, names in groups for name in names],
         "defaults": InteriorSettings().model_dump(),
+        "agility": [{"id": key, "label": AGILITY_WORDS[key]} for key in AGILITY],
     }
 
 
