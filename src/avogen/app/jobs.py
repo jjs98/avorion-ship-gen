@@ -25,7 +25,7 @@ from PIL import Image, ImageOps
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from avogen.app.export import ExportError, save_ship
-from avogen.app.interior import WORDS, InteriorSettings
+from avogen.app.interior import WORDS, InteriorSettings, german
 from avogen.blockshapes import SHAPES_FILE
 from avogen.build import orient, views
 from avogen.build import colors as coloring
@@ -58,8 +58,10 @@ _AI_BUSY = (
 TOO_LARGE_TOGETHER = f"Die Bilder sind zusammen größer als {MAX_TOTAL // 1024 // 1024} MB."
 _STANDING_NOTE = "Falls das Schiff steht statt zu liegen: Lage auf „Hingelegt“ stellen."
 _HULL_LIMITED = (
-    f"Mit Innenleben hat die Hülle höchstens {HULL_WITH_INTERIOR} Blöcke. "
-    "Reicht das nicht, fallen zuerst die unwichtigsten Farbfelder weg.")
+    f"Damit das Innenleben hineinpasst, hat die Hülle höchstens {HULL_WITH_INTERIOR} Blöcke. "
+    "Farbfelder oder Details sind deshalb weggefallen.")
+_HULL_NOT_LIMITED = (
+    "Die Hülle ließ sich nicht klein genug bauen. Dem Innenleben kann deshalb Platz fehlen.")
 _log = logging.getLogger(__name__)
 
 
@@ -106,6 +108,7 @@ class ShipResult(BuildResult):
     values: Values | None = None  # None without an interior
     placed: dict | None = None  # volume per component
     interior_notes: list = field(default_factory=list)  # also part of notes
+    interior: dict | None = None  # the settings of the request, also if switched off
 
 
 @dataclass
@@ -144,7 +147,8 @@ class _Cache:
     image: Image.Image  # the first one
     analysis: "coloring.ImageColors | None"  # of several images, else that of the result
     options: tuple  # (detail, symmetry, glow, style, layers, paint) of the hulls
-    # by block limit (None or HULL_WITH_INTERIOR), unflipped, at the default length
+    # (hull, note about its limit or None) by block limit (None or HULL_WITH_INTERIOR),
+    # unflipped, at the default length
     hulls: dict
     interior: tuple | None = None  # (everything it depends on, ShipResult) of the last one
 
@@ -405,6 +409,8 @@ class JobStore:
             except BuildError as error:
                 check_newest()
                 raise JobError(422, str(error)) from error
+            except JobError:
+                raise  # superseded between hull and interior
             except Exception as error:
                 _log.exception("Blockbau von Auftrag %s", job.id)
                 raise JobError(500, "Das Schiff konnte nicht gebaut werden.") from error
@@ -450,9 +456,9 @@ class JobStore:
         hulls = dict(cache.hulls) if cache and cache.options == key else {}
         interior = options.interior if options.interior and options.interior.enabled else None
         limit = HULL_WITH_INTERIOR if interior else None
-        result = hulls.get(limit)
+        result, limit_note = hulls.get(limit, (None, None))
         if result is None:
-            earlier = analysis or (next(iter(cache.hulls.values())).analysis if cache else None)
+            earlier = analysis or (next(iter(cache.hulls.values()))[0].analysis if cache else None)
             hull = HullOptions(
                 detail=options.detail, symmetry=options.symmetry, glow=options.glow,
                 style=options.style, layers=layers, mirror=mirror,
@@ -464,9 +470,13 @@ class JobStore:
                     raise
                 # a shape that needs more: the interior then says what does not fit
                 result = build_ship(mesh, image, replace(hull, max_blocks=None), earlier)
+                limit_note = _HULL_NOT_LIMITED
+            else:
+                if limit and getattr(result, "limited", False):
+                    limit_note = _HULL_LIMITED
             result = replace(result, notes=result.notes + notes, shape=chosen, shapes=shapes,
                 best=best, images=max(images, 1))
-            hulls[limit] = result
+            hulls[limit] = result, limit_note
         finished = None
         inner_key = (
             key, options.length, options.flip_front, options.flip_up,
@@ -482,18 +492,16 @@ class JobStore:
             return finished[1]
         ship = flip(stretch(result.ship, options.length), options.flip_front, options.flip_up)
         hull_values = {f.name: getattr(result, f.name) for f in fields(BuildResult)}
+        settings = options.interior and options.interior.model_dump()
         if not interior:
-            return ShipResult(**hull_values | {"ship": ship})
+            return ShipResult(**hull_values | {"ship": ship}, interior=settings)
         check()
         inside = build_interior(ship, interior.options())
-        added = list(inside.notes)
-        if (options.detail > HULL_WITH_INTERIOR * 0.95
-                or len(result.ship.blocks) > HULL_WITH_INTERIOR - 20):
-            added.insert(0, _HULL_LIMITED)
+        added = ([limit_note] if limit_note else []) + inside.notes
         answer = ShipResult(
             **hull_values | {"ship": inside.ship, "notes": result.notes + added},
             values=inside.values if inside.placed else None,
-            placed=inside.placed or None, interior_notes=added)
+            placed=inside.placed or None, interior_notes=added, interior=settings)
         with self._lock:
             if self._cache and self._cache.job == job.id:
                 self._cache = replace(self._cache, interior=(inner_key, answer))
@@ -904,13 +912,19 @@ def run_ship(
 
 
 def _summary(values: Values) -> str:
-    """The most important values on two lines."""
-    return (
-        f"Tempo {values.max_velocity:.0f} m/s, Beschleunigung {values.acceleration:.0f} m/s², "
-        f"Gieren {values.yaw:.2f} rad/s, Slots {values.sockets}\n"
+    """The most important values on two lines, then what of them is only estimated."""
+    # the model says so for ships larger than the measured ones
+    rough = any(text.startswith("Tempo und Drehen") for text in values.estimated)
+    mark = " (geschätzt)" if rough else ""
+    lines = [
+        f"Tempo {values.max_velocity:.0f} m/s{mark}, "
+        f"Beschleunigung {values.acceleration:.0f} m/s²{mark}, "
+        f"Gieren {values.yaw:.2f} rad/s{mark}, Slots {values.sockets}",
         f"Strom {values.energy_yield / 1e9:.2f} GW (Verbrauch {values.energy_use / 1e9:.2f} GW), "
         f"Crew {values.crew_needed} von {values.crew_places} Plätzen, "
-        f"Kosten {values.money:.0f} Credits und {values.resources:.0f} Material")
+        f"Kosten {values.money:.0f} Credits und {values.resources:.0f} Material",
+    ]
+    return "\n".join(lines + [f"geschätzt: {text}" for text in german(values.estimated)])
 
 
 _USAGE = f"""Aufruf: mise run ship -- [Schalter] <Bild> [weitere Bilder desselben Schiffs, höchstens {MAX_IMAGES}]
@@ -957,6 +971,7 @@ def _interior(argv: list[str]) -> InteriorSettings | None:
             None),
         "select": {}, "extras": [],
     }
+    # "--ohne" comes second: it wins over "--mit"
     for name, on in (("--mit", True), ("--ohne", False)):
         for word in ",".join(values(name)).split(","):
             if not word:
@@ -965,6 +980,7 @@ def _interior(argv: list[str]) -> InteriorSettings | None:
             if part in OPTIONAL:
                 settings["select"][part] = on
             elif part in EXTRAS:
+                settings["extras"] = [e for e in settings["extras"] if e != part]
                 if on:
                     settings["extras"].append(part)
             else:

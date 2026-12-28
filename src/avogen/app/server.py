@@ -22,7 +22,7 @@ from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from avogen.app.catalog import build_catalog
 from avogen.app.export import ExportError
-from avogen.app.interior import InteriorSettings, choices, values_json
+from avogen.app.interior import FIELD_LABELS, InteriorSettings, choices, values_json
 from avogen.app.jobs import (
     MAX_TOTAL, MAX_UPLOAD, TOO_LARGE_TOGETHER, BuildOptions, JobError, JobStore, check_count,
 )
@@ -241,7 +241,9 @@ def _field(location: tuple) -> str:
     """The name of a refused value."""
     if location[1] != "interior":
         return str(location[1])
-    return f"Innenleben ({location[2]})" if len(location) > 2 else "Innenleben"
+    if len(location) == 2:
+        return "Innenleben"
+    return f"Innenleben ({FIELD_LABELS.get(location[2], 'unbekannte Angabe')})"
 
 
 def _result_json(result: BuildResult) -> dict:
@@ -253,7 +255,8 @@ def _result_json(result: BuildResult) -> dict:
         "shape": result.shape, "best": result.best, "shapes": list(result.shapes),
         "images": result.images, "one_sided": result.parts,
         "values": values and values_json(values, placed),
-        "placed": placed, "interior_notes": getattr(result, "interior_notes", [])}
+        "placed": placed, "interior_notes": getattr(result, "interior_notes", []),
+        "interior": getattr(result, "interior", None)}
 
 
 def _size(blocks: list[Block]) -> list[float]:

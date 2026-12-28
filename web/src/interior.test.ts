@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { jobApi, type InteriorChoices, type InteriorValues } from "./api";
 import { DEFAULT_SETTINGS, Generator, type GeneratorApi, type Store } from "./generate";
 import {
-  armorLabel, isOn, materialHint, setAmount, setOn, valueRows,
+  armorLabel, buildingText, choicesLoader, groupNotes, isOn, materialHint, setAmount, setOn, valueRows,
 } from "./interior";
 
 const choices: InteriorChoices = {
@@ -150,5 +150,113 @@ describe("settings", () => {
     expect(JSON.parse(send.mock.calls[1][1].body as string)).not.toHaveProperty("interior");
     await jobApi.build("j", { ...DEFAULT_SETTINGS, interior: defaults });
     expect(JSON.parse(send.mock.calls[2][1].body as string).interior).toEqual(defaults);
+  });
+});
+
+describe("after a reload", () => {
+  const ship = (interior: InteriorChoices["defaults"] | null) =>
+    ({ name: "s", size: [1, 2, 3], blocks: [], iou: 1, notes: [], symmetric: true, interior });
+  const saved = (settings: object, built = true) => JSON.stringify(
+    { job: "j", fileName: "a.png", images: 1, exportName: "a", startedAt: 0, settings, built });
+
+  async function restore(value: string, loaded: ReturnType<typeof ship>, offerFirst: boolean) {
+    vi.useFakeTimers();
+    const api = {
+      status: vi.fn(async () => ({ state: "done" as const, step: "Fertig", message: null })),
+      ship: vi.fn(async () => loaded), build: vi.fn(async () => loaded),
+    } as unknown as GeneratorApi;
+    const generator = new Generator(api, { load: () => value, save: () => {} });
+    generator.restore();
+    if (offerFirst) generator.offerInterior(defaults);
+    await vi.advanceTimersByTimeAsync(0);
+    if (!offerFirst) generator.offerInterior(defaults);
+    await vi.advanceTimersByTimeAsync(400);
+    return { api, generator };
+  }
+
+  it.each([true, false])("shows the switch of a ship without an interior as off (%s)", async (first) => {
+    const { generator } = await restore(saved({}), ship(null), first);
+    expect(generator.state.settings.interior?.enabled).toBe(false);
+  });
+
+  it.each([true, false])("shows the interior the ship was built with (%s)", async (first) => {
+    const miner = { ...defaults, ship_class: "miner" };
+    const { generator } = await restore(saved({}), ship(miner), first);
+    expect(generator.state.settings.interior).toEqual(miner);
+  });
+
+  it("builds pending settings, not those of the old ship", async () => {
+    const miner = { ...defaults, ship_class: "miner" };
+    const { api } = await restore(saved({ interior: miner }, false), ship(defaults), true);
+    expect(vi.mocked(api.build).mock.calls[0][1].interior).toEqual(miner);
+  });
+
+  it("keeps the interior in a change before the choices are there", async () => {
+    vi.useFakeTimers();
+    const loaded = ship(defaults);
+    const api = {
+      status: vi.fn(async () => ({ state: "done" as const, step: "Fertig", message: null })),
+      ship: vi.fn(async () => loaded), build: vi.fn(async () => loaded),
+    } as unknown as GeneratorApi;
+    const generator = new Generator(api, { load: () => saved({}), save: () => {} });
+    generator.restore();
+    await vi.advanceTimersByTimeAsync(0);
+    generator.change({ length: 40 });
+    await vi.advanceTimersByTimeAsync(400);
+    expect(vi.mocked(api.build).mock.calls[0][1].interior).toEqual(defaults);
+  });
+});
+
+describe("choices", () => {
+  it("are asked again after a failure, and only until they are there", async () => {
+    const fetch = vi.fn<() => Promise<InteriorChoices>>()
+      .mockRejectedValueOnce(new Error("weg")).mockResolvedValue(choices);
+    const offered = vi.fn();
+    const load = choicesLoader(fetch, offered);
+    await load();
+    expect(offered).not.toHaveBeenCalled();
+    await Promise.all([load(), load()]);
+    await load();
+    expect(fetch).toHaveBeenCalledTimes(2);
+    expect(offered).toHaveBeenCalledExactlyOnceWith(choices);
+  });
+});
+
+describe("waiting", () => {
+  const off = { ...defaults, enabled: false };
+  const built = (interior: typeof defaults | null | undefined) =>
+    ({ name: "s", size: [], blocks: [], iou: 1, notes: [], symmetric: true, interior });
+
+  it("says which hull is being built after the switch", () => {
+    expect(buildingText(built(null), defaults)).toBe("Die Hülle wird für das Innenleben neu gebaut …");
+    expect(buildingText(built(off), defaults)).toBe("Die Hülle wird für das Innenleben neu gebaut …");
+    expect(buildingText(built(defaults), off)).toBe("Die Hülle ohne Innenleben wird gebaut …");
+    expect(buildingText(built(defaults), defaults)).toBe("Wird neu gebaut …");
+    expect(buildingText(built(undefined), undefined)).toBe("Wird neu gebaut …");
+  });
+});
+
+describe("notes", () => {
+  it("puts what was left out or replaced first and folds the general remarks", () => {
+    const found = groupNotes([
+      "Wegen der Blockzahl ist das Innenleben gröber aufgeteilt.",
+      "Schildgenerator: in Titan nicht baubar, weggelassen.",
+      "Computerkern: in Titan nicht baubar, weggelassen.",
+      "Trägheitsdämpfer: in Titan nicht baubar, verwendet wird Eisen.",
+      "Hyperraumkern: in Titan nicht baubar, weggelassen.",
+      "Der Energieverbrauch beim Boosten ist unbekannt.",
+      "Nicht genug Quartiere für die nötige Crew.",
+      "Geschätzt – Leuchtblöcke sind wie Hülle gerechnet.",
+    ]);
+    expect(found.main).toEqual([
+      "In Titan nicht baubar und weggelassen: Schildgenerator, Computerkern, Hyperraumkern",
+      "Trägheitsdämpfer: in Titan nicht baubar, verwendet wird Eisen.",
+      "Nicht genug Quartiere für die nötige Crew.",
+    ]);
+    expect(found.more).toEqual([
+      "Wegen der Blockzahl ist das Innenleben gröber aufgeteilt.",
+      "Der Energieverbrauch beim Boosten ist unbekannt.",
+      "Geschätzt – Leuchtblöcke sind wie Hülle gerechnet.",
+    ]);
   });
 });

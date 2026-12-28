@@ -5,6 +5,7 @@ import {
 import {
   canBuild, canCancel, canExport, canStart, duration, Generator, MAX_IMAGES, type GeneratorState,
 } from "./generate";
+import { buildingText, choicesLoader } from "./interior";
 import { InteriorPanel } from "./interiorPanel";
 import { GROUPS, materialName, orientation, typeInfo, groupOf, type Catalog, type ShipBlock } from "./geometry";
 import { TextureSwitch, type SwitchState } from "./textureSwitch";
@@ -210,7 +211,8 @@ function drawStage(): void {
   const state = generator.state;
   const ship = shownShip();
   const key = (tab === "create" ? state.shipJob : current) ?? "";
-  write("rebuilding", tab === "create" && state.building && ship ? "Wird neu gebaut …" : "");
+  write("rebuilding", tab === "create" && state.building && ship
+    ? buildingText(state.ship, state.settings.interior) : "");
   interior.showValues(tab === "create" ? state.ship : undefined);
 
   // a failure is shown by stageMessage
@@ -416,6 +418,11 @@ function drawPanel(): void {
   for (const [key, id] of Object.entries(flags)) {
     element<HTMLInputElement>(id).checked = settings[key as keyof typeof flags];
   }
+  // a ship with an interior: the server has choices, so ask again if they are missing
+  if (ship !== checked) {
+    checked = ship;
+    if (ship?.values) void loadInterior();
+  }
   interior.draw(settings.interior, canBuild(state));
   write("build-error", state.buildError ?? "");
   element("rebuild").hidden = !state.buildError;
@@ -579,17 +586,16 @@ element("clear").addEventListener("click", () => {
 });
 shape.addEventListener("change", () => generator.change({ shape: Number(shape.value) }));
 // a server from before the interior has no such address: the section stays away
-function loadInterior(): void {
-  getInteriorOptions().then((choices) => {
-    interior.offer(choices);
-    generator.offerInterior(choices.defaults);
-    drawPanel();
-  }, () => {});
-}
+const loadInterior = choicesLoader(getInteriorOptions, (choices) => {
+  interior.offer(choices);
+  generator.offerInterior(choices.defaults);
+  drawPanel();
+});
+let checked: object | undefined; // the last ship looked at for an interior
 
 element("generate").addEventListener("click", () => {
   retryCatalog();
-  loadInterior();
+  void loadInterior();
   void generator.start();
 });
 element("cancel").addEventListener("click", () => void generator.cancel());
@@ -648,6 +654,6 @@ display.cut = Number(cut.value) / Number(cut.max);
 generator.restore();
 drawPanel();
 drawStage();
-loadInterior();
+void loadInterior();
 void loadList();
 void textureSwitch.load();

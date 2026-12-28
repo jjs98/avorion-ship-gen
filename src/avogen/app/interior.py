@@ -31,8 +31,13 @@ HELP = {
     "Academy": "Bildet Crew zu Spezialisten aus.",
     "CloningPod": "Züchtet neue Crewmitglieder.",
     "Transporter": "Schickt Waren ohne Andocken hinüber (mit passendem System).",
-    "Assembly": "Werkstatt, die Jäger herstellt.",
+    "Assembly": "Baut Kopien deiner Jäger an Bord.",
     "TurretBase": "Sockel, auf denen Geschütze stehen.",
+}
+# what the page calls the settings
+FIELD_LABELS = {
+    "enabled": "An/Aus", "ship_class": "Klasse", "material": "Material", "armor": "Panzerung",
+    "amounts": "Mengen", "select": "Wählbare Teile", "extras": "Extras",
 }
 # names of the parts that the command line takes
 WORDS = {
@@ -102,8 +107,13 @@ def values_json(values: Values, placed: dict) -> dict:
         unit = load_data()["components"][name]["volume_per_unit"]
         found[key] = math.floor(placed.get(name, 0) / unit + 1e-9)
     # the model names components as the data file does
-    found["estimated"] = [_german(text) for text in values.estimated]
+    found["estimated"] = german(values.estimated)
     return found
+
+
+def german(estimated: tuple) -> list[str]:
+    """The estimates of the model in plain words."""
+    return [_german(text) for text in estimated]
 
 
 def _german(text: str) -> str:

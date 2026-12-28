@@ -93,6 +93,7 @@ summary h2 { display: inline; }
 .parts li + li { margin-top: 4px; }
 .parts p { grid-column: 1 / -1; font-size: 12px; }
 #values-box .notes { margin-top: 10px; }
+#more-notes { margin-top: 8px; }
 .notes li { padding: 6px 8px; border-left: 3px solid #ffc53d; background: var(--bg); overflow-wrap: anywhere; }
 .notes li + li { margin-top: 4px; }
 .notes:empty { display: none; }

@@ -82,6 +82,7 @@ export interface GeneratedShip extends Ship {
   one_sided?: number; // parts of a symmetric ship that are on one side only
   values?: InteriorValues | null;
   interior_notes?: string[]; // those of the notes that are about the interior
+  interior?: InteriorSettings | null; // built with; missing from older servers
 }
 
 const NO_SERVER = "Server nicht erreichbar. Läuft „mise run app“ noch?";

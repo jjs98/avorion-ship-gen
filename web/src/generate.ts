@@ -113,9 +113,16 @@ export class Generator {
   /** The server has an interior; its defaults are what the first ship of a job gets. */
   offerInterior(defaults: InteriorSettings): void {
     this.interiorDefaults = defaults;
-    if (!this.state.settings.interior) {
-      this.set({ settings: { ...this.state.settings, interior: defaults } });
-    }
+    // during a reload the ship still to come says what the switch shows
+    if (this.state.settings.interior || this.restoring) return;
+    this.set({ settings: { ...this.state.settings, interior: this.interiorOf(this.state.ship) } });
+  }
+
+  // the settings that fit a ship; undefined as long as nothing is known about an interior
+  private interiorOf(ship?: GeneratedShip): InteriorSettings | undefined {
+    const known = this.state.settings.interior ?? this.interiorDefaults;
+    if (ship?.interior) return ship.interior;
+    return ship?.interior === null && known ? { ...known, enabled: false } : known;
   }
 
   private defaults(): BuildSettings {
@@ -273,7 +280,7 @@ export class Generator {
       images: Number(saved.images) || 1,
       exportName: String(saved.exportName),
       startedAt: Number(saved.startedAt),
-      settings: { ...this.defaults(), ...saved.settings },
+      settings: { ...DEFAULT_SETTINGS, ...saved.settings },
     });
     void this.poll(this.generation);
   }
@@ -340,6 +347,10 @@ export class Generator {
     });
     const unbuilt = this.unbuilt;
     this.unbuilt = false;
+    // settings that wait to be built stay, else the switch shows the ship
+    if (!(unbuilt && this.state.settings.interior)) {
+      this.set({ settings: { ...this.state.settings, interior: this.interiorOf(ship) } });
+    }
     if (unbuilt) this.change({});
   }
 

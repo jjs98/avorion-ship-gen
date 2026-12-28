@@ -1,5 +1,7 @@
 // The interior settings and values. No DOM here; interiorPanel.ts draws them.
-import type { InteriorChoices, InteriorComponent, InteriorSettings, InteriorValues } from "./api";
+import type {
+  GeneratedShip, InteriorChoices, InteriorComponent, InteriorSettings, InteriorValues,
+} from "./api";
 
 export type Amount = "less" | "normal" | "more";
 
@@ -69,4 +71,46 @@ export function valueRows(v: InteriorValues): [string, string][] {
     ["Kosten (Credits)", whole.format(v.money)],
     ["Kosten (Material)", whole.format(v.resources)],
   ];
+}
+
+/** Asks for the choices until they are there; safe to call again. */
+export function choicesLoader(
+  fetch: () => Promise<InteriorChoices>, offer: (choices: InteriorChoices) => void,
+): () => Promise<void> {
+  let request: Promise<void> | undefined;
+  return () => request ??= fetch().then(offer, () => {
+    request = undefined; // an older server never has them
+  });
+}
+
+/** What is shown over the ship while it is built; the first switch builds another hull. */
+export function buildingText(ship: GeneratedShip | undefined, settings?: InteriorSettings): string {
+  const built = ship?.interior;
+  if (built === undefined || !settings || !!built?.enabled === settings.enabled) return "Wird neu gebaut …";
+  return settings.enabled
+    ? "Die Hülle wird für das Innenleben neu gebaut …"
+    : "Die Hülle ohne Innenleben wird gebaut …";
+}
+
+// remarks that hold for nearly every ship
+const GENERAL = [/gröber aufgeteilt/, /beim Boosten/, /^Geschätzt/];
+const LEFT_OUT = /^(.+): in (\S+) nicht baubar, weggelassen\.$/;
+
+/** What was left out or replaced and warnings first; the general remarks apart. */
+export function groupNotes(notes: string[]): { main: string[]; more: string[] } {
+  const parts: string[] = [];
+  let material = "";
+  const rest: string[] = [];
+  const more: string[] = [];
+  for (const note of notes) {
+    const out = LEFT_OUT.exec(note);
+    if (out) {
+      parts.push(out[1]);
+      material = out[2];
+    } else {
+      (GENERAL.some((pattern) => pattern.test(note)) ? more : rest).push(note);
+    }
+  }
+  const together = parts.length ? [`In ${material} nicht baubar und weggelassen: ${parts.join(", ")}`] : [];
+  return { main: [...together, ...rest], more };
 }

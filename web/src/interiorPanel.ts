@@ -1,6 +1,8 @@
 // Draws the section "Innenleben" and the table of values.
 import type { GeneratedShip, InteriorChoices, InteriorComponent, InteriorSettings } from "./api";
-import { AMOUNTS, armorLabel, isOn, materialHint, setAmount, setOn, valueRows, type Amount } from "./interior";
+import {
+  AMOUNTS, armorLabel, groupNotes, isOn, materialHint, setAmount, setOn, valueRows, type Amount,
+} from "./interior";
 
 const element = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 
@@ -26,16 +28,16 @@ function row(
   const hint = make("p", { id: `hint-${part.id}`, className: "warn" });
   const amount = make("select", {}, ...AMOUNTS.map(([value, label]) => new Option(label, value)));
   amount.setAttribute("aria-label", `Menge ${part.name}`);
-  amount.setAttribute("aria-describedby", hint.id);
+  amount.setAttribute("aria-describedby", `${help.id} ${hint.id}`);
   amount.addEventListener("change", () => change(setAmount(part.id, current(), amount.value as Amount)));
   const box = make("input", { type: "checkbox" });
   box.setAttribute("aria-describedby", `${help.id} ${hint.id}`);
   box.addEventListener("change", () => change(setOn(part, current(), box.checked)));
   const fixed = part.group === "always";
   const head = fixed
-    ? make("span", { textContent: part.name, title: part.help })
+    ? make("span", { textContent: part.name })
     : make("label", {}, box, ` ${part.name}`);
-  const item = make("li", {}, head, amount, ...(fixed ? [hint] : [help, hint]));
+  const item = make("li", {}, head, amount, help, hint);
   return {
     item,
     show(settings) {
@@ -93,7 +95,7 @@ export class InteriorPanel {
     this.settings = settings;
     const choices = this.choices;
     element("interior-box").hidden = !choices || !settings;
-    element("hull-only").hidden = !!choices;
+    element("hull-only").hidden = !!choices || !!settings;
     if (!choices || !settings) return;
     element<HTMLInputElement>("interior-on").checked = settings.enabled;
     element<HTMLInputElement>("interior-on").disabled = !usable;
@@ -119,7 +121,11 @@ export class InteriorPanel {
     element("values").replaceChildren(...(ship?.values ? valueRows(ship.values) : []).flatMap(
       ([term, value]) => [make("dt", { textContent: term }), make("dd", { textContent: value })]));
     const estimates = (ship?.values?.estimated ?? []).map((text) => `Geschätzt – ${text}`);
-    element("interior-notes").replaceChildren(
-      ...[...notes, ...estimates].map((note) => make("li", { textContent: note })));
+    const { main, more } = groupNotes([...notes, ...estimates]);
+    const list = (id: string, texts: string[]) =>
+      element(id).replaceChildren(...texts.map((note) => make("li", { textContent: note })));
+    list("interior-notes", main);
+    list("more-notes-list", more);
+    element("more-notes").hidden = !more.length;
   }
 }
