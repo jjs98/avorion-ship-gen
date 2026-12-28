@@ -1,5 +1,6 @@
 """Jobs that turn images of a ship into a ship file, and the CLI "mise run ship": <images>."""
 
+import contextlib
 import io
 import json
 import logging
@@ -61,6 +62,10 @@ _AI_BUSY = (
 )
 TOO_LARGE_TOGETHER = f"Die Bilder sind zusammen größer als {MAX_TOTAL // 1024 // 1024} MB."
 _STANDING_NOTE = "Falls das Schiff steht statt zu liegen: Lage auf „Hingelegt“ stellen."
+_NO_COMBINED = (
+    "Die Form „Alle Ansichten“ gibt es für diese Bilder nicht. Dafür müssen sie dasselbe Schiff "
+    "gerade von der Seite, von oben oder unten und von vorn oder hinten zeigen und erkennbar "
+    "zusammenpassen. Bitte die Form eines einzelnen Bildes wählen.")
 _HULL_LIMITED = (
     f"Damit das Innenleben hineinpasst, hat die Hülle höchstens {HULL_WITH_INTERIOR} Blöcke. "
     "Farbfelder oder Details sind deshalb weggefallen.")
@@ -456,6 +461,8 @@ class JobStore:
         chosen = options.shape or best
         images = sum(
             (job.folder / numbered("input.png", n)).is_file() for n in range(1, MAX_IMAGES + 1))
+        if chosen == COMBINED and chosen not in shapes:
+            raise BuildError(_NO_COMBINED)
         if chosen not in shapes:
             raise BuildError(f"Für Bild {chosen} gibt es keine 3D-Form.")
         shape = (options.turn, options.align, options.lay, chosen)
@@ -554,10 +561,7 @@ class JobStore:
             with self._lock:
                 step, job.step = job.step, _COMPARING
             try:
-                combined = visual_hull.shape(masks)
-                if combined is not None:
-                    meshes[COMBINED] = job.folder / numbered("mesh.glb", COMBINED)
-                    combined.export(meshes[COMBINED])
+                meshes |= self._combine(job, meshes, masks)
                 job.choice = views.choose(meshes, masks, lambda: job.cancel)
                 job.cameras = {(*key, False): found for key, found in job.choice.cameras.items()}
             except views.Stopped as error:
@@ -569,6 +573,26 @@ class JobStore:
             if job.cancel:
                 raise BuildError("Abgebrochen.")
         return job.choice
+
+    def _combine(self, job: Job, meshes: dict[int, Path], masks: dict) -> dict[int, Path]:
+        """The file of the shape made from all images; empty if there is none. The job goes on
+        without it whatever goes wrong here."""
+        path = job.folder / numbered("mesh.glb", COMBINED)
+        try:
+            path.unlink(missing_ok=True)
+            mesh = visual_hull.shape(masks, meshes, lambda: job.cancel)
+            if mesh is None:
+                return {}
+            data = mesh.export(file_type="glb")
+            path.write_bytes(data)
+            return {COMBINED: path}
+        except views.Stopped:
+            raise
+        except Exception:
+            _log.exception("Form aus allen Ansichten von Auftrag %s", job.id)
+            with contextlib.suppress(OSError):  # half a file is no shape
+                path.unlink(missing_ok=True)
+            return {}
 
     def _shape(
         self, job: Job, options: BuildOptions, number: int, choice: "views.Choice | None"

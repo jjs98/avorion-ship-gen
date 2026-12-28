@@ -1,7 +1,10 @@
 import numpy as np
+import pytest
 import trimesh
 
 from avogen.build import visual_hull
+from avogen.build.camera import Camera, project
+from avogen.build.views import Stopped
 
 
 def body():
@@ -26,12 +29,35 @@ def views(cells):
     return tuple(np.pad(view, 5) for view in (side, top, front))
 
 
-def test_straight_views_give_one_shape_with_every_part():
-    cells = body()
-    side, top, front = views(cells)
-    mesh = visual_hull.shape({1: side, 2: top, 3: front})
+def solid(cells):
+    """A mesh of cells (x, y, z)."""
+    return visual_hull._surface(cells[::2, ::2, ::2])
+
+
+def from_side(cells):
+    """What a good AI makes from the side view: x to the right in the image, y up."""
+    return solid(cells.transpose(2, 1, 0)[:, :, ::-1])
+
+
+@pytest.fixture(scope="module")
+def ship():
+    """(side, top, front, the shape made from the side view)."""
+    return *views(body()), from_side(body())
+
+
+def disc_in_front(mesh):
+    """Whether the disc, the widest part, is at +z."""
+    ends = [mesh.vertices[mesh.vertices[:, 2] * sign > 0.6] for sign in (1, -1)]
+    middle = [np.count_nonzero(np.abs(end[:, 0]) < 0.1) for end in ends]
+    return middle[0] > middle[1]
+
+
+def test_straight_views_give_one_shape_with_every_part(ship):
+    side, top, front, mesh = ship
+    mesh = visual_hull.shape({1: side, 2: top, 3: front}, {1: mesh})
     np.testing.assert_allclose(mesh.extents / mesh.extents[2] * 195, (91, 55, 195), rtol=0.05)
     assert len(mesh.split(only_watertight=False)) == 1
+    assert disc_in_front(mesh)
     # behind the struts there are the two rods and the block, nothing between the rods above
     scale = mesh.extents[2] / 195
     points = (trimesh.sample.sample_surface(mesh, 100_000, seed=0)[0] - mesh.bounds[0]) / scale
@@ -40,27 +66,91 @@ def test_straight_views_give_one_shape_with_every_part():
     assert not ((behind[:, 0] > 25) & (behind[:, 0] < 65) & (behind[:, 1] > 30)).any()
 
 
-def test_mirrored_and_turned_drawings_give_the_same_shape():
-    side, top, front = views(body())
-    straight = visual_hull.shape({1: side, 2: top, 3: front})
-    other = visual_hull.shape({1: side, 2: top[:, ::-1], 3: np.rot90(front), 4: front[:, ::-1]})
+def test_mirrored_and_turned_drawings_give_the_same_shape(ship):
+    side, top, front, mesh = ship
+    straight = visual_hull.shape({1: side, 2: top, 3: front}, {1: mesh})
+    other = visual_hull.shape(
+        {4: side, 2: np.rot90(top), 3: np.rot90(front), 1: front[:, ::-1]}, {4: mesh})
     np.testing.assert_allclose(other.extents, straight.extents, rtol=0.03)
     assert abs(other.area / straight.area - 1) < 0.05
+    assert disc_in_front(other)
 
 
-def test_without_a_view_along_the_length_the_cross_sections_are_round():
-    cells = np.zeros((40, 40, 200), bool)
-    x, y = np.ogrid[:40, :40]
-    cells[(x - 20)**2 + (y - 20)**2 <= 18**2] = True
-    cells[14:26, 14:26] = True
-    side, top, _ = views(cells[:, :32])
-    mesh = visual_hull.shape({1: side, 2: top})
-    width, height, length = mesh.extents
-    assert mesh.volume < 0.93 * width * height * length
+def test_the_bow_is_where_most_drawings_have_it(ship):
+    side, top, front, mesh = ship
+    # the view from above alone is mirrored: it is matched to the side
+    assert disc_in_front(visual_hull.shape({1: side, 2: top[:, ::-1], 3: front}, {1: mesh}))
+    left = mesh.copy()
+    left.apply_transform(np.diag([-1.0, 1, -1, 1]))
+    drawn = {1: side[:, ::-1], 2: top, 3: front, 4: top[::-1]}
+    assert disc_in_front(visual_hull.shape(drawn, {1: left}))
 
 
-def test_views_that_disagree_give_nothing():
-    side, top, front = views(body())
-    assert visual_hull.shape({1: side, 2: top[:, ::2], 3: front}) is None  # half as long
-    assert visual_hull.shape({1: side, 2: side}) is None  # nothing seen from above
-    assert visual_hull.shape({1: top}) is None
+def test_without_a_view_from_every_side_there_is_no_shape(ship):
+    side, top, front, mesh = ship
+    from_top = solid(body().transpose(2, 0, 1)[:, ::-1])
+    for masks in (
+            {1: side, 2: top}, {1: side, 3: front}, {1: side, 3: front, 4: front[:, ::-1]},
+            {2: top, 3: front}, {2: top, 4: top[::-1], 3: front, 5: front[:, ::-1]}, {2: top},
+            {1: np.zeros_like(side), 2: top, 3: front}):
+        assert visual_hull.shape(masks, {1: mesh, 2: from_top}) is None
+
+
+def test_a_set_that_no_shape_confirms_gives_nothing(ship):
+    side, top, front, mesh = ship
+    masks = {1: side, 2: top, 3: front}
+    assert visual_hull.shape(masks, {}) is None
+    # as large as the ship, but a plain block behind that side
+    plain = np.repeat(body().any(0)[None], 100, 0)
+    assert visual_hull.shape(masks, {1: from_side(plain)}) is None
+
+
+def test_the_view_from_above_of_another_ship_gives_nothing(ship):
+    side, top, front, mesh = ship
+    x, z = np.ogrid[-1:1:91j, -1:1:195j]
+    other = np.pad(np.abs(x) <= (z + 1) / 2, 5)  # as long and wide: a wedge
+    assert visual_hull.shape({1: side, 2: other, 3: front}, {1: mesh}) is None
+
+
+def test_views_that_disagree_give_nothing(ship):
+    side, top, front, mesh = ship
+    # half as long
+    assert visual_hull.shape({1: side, 2: top[:, ::2], 3: front}, {1: mesh}) is None
+
+
+def test_a_photo_beside_the_drawings_is_left_out(ship):
+    side, top, front, mesh = ship
+    points = trimesh.sample.sample_surface(mesh, 60_000, seed=0)[0] - mesh.bounds.mean(0)
+    seen = project(points, Camera(35, 30, 0.3, 0.0), np.linalg.norm(points, axis=1).max())
+    x, y = ((seen[:, :2] - seen[:, :2].min(0)) / np.ptp(seen[:, 0]) * 150).astype(int).T
+    photo = np.zeros((y.max() + 1, x.max() + 1), bool)
+    photo[y.max() - y, x] = True
+    straight = visual_hull.shape({2: side, 3: top, 4: front}, {2: mesh})
+    result = visual_hull.shape({1: photo, 2: side, 3: top, 4: front}, {1: mesh, 2: mesh})
+    np.testing.assert_allclose(result.extents, straight.extents)
+    assert result.area == pytest.approx(straight.area)
+
+
+def test_the_search_can_be_stopped(ship):
+    side, top, front, mesh = ship
+    with pytest.raises(Stopped):
+        visual_hull.shape({1: side, 2: top, 3: front}, {1: mesh}, lambda: True)
+
+
+def test_loose_pieces_are_joined_and_crumbs_dropped():
+    cells = np.zeros((60, 60, 120), bool)
+    for x in range(5, 55, 10):  # 5 x 5 x 10 pieces, far more than are kept
+        for y in range(5, 55, 10):
+            for z in range(5, 105, 10):
+                cells[x:x + 5, y:y + 5, z:z + 5] = True
+    cells[5:55, 5:55, 108:112] = True
+    cells[1, 1, 1] = True
+    joined = visual_hull._joined(cells)
+    assert visual_hull.ndimage.label(joined)[1] == 1
+    assert joined[30, 30, 110] and not joined[1, 1, 1]
+
+    def stop():
+        raise Stopped()
+
+    with pytest.raises(Stopped):
+        visual_hull._joined(cells, stop)

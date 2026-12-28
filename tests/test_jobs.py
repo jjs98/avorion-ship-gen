@@ -783,6 +783,51 @@ def test_an_image_without_a_shape_is_a_note(make, two_shapes, known_cameras):
     assert "Aus Bild 2 ließ sich keine 3D-Form erzeugen." in result.notes
 
 
+def test_the_shape_of_all_images_is_offered_with_the_others(
+        make, two_shapes, known_cameras, monkeypatch):
+    mesh, images = two_shapes
+    monkeypatch.setattr(jobs.visual_hull, "shape", lambda *args: box((2, 1, 5)))
+    api = make(mesh=mesh)
+    result = api.store.result(several(api, images))
+    assert (result.shape, result.shapes) == (jobs.COMBINED, (1, 2, jobs.COMBINED))
+
+
+@pytest.mark.parametrize("error", [ValueError, MemoryError])
+def test_a_job_goes_on_without_the_shape_of_all_images(
+        make, two_shapes, known_cameras, monkeypatch, caplog, error):
+    mesh, images = two_shapes
+
+    def broken(*args):
+        raise error("broken")
+
+    monkeypatch.setattr(jobs.visual_hull, "shape", broken)
+    api = make(mesh=mesh)
+    job = several(api, images)
+    assert (api.store.result(job).shape, api.store.result(job).shapes) == (2, (1, 2))
+    assert "Form aus allen Ansichten" in caplog.text
+    missing = api.post(f"/api/jobs/{job}/build", json={"shape": jobs.COMBINED})
+    assert missing.status_code == 422
+    assert "Alle Ansichten" in missing.json()["detail"] and "Bild 7" not in missing.json()["detail"]
+
+
+def test_cancel_while_the_images_are_combined(make, two_shapes, known_cameras, monkeypatch):
+    mesh, images = two_shapes
+    started = threading.Event()
+
+    def slow(masks, meshes, stop):
+        started.set()
+        while not stop():
+            time.sleep(0.01)
+        raise jobs.views.Stopped()
+
+    monkeypatch.setattr(jobs.visual_hull, "shape", slow)
+    api = make(mesh=mesh)
+    job = api.store.create(images)
+    assert started.wait(30)
+    api.store.cancel(job)
+    assert finish(api, job)["state"] == "cancelled"
+
+
 def test_a_bad_image_among_several_is_named(make):
     api = make()
     with pytest.raises(jobs.JobError, match="^Bild 2: "):
