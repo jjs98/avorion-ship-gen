@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { ApiError, type GeneratedShip, type JobStatus } from "./api";
+import { ApiError, jobApi, type GeneratedShip, type JobStatus } from "./api";
 import {
   canBuild, canCancel, canExport, canStart, checkFile, DEFAULT_SETTINGS, duration, exportName,
   Generator, MAX_FAILURES, MAX_IMAGES, type GeneratorApi, type Store,
@@ -537,6 +537,24 @@ describe("several images", () => {
     expect(names()).toEqual(["1.png"]);
     expect(state().fileError).toBe("a.gif: Bitte ein Bild als PNG, JPG, WEBP oder BMP wählen.");
     expect(canStart(state())).toBe(true);
+  });
+
+  it("takes the same file only once", () => {
+    const one = new File(["a"], "1.png", { type: "image/png", lastModified: 5 });
+    generator.pick([one]);
+    generator.pick([new File(["a"], "1.png", { type: "image/png", lastModified: 5 }), image("2.png")]);
+    expect(names()).toEqual(["1.png", "2.png"]);
+    expect(state().fileError).toBe("1.png ist schon gewählt.");
+  });
+
+  it("sends the pose only when it is chosen, so that an older server still answers", async () => {
+    const send = vi.fn(async (_url: string, _init: RequestInit) => new Response("{}"));
+    vi.stubGlobal("fetch", send);
+    await jobApi.build("j", DEFAULT_SETTINGS);
+    await jobApi.build("j", { ...DEFAULT_SETTINGS, lay: "flat" });
+    expect(JSON.parse(send.mock.calls[0][1].body as string)).not.toHaveProperty("lay");
+    expect(JSON.parse(send.mock.calls[1][1].body as string).lay).toBe("flat");
+    vi.unstubAllGlobals();
   });
 
   it("refuses more than 60 MB in all", () => {

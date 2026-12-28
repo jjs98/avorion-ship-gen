@@ -36,7 +36,7 @@ export interface GeneratorState {
 
 export const DEFAULT_SETTINGS: BuildSettings = {
   detail: 800, symmetry: "auto", length: 30, flip_front: false, flip_up: false, glow: true, turn: false,
-  style: "plates", layers: "auto", align: "auto", shape: 0,
+  style: "plates", layers: "auto", align: "auto", shape: 0, lay: "auto",
 };
 export const MAX_IMAGES = 6;
 export const MAX_FAILURES = 5;
@@ -112,7 +112,13 @@ export class Generator {
     const files = [...this.state.files];
     let total = files.reduce((sum, file) => sum + file.size, 0);
     let fileError: string | undefined;
+    const same = (a: File, b: File) =>
+      a.name === b.name && a.size === b.size && a.lastModified === b.lastModified;
     for (const file of picked) {
+      if (files.some((other) => same(other, file))) {
+        fileError = `${file.name} ist schon gewählt.`;
+        continue;
+      }
       const problem = checkFile(file);
       if (problem) {
         fileError = `${file.name}: ${problem}`;

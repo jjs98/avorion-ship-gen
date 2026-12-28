@@ -30,6 +30,7 @@ export interface BuildSettings {
   style: "plates" | "cells";
   layers: "auto" | "vertical" | "sideways" | "lengthwise";
   shape: number; // number of the image whose 3D shape is built, 0: the best one
+  lay: "auto" | "flat" | "upright"; // pose of the shape
 }
 
 export interface GeneratedShip extends Ship {
@@ -92,8 +93,9 @@ export const jobApi = {
   },
   status: (id: string) => requestJson<JobStatus>(job(id)),
   cancel: (id: string) => requestJson<JobStatus>(job(id), { method: "DELETE" }),
-  build: (id: string, settings: BuildSettings) =>
-    postJson<GeneratedShip>(`${job(id)}/build`, settings),
+  // an automatic pose is not sent, so that a server from before it still answers
+  build: (id: string, { lay, ...settings }: BuildSettings) =>
+    postJson<GeneratedShip>(`${job(id)}/build`, lay === "auto" ? settings : { ...settings, lay }),
   ship: (id: string) => requestJson<GeneratedShip>(`${job(id)}/ship`),
   export: (id: string, name: string) => postJson<{ name: string }>(`${job(id)}/export`, { name }),
 };

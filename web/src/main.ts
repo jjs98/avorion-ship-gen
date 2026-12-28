@@ -13,6 +13,7 @@ const edges = element<HTMLInputElement>("edges");
 const file = element<HTMLInputElement>("file");
 const previews = element<HTMLUListElement>("previews");
 const shape = element<HTMLSelectElement>("shape");
+const lay = element<HTMLSelectElement>("lay");
 const detail = element<HTMLInputElement>("detail");
 const symmetry = element<HTMLSelectElement>("symmetry");
 const align = element<HTMLSelectElement>("align");
@@ -389,6 +390,7 @@ function drawPanel(): void {
   detail.value = String(settings.detail);
   symmetry.value = settings.symmetry;
   align.value = settings.align;
+  lay.value = settings.lay;
   style.value = settings.style;
   layers.value = settings.layers;
   element("layers-field").hidden = settings.style !== "plates";
@@ -540,6 +542,9 @@ element("rebuild").addEventListener("click", () => generator.change({}));
 detail.addEventListener("input", () => generator.change({ detail: Number(detail.value) }));
 symmetry.addEventListener("change", () => {
   generator.change({ symmetry: symmetry.value as "auto" | "on" | "off" });
+});
+lay.addEventListener("change", () => {
+  generator.change({ lay: lay.value as "auto" | "flat" | "upright" });
 });
 align.addEventListener("change", () => {
   generator.change({ align: align.value as "auto" | "off" });
