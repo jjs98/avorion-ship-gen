@@ -29,6 +29,7 @@ from avogen.app.interior import (
 from avogen.app.jobs import (
     MAX_TOTAL, MAX_UPLOAD, TOO_LARGE_TOGETHER, BuildOptions, JobError, JobStore, check_count,
 )
+from avogen.app.pictures import PictureStore
 from avogen.app.textures import Textures
 from avogen.build.hull import BuildResult
 from avogen.shipfile import Block, ShipFormatError, read_ship
@@ -51,6 +52,10 @@ class ExportRequest(BaseModel):
     name: str
 
 
+class PictureRequest(BaseModel):
+    prompt: str
+
+
 class ImpossibleRequest(BaseModel):
     interior: InteriorSettings = InteriorSettings()
     targets: TargetSettings
@@ -58,9 +63,10 @@ class ImpossibleRequest(BaseModel):
 
 def create_app(
     ships_dir: Path, static_dir: Path | None = None, jobs: JobStore | None = None,
-    textures: Textures | None = None,
+    textures: Textures | None = None, pictures: PictureStore | None = None,
 ) -> FastAPI:
     jobs = jobs or JobStore()
+    pictures = pictures or PictureStore()
     textures = textures or Textures()
 
     @asynccontextmanager
@@ -68,6 +74,7 @@ def create_app(
         try:
             yield
         finally:
+            pictures.close()
             jobs.close()
 
     # The API docs would load scripts from the internet; FastAPI's telemetry is not wanted.
@@ -111,6 +118,8 @@ def create_app(
             raise HTTPException(422, "Bitte ein Bild (PNG, JPG, WEBP oder BMP) hochladen.")
         if jobs.busy():
             raise HTTPException(409, "Es läuft schon ein Auftrag. Bitte warten oder abbrechen.")
+        if pictures.busy():
+            raise HTTPException(409, "Es entstehen gerade Bilder. Bitte warten oder abbrechen.")
         if kind == "multipart/form-data":
             body = await _read_body(request, MAX_TOTAL + _FORM_OVERHEAD, TOO_LARGE_TOGETHER)
             data = _form_files(header, body)
@@ -143,6 +152,27 @@ def create_app(
     @app.post("/api/jobs/{job_id}/export")
     def export(job_id: str, body: ExportRequest) -> dict:
         return {"name": jobs.export(job_id, ships_dir, body.name)}
+
+    @app.get("/api/pictures/available")
+    def pictures_available() -> dict:
+        return pictures.available()
+
+    @app.post("/api/pictures")
+    def create_pictures(body: PictureRequest) -> dict:
+        return {"id": pictures.create(body.prompt, jobs.busy)}
+
+    @app.get("/api/pictures/{run_id}")
+    def picture_status(run_id: str) -> dict:
+        return pictures.status(run_id)
+
+    @app.delete("/api/pictures/{run_id}")
+    def cancel_pictures(run_id: str) -> dict:
+        pictures.cancel(run_id)
+        return pictures.status(run_id)
+
+    @app.get("/api/pictures/{run_id}/{number}")
+    def one_picture(run_id: str, number: int) -> FileResponse:
+        return FileResponse(pictures.image(run_id, number), media_type="image/png")
 
     @app.get("/api/ships")
     def ships() -> dict:

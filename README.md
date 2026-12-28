@@ -9,7 +9,7 @@ Ziel: aus einem Bild oder einer Beschreibung ein flugfähiges Avorion-Schiff erz
 - **Geht:** aus einem oder mehreren Bildern ein farbiges Blockschiff erzeugen und nach Avorion exportieren.
 - **Geht:** Panzerung und Innenleben (Antrieb, Strom, Crew, Schild, Fracht und mehr) nach Klasse und Auswahl; noch nicht im Spiel geprüft.
 - **Geht:** Zielvorgaben für Kosten, Slots, Jäger, Torpedos, Tempo und Wendigkeit.
-- **Geplant:** Text zu Bild.
+- **Geht:** vier Bilder aus einer Beschreibung erzeugen, eins wählen und daraus das Schiff bauen.
 
 Vorhandene Schiffe werden nie verändert oder überschrieben.
 
@@ -18,6 +18,7 @@ Vorhandene Schiffe werden nie verändert oder überschrieben.
 - [mise](https://mise.jdx.dev)
 - Avorion (ein anderer Spielordner als der voreingestellte: Umgebungsvariable `AVORION_DIR`)
 - Zum Erzeugen: NVIDIA-Grafikkarte, git und rund 15 GB Platz
+- Für Bilder aus einer Beschreibung: 16 GB Grafikspeicher und weitere rund 40 GB Platz
 
 ## Einrichten
 
@@ -25,6 +26,7 @@ Vorhandene Schiffe werden nie verändert oder überschrieben.
 mise install
 mise run setup
 mise run setup-ai   # nur zum Erzeugen
+mise run setup-bilder   # nur für Bilder aus einer Beschreibung
 ```
 
 ## Befehle
@@ -37,6 +39,7 @@ mise run setup-ai   # nur zum Erzeugen
 | `mise run calibrate` | Blockwerte, Kosten und Slots messen, schreibt nach `data/` |
 | `mise run calibrate-shapes` | Blockformen und Ausrichtung messen, schreibt nach `data/` |
 | `mise run setup-ai` | KI-Pakete, TripoSG und Modelle laden |
+| `mise run setup-bilder` | Umgebung `imagegen/` und Bildmodell (33 GB) laden |
 | `mise run shapes` | 3D-Formen aus den Bildern in `.work/images` erzeugen |
 | `mise run gallery` | Formen auf http://127.0.0.1:8765/ ansehen |
 | `mise run test`, `mise run web-test` | Tests (Python, Oberfläche) |
@@ -55,6 +58,14 @@ mise run setup-ai   # nur zum Erzeugen
 - **Grenzen:** Dünne Teile wie Antennen gehen oft verloren (glatte Platten lassen Rippen und Spitzen absichtlich weg). Bei glatten Platten werden sanfte Schrägen quer zur Platte zu Stufen, und einfache Formen erreichen den gewählten Detailgrad nicht (mehr Blöcke bringen dort nichts). Eine Farbe, die so dunkel ist wie die Schattenseite, kann verschwinden. Die im Bild unsichtbare Seite ist geraten (mit Spiegelebene: von der Gegenseite übernommen, die Unterseite bleibt meist in der Hauptfarbe). Höchstens fünf Farben; große Flächen färben die Platten, kleine werden dünne aufgesetzte Blöcke (nur bei **Glatte Platten**, nicht auf Schrägen und schmalen Teilen). Vorn und hinten werden nicht immer richtig erkannt (etwa 9 von 10); dann **Bug/Heck tauschen**.
 
 Ohne Oberfläche: `mise run ship -- [--lage auto|liegend|ki] [--farben aus|normal|fein] <Bild> [weitere Bilder]` (`--lage` entspricht der Einstellung **Lage**; `--farben` setzt dünne Farbfelder auf die Platten: `aus` keine, `normal` höchstens 40 % zusätzliche Blöcke, `fein` höchstens 100 %, zusammen nie mehr als 2000); die Datei heißt wie das erste Bild, die Pfade relativ zum Projektordner oder absolut angeben.
+
+## Bilder aus einer Beschreibung
+
+Ohne eigenes Bild: im Reiter **Erzeugen** unter **Beschreibung** das Schiff beschreiben (bis 500 Zeichen) und **4 Bilder erzeugen**. Die Bilder erscheinen nacheinander; ein Klick übernimmt eines (es ersetzt die gewählten Bilder), **Erzeugen** baut daraus das Schiff. Ein anderes Bild kann danach immer noch gewählt werden.
+
+- Einmalig `mise run setup-bilder` (Modell [Z-Image-Turbo](https://huggingface.co/Tongyi-MAI/Z-Image-Turbo), Apache-2.0, nach `.work/models`). Ohne das läuft alles andere weiter.
+- Alles läuft auf dem eigenen Rechner; die Beschreibung verlässt ihn nie. Die Läufe liegen in `.work/pictures` (die letzten zehn davor bleiben erhalten).
+- Es läuft höchstens eine KI zur Zeit: Während Bilder entstehen, kann kein Schiff erzeugt werden und umgekehrt.
 
 ## Innenleben
 
