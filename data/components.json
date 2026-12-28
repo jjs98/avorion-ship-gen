@@ -2715,5 +2715,954 @@
    "what": "Torpedo launcher storage",
    "reason": "shaft storage did not scale with the launcher volume"
   }
- ]
+ ],
+ "round_2": {
+  "orientation": {
+   "orientations": 24,
+   "differing": []
+  },
+  "rules": {
+   "shaped_blocks": "a box of volume * volume_factor at the box centre, for mass, centre of mass and inertia; no real geometry",
+   "places": "floor(total volume / volume_per_unit) per ship, not per block",
+   "mixed_hyperspace_cores": "range = b * ln(sum of volume * exp(a_material / b))",
+   "full_volume": "Hangar values, cost and crew go with the box volume (volume factor 1)",
+   "integrity_field": "a block is protected if any part of it reaches into the box"
+  },
+  "places": {
+   "quarters-5": {
+    "crew_places": 25,
+    "academy": 0,
+    "cloning": 0
+   },
+   "quarters-8": {
+    "crew_places": 10,
+    "academy": 0,
+    "cloning": 0
+   },
+   "academy-4": {
+    "crew_places": 4,
+    "academy": 6,
+    "cloning": 0
+   },
+   "academy-7": {
+    "crew_places": 4,
+    "academy": 5,
+    "cloning": 0
+   },
+   "cloning-5": {
+    "crew_places": 4,
+    "academy": 0,
+    "cloning": 21
+   }
+  },
+  "hangar_exit_with_back_covered": {
+   "nothing": true,
+   "corner": false,
+   "quarter": false,
+   "middle": false,
+   "beside": true,
+   "gap-4": false,
+   "gap-40": false
+  },
+  "energy": {
+   "rule": "generator output >= sum of energy_required of all blocks (thrusters included, engines 0): no value was lower then; engine energy_drain need not be covered",
+   "ladder": [
+    {
+     "ship": "thrusters",
+     "share": 0.1,
+     "thrust": null,
+     "yaw": 0.083,
+     "pitch": 0.084,
+     "brake": 1.0,
+     "shield_capacity": null,
+     "jump_range": 1.0,
+     "boost_stays_on": false
+    },
+    {
+     "ship": "thrusters",
+     "share": 0.5,
+     "thrust": null,
+     "yaw": 0.491,
+     "pitch": 0.489,
+     "brake": 1.0,
+     "shield_capacity": null,
+     "jump_range": 1.0,
+     "boost_stays_on": false
+    },
+    {
+     "ship": "thrusters",
+     "share": 0.9,
+     "thrust": null,
+     "yaw": 0.896,
+     "pitch": 0.899,
+     "brake": 1.0,
+     "shield_capacity": null,
+     "jump_range": 1.0,
+     "boost_stays_on": false
+    },
+    {
+     "ship": "thrusters",
+     "share": 1.02,
+     "thrust": null,
+     "yaw": 1.0,
+     "pitch": 0.999,
+     "brake": 1.0,
+     "shield_capacity": null,
+     "jump_range": 1.0,
+     "boost_stays_on": true
+    },
+    {
+     "ship": "thrusters",
+     "share": 1.2,
+     "thrust": null,
+     "yaw": 0.999,
+     "pitch": 1.001,
+     "brake": 1.0,
+     "shield_capacity": null,
+     "jump_range": 1.0,
+     "boost_stays_on": true
+    },
+    {
+     "ship": "mixed",
+     "share": 0.25,
+     "thrust": 0.0,
+     "yaw": 0.049,
+     "pitch": 0.044,
+     "brake": 1.0,
+     "shield_capacity": 1.0,
+     "jump_range": 0.999,
+     "boost_stays_on": false
+    },
+    {
+     "ship": "mixed",
+     "share": 0.5,
+     "thrust": 0.0,
+     "yaw": 0.864,
+     "pitch": 0.866,
+     "brake": 1.0,
+     "shield_capacity": 1.0,
+     "jump_range": 0.999,
+     "boost_stays_on": false
+    },
+    {
+     "ship": "mixed",
+     "share": 0.75,
+     "thrust": 0.444,
+     "yaw": 1.003,
+     "pitch": 1.001,
+     "brake": 1.0,
+     "shield_capacity": 1.0,
+     "jump_range": 0.999,
+     "boost_stays_on": false
+    },
+    {
+     "ship": "mixed",
+     "share": 0.9,
+     "thrust": 0.995,
+     "yaw": 0.999,
+     "pitch": 1.004,
+     "brake": 1.0,
+     "shield_capacity": 1.0,
+     "jump_range": 0.999,
+     "boost_stays_on": false
+    },
+    {
+     "ship": "mixed",
+     "share": 1.02,
+     "thrust": 1.002,
+     "yaw": 1.004,
+     "pitch": 1.002,
+     "brake": 1.0,
+     "shield_capacity": 1.0,
+     "jump_range": 0.999,
+     "boost_stays_on": true
+    },
+    {
+     "ship": "mixed",
+     "share": 1.5,
+     "thrust": 1.001,
+     "yaw": 1.003,
+     "pitch": 1.005,
+     "brake": 1.0,
+     "shield_capacity": 1.0,
+     "jump_range": 0.999,
+     "boost_stays_on": true
+    },
+    {
+     "ship": "engine",
+     "share": 1.02,
+     "thrust": 1.0,
+     "yaw": 1.01,
+     "pitch": 1.011,
+     "brake": 1.0,
+     "shield_capacity": null,
+     "jump_range": 1.0,
+     "boost_stays_on": false
+    },
+    {
+     "ship": "engine",
+     "share": 1.2,
+     "thrust": 1.0,
+     "yaw": 1.011,
+     "pitch": 1.016,
+     "brake": 1.0,
+     "shield_capacity": null,
+     "jump_range": 1.0,
+     "boost_stays_on": false
+    }
+   ]
+  },
+  "checks": [
+   {
+    "name": "check/slanted",
+    "blocks": [
+     [
+      "Hull",
+      3,
+      [
+       0,
+       0,
+       0
+      ],
+      [
+       12,
+       8,
+       40
+      ]
+     ],
+     [
+      "EdgeArmor",
+      3,
+      [
+       0,
+       0,
+       28
+      ],
+      [
+       12,
+       8,
+       16
+      ],
+      1,
+      3
+     ],
+     [
+      "CornerArmor",
+      3,
+      [
+       11,
+       0,
+       12
+      ],
+      [
+       10,
+       8,
+       16
+      ],
+      3,
+      5
+     ],
+     [
+      "OuterCornerArmor",
+      3,
+      [
+       -11,
+       0,
+       12
+      ],
+      [
+       10,
+       8,
+       16
+      ],
+      0,
+      3
+     ],
+     [
+      "InnerCornerArmor",
+      3,
+      [
+       0,
+       9,
+       -12
+      ],
+      [
+       12,
+       10,
+       12
+      ],
+      4,
+      2
+     ],
+     [
+      "TwistedCorner1Armor",
+      3,
+      [
+       11,
+       0,
+       -12
+      ],
+      [
+       10,
+       8,
+       16
+      ],
+      1,
+      3
+     ],
+     [
+      "FlatCornerArmor",
+      3,
+      [
+       -11,
+       0,
+       -12
+      ],
+      [
+       10,
+       8,
+       16
+      ],
+      3,
+      5
+     ],
+     [
+      "Engine",
+      3,
+      [
+       0,
+       0,
+       -24
+      ],
+      [
+       8,
+       8,
+       8
+      ]
+     ],
+     [
+      "Generator",
+      3,
+      [
+       0,
+       -8,
+       0
+      ],
+      [
+       8,
+       8,
+       8
+      ]
+     ],
+     [
+      "Thruster",
+      3,
+      [
+       0,
+       8,
+       14
+      ],
+      [
+       6,
+       6,
+       6
+      ]
+     ],
+     [
+      "Thruster",
+      3,
+      [
+       0,
+       -8,
+       -14
+      ],
+      [
+       6,
+       6,
+       6
+      ]
+     ],
+     [
+      "Gyro",
+      3,
+      [
+       0,
+       6,
+       4
+      ],
+      [
+       3,
+       3,
+       3
+      ],
+      1,
+      3
+     ]
+    ],
+    "measured": {
+     "mass": 218662.50106811523,
+     "max_velocity": 539,
+     "acceleration": 47,
+     "brake": 110.88,
+     "yaw": 0.2,
+     "pitch": 0.23,
+     "roll": 0.22,
+     "processing_power": 5323,
+     "energy_produced": 56179998720,
+     "energy_required": 3800586206.896552,
+     "energy_stored": 20000000000,
+     "engineers": 9,
+     "mechanics": 14,
+     "crew_places": 4,
+     "money": 561349,
+     "resources": 81100,
+     "durability": 331121.25257492065,
+     "shield": 0,
+     "cargo": 0,
+     "hangar": 0,
+     "academy_places": 0,
+     "cloning_places": 0,
+     "sockets": 8,
+     "torpedoes": 0,
+     "jump_range": 4.1
+    }
+   },
+   {
+    "name": "check/large",
+    "blocks": [
+     [
+      "Hull",
+      3,
+      [
+       0,
+       0,
+       0
+      ],
+      [
+       20,
+       16,
+       90
+      ]
+     ],
+     [
+      "Engine",
+      3,
+      [
+       7,
+       0,
+       -60
+      ],
+      [
+       12,
+       14,
+       20
+      ]
+     ],
+     [
+      "Engine",
+      3,
+      [
+       -7,
+       0,
+       -60
+      ],
+      [
+       12,
+       14,
+       20
+      ]
+     ],
+     [
+      "Generator",
+      3,
+      [
+       0,
+       18,
+       -20
+      ],
+      [
+       20,
+       20,
+       36
+      ]
+     ],
+     [
+      "EnergyContainer",
+      3,
+      [
+       0,
+       14,
+       8
+      ],
+      [
+       16,
+       12,
+       14
+      ]
+     ],
+     [
+      "Quarters",
+      3,
+      [
+       0,
+       -16,
+       -10
+      ],
+      [
+       18,
+       16,
+       30
+      ]
+     ],
+     [
+      "CargoBay",
+      3,
+      [
+       18,
+       0,
+       -10
+      ],
+      [
+       16,
+       14,
+       30
+      ]
+     ],
+     [
+      "ShieldGenerator",
+      3,
+      [
+       -18,
+       0,
+       -10
+      ],
+      [
+       14,
+       12,
+       16
+      ]
+     ],
+     [
+      "ComputerCore",
+      3,
+      [
+       -16,
+       0,
+       6
+      ],
+      [
+       10,
+       10,
+       12
+      ]
+     ],
+     [
+      "HyperspaceCore",
+      3,
+      [
+       0,
+       13,
+       24
+      ],
+      [
+       10,
+       10,
+       12
+      ]
+     ],
+     [
+      "IntegrityGenerator",
+      3,
+      [
+       0,
+       -12,
+       14
+      ],
+      [
+       6,
+       6,
+       8
+      ]
+     ],
+     [
+      "InertiaDampener",
+      0,
+      [
+       0,
+       -13,
+       26
+      ],
+      [
+       8,
+       8,
+       8
+      ]
+     ],
+     [
+      "Hangar",
+      3,
+      [
+       20,
+       0,
+       18
+      ],
+      [
+       20,
+       14,
+       24
+      ]
+     ],
+     [
+      "Academy",
+      3,
+      [
+       -16,
+       0,
+       20
+      ],
+      [
+       10,
+       10,
+       12
+      ]
+     ],
+     [
+      "CloningPod",
+      4,
+      [
+       -16,
+       0,
+       34
+      ],
+      [
+       10,
+       8,
+       12
+      ]
+     ],
+     [
+      "Transporter",
+      4,
+      [
+       0,
+       11,
+       36
+      ],
+      [
+       6,
+       6,
+       6
+      ]
+     ],
+     [
+      "Assembly",
+      3,
+      [
+       0,
+       -12,
+       36
+      ],
+      [
+       8,
+       6,
+       8
+      ]
+     ],
+     [
+      "TurretBase",
+      3,
+      [
+       0,
+       10,
+       44
+      ],
+      [
+       4,
+       3,
+       4
+      ]
+     ],
+     [
+      "TorpedoStorage",
+      3,
+      [
+       13,
+       0,
+       38
+      ],
+      [
+       6,
+       8,
+       12
+      ]
+     ],
+     [
+      "TorpedoLauncher",
+      3,
+      [
+       13,
+       0,
+       50
+      ],
+      [
+       6,
+       6,
+       10
+      ]
+     ],
+     [
+      "Thruster",
+      3,
+      [
+       13,
+       -10,
+       44
+      ],
+      [
+       6,
+       6,
+       10
+      ]
+     ],
+     [
+      "Thruster",
+      3,
+      [
+       -13,
+       -10,
+       44
+      ],
+      [
+       6,
+       6,
+       10
+      ]
+     ],
+     [
+      "DirectionalThruster",
+      3,
+      [
+       6,
+       0,
+       54
+      ],
+      [
+       8,
+       8,
+       8
+      ],
+      1,
+      3
+     ],
+     [
+      "DirectionalThruster",
+      3,
+      [
+       -6,
+       0,
+       54
+      ],
+      [
+       8,
+       8,
+       8
+      ],
+      1,
+      3
+     ],
+     [
+      "DirectionalThruster",
+      3,
+      [
+       0,
+       13,
+       -52
+      ],
+      [
+       8,
+       8,
+       8
+      ],
+      3,
+      5
+     ],
+     [
+      "Gyro",
+      3,
+      [
+       0,
+       -12,
+       -36
+      ],
+      [
+       8,
+       8,
+       8
+      ],
+      3,
+      1
+     ],
+     [
+      "Armor",
+      3,
+      [
+       0,
+       0,
+       62
+      ],
+      [
+       20,
+       16,
+       8
+      ]
+     ],
+     [
+      "EdgeArmor",
+      3,
+      [
+       0,
+       0,
+       73
+      ],
+      [
+       20,
+       16,
+       14
+      ],
+      1,
+      3
+     ],
+     [
+      "Armor",
+      3,
+      [
+       11,
+       0,
+       -40
+      ],
+      [
+       2,
+       16,
+       16
+      ]
+     ],
+     [
+      "Armor",
+      3,
+      [
+       -11,
+       0,
+       -40
+      ],
+      [
+       2,
+       16,
+       16
+      ]
+     ]
+    ],
+    "measured": {
+     "mass": 1817016,
+     "max_velocity": 795,
+     "acceleration": 74,
+     "brake": 102.37,
+     "yaw": 0.21,
+     "pitch": 0.2,
+     "roll": 0.2,
+     "processing_power": 89464,
+     "energy_produced": 1566500061184,
+     "energy_required": 234053673005.06125,
+     "energy_stored": 7328000114688,
+     "engineers": 116,
+     "mechanics": 203,
+     "crew_places": 4551,
+     "money": 24473499,
+     "resources": 2439112,
+     "durability": 1237861.75,
+     "shield": 453600,
+     "cargo": 21605.060546875,
+     "hangar": 3093.1875,
+     "academy_places": 126,
+     "cloning_places": 505,
+     "sockets": 15,
+     "torpedoes": 916,
+     "jump_range": 10.13
+    },
+    "protected": [
+     0,
+     3,
+     4,
+     5,
+     6,
+     7,
+     8,
+     9,
+     10,
+     11,
+     12,
+     13,
+     14,
+     15,
+     16,
+     17,
+     18,
+     19,
+     20,
+     21,
+     22,
+     23
+    ],
+    "protected_predicted": [
+     0,
+     3,
+     4,
+     5,
+     6,
+     7,
+     8,
+     9,
+     10,
+     11,
+     12,
+     13,
+     14,
+     15,
+     16,
+     17,
+     18,
+     19,
+     20,
+     21,
+     22,
+     23
+    ]
+   }
+  ],
+  "unknown": [
+   {
+    "what": "Which way an engine or thruster pushes",
+    "reason": "no value changes with look/up; only the drawing of the exhaust could differ, which a server does not show"
+   },
+   {
+    "what": "Energy used by boosting",
+    "reason": "the AI ships of a server never drew more than at rest; the boost flag stayed on only on ships whose generator had left energy in the storage"
+   },
+   {
+    "what": "Order in which consumers are starved",
+    "reason": "only the three ship mixes under energy.ladder"
+   },
+   {
+    "what": "Shield recharge",
+    "reason": "the shield did not refill within the measured seconds, with or without energy"
+   },
+   {
+    "what": "Flight itself",
+    "reason": "AI ships on the server reach their top speed at once; only the ship's values were read, not a flight"
+   },
+   {
+    "what": "Hangar exits",
+    "reason": "anything behind a face in exit direction gave no start position, but a plate beside the face led to one on a side face; one random sample per case"
+   }
+  ]
+ }
 }

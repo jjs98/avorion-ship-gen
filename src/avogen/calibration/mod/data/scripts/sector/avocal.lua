@@ -34,7 +34,7 @@ local function create()
             ship.invincible = true
             -- without a crew the ship only reaches a fraction of its speed
             ship.crew = ship.idealCrew
-            list[#list + 1] = {id = entry.id, entity = ship, details = entry.details}
+            list[#list + 1] = {id = entry.id, entity = ship, details = entry.details, drained = entry.drained}
         end)
     end
     for _, entry in ipairs(input.ships or {}) do add(ships, entry) end
@@ -147,18 +147,86 @@ local function measure()
     end
 end
 
+-- A ship marked "drained" gets an empty energy storage, an order to fly and boost, and is read
+-- again some updates later: only then does a lack of energy show.
+local drainedUpdates = 24
+
+local currentReaders = {
+    thruster_yaw = function(e) return Thrusters(e.id).currentYaw end,
+    engine_acceleration = function(e) return Engine(e.id).acceleration end,
+    engine_boost = function(e) return Engine(e.id).boost end,
+    energy_stored = function(e) return EnergySystem(e.id).energy end,
+    energy_required_now = function(e) return EnergySystem(e.id).requiredEnergy end,
+}
+
+local function drain()
+    local found = false
+    for _, ship in ipairs(ships) do
+        if ship.drained then
+            records.try(ship.id, function()
+                local e = ship.entity
+                EnergySystem(e.id).energy = 0
+                local ahead = e.translationf + vec3(0, 0, 100000)
+                ShipAI(e.id):setFly(ahead, 0)
+                found = true
+            end)
+        end
+    end
+    return found
+end
+
+local function boost()
+    for _, ship in ipairs(ships) do
+        if ship.drained then pcall(function() Engine(ship.entity.id).boost = true end) end
+    end
+end
+
+local function readDrained()
+    for _, ship in ipairs(ships) do
+        if ship.drained then
+            records.try(ship.id, function()
+                if not valid(ship.entity) then error("ship was removed before it could be read") end
+                local fields = {id = ship.id}
+                for name, read in pairs(currentReaders) do
+                    local readable, value = pcall(read, ship.entity)
+                    if readable then fields[name] = value end
+                end
+                for _, name in ipairs({"craft", "protected"}) do
+                    local readable, value = pcall(detailReaders[name], ship.entity)
+                    if readable then fields[name] = value end
+                end
+                records.emit("drained", fields)
+            end)
+        end
+    end
+end
+
+local waiting = false
+
 function AvoCalSector.getUpdateInterval()
     return 0
 end
 
 function AvoCalSector.update()
     updates = updates + 1
+    local finished = false
     local ok, message = pcall(function()
+        local read = 1 + settleUpdates
         if updates == 1 then create() end
-        if updates == 1 + settleUpdates then measure() end
+        if updates == read then
+            measure()
+            waiting = drain()
+            finished = not waiting
+        elseif updates > read then
+            boost()
+            if updates == read + drainedUpdates then
+                readDrained()
+                finished = true
+            end
+        end
     end)
     if not ok then records.emit("error", {id = "ships", message = tostring(message)}) end
-    if updates == 1 + settleUpdates or not ok then
+    if finished or not ok then
         records.emit("done")
         Server():stop()
     end
