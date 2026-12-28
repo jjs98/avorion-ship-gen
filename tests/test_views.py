@@ -36,7 +36,8 @@ def test_a_shape_that_faces_its_image_with_the_flat_side_is_laid_down():
 
 @pytest.mark.parametrize("mesh,view", [
     (box((2, 1, 5)), {"yaw": 0, "pitch": 0}),  # lies already
-    (box((1, 5, 0.6)), {"yaw": 60, "pitch": 30}),  # tall, and the image shows it as that
+    (painted((box((1, 5, 0.6)), GREY), (box((0.3, 1, 2), (0, -1.5, 1)), GREY))[0],  # tall,
+     {"yaw": 60, "pitch": 30}),  # and the image shows it as that
 ])
 def test_other_shapes_stay_as_they_are(mesh, view):
     np.testing.assert_array_equal(views.stand_up(mesh, seen(mesh, **view)), np.eye(4))
