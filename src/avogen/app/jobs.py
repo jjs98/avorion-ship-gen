@@ -603,7 +603,11 @@ class JobStore:
             mesh.apply_transform(views.TURNED_OVER)
             mirror = None if mirror is None else -mirror
         if key not in job.analyses:
-            job.analyses[key] = views.analyse(*_analysis_task(job, key, pictures))
+            try:
+                job.analyses[key] = views.analyse(
+                    *_analysis_task(job, key, pictures), stop=lambda: job.cancel)
+            except views.Stopped as error:
+                raise BuildError("Abgebrochen.") from error
         return mesh, mirror, notes, pictures[0][1], views.moved(job.analyses[key], turn)
 
     def _search(self, job: Job, keys: list[tuple]) -> None:

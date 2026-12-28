@@ -868,6 +868,33 @@ def test_cancel_while_the_shapes_are_compared(make, two_shapes, known_cameras, m
     assert not builds
 
 
+def test_cancel_while_the_sides_are_searched(make, two_shapes, known_cameras, monkeypatch):
+    mesh, images = two_shapes
+    api = make(mesh=mesh)
+    started, seen, builds = threading.Event(), [], []
+
+    def search(*args, stop=None):
+        started.set()
+        end = time.time() + 20
+        while time.time() < end:
+            if stop and stop():
+                seen.append(True)
+                raise jobs.views.Stopped()
+            time.sleep(0.01)
+        raise AssertionError("never stopped")
+
+    monkeypatch.setattr(jobs.views, "analyse", search)
+    monkeypatch.setattr(jobs, "build_ship", lambda *a: builds.append(1))
+    job = api.store.create(images)
+    assert started.wait(20)
+    api.delete(f"/api/jobs/{job}")
+    with api.store._build_lock:  # the build is over
+        pass
+    assert seen
+    assert_stays_cancelled(api, job)
+    assert not builds
+
+
 def test_a_failing_comparison_still_offers_a_new_build(make, two_shapes, monkeypatch):
     mesh, images = two_shapes
     api = make(mesh=mesh)

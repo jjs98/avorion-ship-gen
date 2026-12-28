@@ -3,6 +3,7 @@
 import numpy as np
 import pytest
 from PIL import Image
+from scipy import ndimage
 
 from avogen.build import colors as coloring
 from avogen.build import sides, views
@@ -92,6 +93,48 @@ def test_the_same_view_twice_stays_on_one_side():
     shown = [(1, picture), (2, Image.fromarray(darker.astype(np.uint8), "RGBA"))]
     found = cameras(mesh, shown)
     assert sides.settle(mesh, shown, found) == (found, [])
+
+
+def noisy(picture, seed, strength, size):
+    """The picture with blotches of its own."""
+    values = np.array(picture).astype(float)
+    noise = ndimage.gaussian_filter(
+        np.random.default_rng(seed).normal(size=values.shape[:2]), size)
+    values[..., :3] = np.clip(values[..., :3] + (strength * noise / noise.std())[..., None], 0, 255)
+    return Image.fromarray(values.astype(np.uint8), "RGBA")
+
+
+def lit(picture, left, right):
+    values = np.array(picture).astype(float)
+    values[..., :3] *= np.linspace(left, right, values.shape[1])[None, :, None]
+    return Image.fromarray(np.clip(values, 0, 255).astype(np.uint8), "RGBA")
+
+
+@pytest.mark.parametrize("change", [
+    lambda picture, n: noisy(picture, n, 8, 4),
+    lambda picture, n: noisy(picture, n, 6, 1),
+    lambda picture, n: lit(picture, *((1.3, 0.7) if n == 1 else (0.7, 1.3))),
+    lambda picture, n: noisy(lit(picture, *((1.3, 0.7) if n == 1 else (0.7, 1.3))), n, 8, 4),
+], ids=["blotches", "fine noise", "opposite light", "light and noise"])
+@pytest.mark.parametrize("plain", [True, False])
+def test_noise_and_light_do_not_make_another_side(plain, change):
+    mesh, colours = cruiser({} if plain else MARKS)
+    if plain:
+        colours = np.full_like(colours, 90)
+        colours[..., 3:] = 255
+    [(_, picture)] = pictures(mesh, colours, {"yaw": 0, "pitch": 0})
+    shown = [(n, change(picture, n)) for n in (1, 2)]
+    found = cameras(mesh, shown)
+    assert sides._same_side(*found)
+    assert sides.settle(mesh, shown, found) == (found, [])
+
+
+def test_the_search_for_the_sides_can_be_stopped(sheet, tmp_path):
+    mesh, shown, found = sheet
+    path = tmp_path / "ship.glb"
+    mesh.export(path)
+    with pytest.raises(views.Stopped):
+        views.analyse(path, np.eye(4), shown, found, stop=lambda: True)
 
 
 def test_views_of_different_sides_are_left_alone():

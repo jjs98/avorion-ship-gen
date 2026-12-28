@@ -92,17 +92,18 @@ def _side_fits(path, matrix: np.ndarray, extents, masks: list, found: list, subm
 
 def analyse(
     path: str, matrix: np.ndarray, pictures: list, found: list, fits: dict | None = None,
+    stop=None,
 ) -> coloring.ImageColors:
     """The colours of all images on a mesh file in this pose. Images that were laid on one side
     but contradict each other are spread over the sides first; fits is what choose found out
-    about that."""
+    about that. Raises Stopped if stop says so during a search for the sides."""
     mesh = _placed(str(path), matrix)
     count = sum(map(len, sides.frames(mesh.extents, found).values()))
     if fits is None and count:
         masks = [coloring.ship_mask(picture) for _, picture in pictures]
         with _processes(count) as submit:
             fits = _side_fits(
-                path, matrix, _load(str(path)).extents, masks, found, submit)
+                path, matrix, _load(str(path)).extents, masks, found, submit, stop)
     found, notes = sides.settle(mesh, pictures, found, fits)
     used = [(picture, camera) for picture, camera in zip(pictures, found) if camera]
     result = coloring.analyse_images(mesh, *map(list, zip(*used)))

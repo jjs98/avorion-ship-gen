@@ -26,6 +26,11 @@ from avogen.build.camera import (
 # on two ships: 0.67 to 0.97 for one view darkened or with a camera 5 degrees off, at most 0.5
 # for different sides
 _ONE_SIDE, _AGREE = 20.0, 0.6
+# mean difference (CIELAB) from which colours can contradict each other at all: a ship of one
+# colour has nothing but noise and light to compare. Measured with the light evened out: up to
+# 0.7 for noise on a plain ship, up to 1.0 for light from opposite sides, 1.8 and more for
+# different sides
+_VISIBLE = 1.5
 # difference of contrast between two images that is evened out
 _CONTRAST = (0.5, 2.0)
 # points for the comparison, and how many two images must have in common
@@ -52,7 +57,7 @@ _CLOSE = 0.02
 
 UNSURE_NOTE = (
     "Mehrere Bilder passen auf dieselbe Seite der Form und wurden auf verschiedene Seiten "
-    "verteilt. Gegenüberliegende Seiten können vertauscht sein.")
+    "verteilt. Die Seiten können vertauscht sein.")
 
 
 @dataclass
@@ -71,6 +76,7 @@ class _Try:
     camera: Camera  # near it, relative to the axes: the side itself is yaw 0, pitch 0
     seen: np.ndarray  # bool per point
     colours: np.ndarray  # per point
+    places: np.ndarray  # the points themselves, relative to the size of the mesh
 
     @property
     def towards(self) -> np.ndarray:
@@ -225,9 +231,7 @@ def _agreement(a: _Try, b: _Try) -> float | None:
     both = a.seen & b.seen
     if np.count_nonzero(both) < _COMMON:
         return None
-    first, second = (t.colours[both] - np.median(t.colours[both], 0) for t in (a, b))
-    ratio = np.abs(first[:, 0]).mean() / max(np.abs(second[:, 0]).mean(), 1e-6)
-    second = second * (np.clip(ratio, *_CONTRAST), 1, 1)
+    first, second = _alike(a.colours[both], b.colours[both])
     # half of the samples further on: any other place
     other = np.roll(second, len(second) // 2, 0)
     chance = np.linalg.norm(first - other, axis=1).mean()
@@ -236,12 +240,32 @@ def _agreement(a: _Try, b: _Try) -> float | None:
     return 1 - float(np.linalg.norm(first - second, axis=1).mean() / chance)
 
 
+def _alike(first: np.ndarray, second: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """The colours of the same points in two images without exposure and contrast."""
+    first, second = (colours - np.median(colours, 0) for colours in (first, second))
+    ratio = np.abs(first[:, 0]).mean() / max(np.abs(second[:, 0]).mean(), 1e-6)
+    return first, second * (np.clip(ratio, *_CONTRAST), 1, 1)
+
+
+def _difference(a: _Try, b: _Try) -> float:
+    """Mean difference of the colours where both images see the ship. What light from another
+    side does is left out too: the brightness then differs evenly along the ship."""
+    both = a.seen & b.seen
+    black = np.array([16.0, 0.0, 0.0])  # from here all three values grow alike with the light
+    first, second = a.colours[both] + black, b.colours[both] + black
+    along = np.c_[np.ones(len(first)), a.places[both]]
+    ratio = np.log(first[:, 0] / second[:, 0])
+    half = np.exp(along @ np.linalg.lstsq(along, ratio, rcond=None)[0] / 2)[:, None]
+    first, second = _alike(first / half, second * half)
+    return float(np.linalg.norm(first - second, axis=1).mean())
+
+
 def _clash(a: _Try, b: _Try) -> bool:
     """Whether two images lie on one side with colours that contradict each other."""
     if _apart(a.towards, b.towards) > _ONE_SIDE:
         return False
     agreement = _agreement(a, b)
-    return agreement is not None and agreement < _AGREE
+    return agreement is not None and agreement < _AGREE and _difference(a, b) >= _VISIBLE
 
 
 def _totals(tries: list[list[_Try]], anchor: np.ndarray) -> np.ndarray:
@@ -292,4 +316,4 @@ class _Surface:
         towards = view_axes(camera.yaw, camera.pitch)[2] @ axes
         seen = ((view[:, 2] > depth[row // 4, column // 4] - 0.04 * self.radius)
                 & (self.normals @ towards > 0.15))
-        return _Try(axes, camera, seen, picture.colours[row, column])
+        return _Try(axes, camera, seen, picture.colours[row, column], self.points / self.radius)
