@@ -41,6 +41,7 @@ export interface GeneratedShip extends Ship {
   best?: number; // the shape that fits all images best
   shapes?: number[]; // images that have a shape
   images?: number; // of the job
+  one_sided?: number; // parts of a symmetric ship that are on one side only
 }
 
 const NO_SERVER = "Server nicht erreichbar. Läuft „mise run app“ noch?";

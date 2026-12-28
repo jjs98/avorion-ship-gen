@@ -156,7 +156,8 @@ def test_from_upload_to_ship_and_export(make):
     assert finish(api, job) == {"state": "done", "step": "Fertig", "message": None}
     ship = api.get(f"/api/jobs/{job}/ship").json()
     assert set(ship) == {
-        "name", "size", "blocks", "iou", "notes", "symmetric", "shape", "best", "shapes", "images"}
+        "name", "size", "blocks", "iou", "notes", "symmetric", "shape", "best", "shapes", "images",
+        "one_sided"}
     assert ship["blocks"] and ship["size"][2] == pytest.approx(30, rel=1e-6)
     assert 0 < ship["iou"] <= 1 and isinstance(ship["notes"], list)
 

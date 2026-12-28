@@ -4,6 +4,7 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 
 import numpy as np
+from scipy import ndimage
 
 # offsets in raster steps so that rays do not hit edges and vertices exactly
 _JITTER = np.array([1.3e-4, 2.7e-4, 3.1e-4])
@@ -11,6 +12,16 @@ _JITTER = np.array([1.3e-4, 2.7e-4, 3.1e-4])
 _PADDING = 2
 # candidate (triangle, ray) pairs handled at once
 _CHUNK = 2_000_000
+# One-sided parts of a symmetric mesh, all as shares of the longest side (volume: of the mesh).
+# What differs from the mirror image in thinner shells than twice _CORE is noise of the AI.
+# A part counts if a ball of 4 % of the length fits in it (below that it is hardly more than
+# a lattice unit or two of the blocks) and it has a noticeable volume; the cockpits seen had
+# radius 0.046 and 0.46 to 3.5 % of the volume.
+_CORE, _PART_RADIUS, _PART_VOLUME = 0.012, 0.02, 0.003
+# the core is widened again to the whole part
+_PART_REACH = 0.022
+# steps along the longest side at which parts are searched
+_PART_RESOLUTION = 256
 
 
 @dataclass
@@ -22,6 +33,10 @@ class Raster:
     step: float
     symmetric: bool
     mirrored: bool = False  # centred on the given mirror plane
+    # one-sided parts of a symmetric raster; inside holds the hull without them
+    parts: int = 0
+    # their voxels below and above the mirror plane, both as seen from the upper half
+    sides: tuple = ()
 
 
 def rasterise(
@@ -59,8 +74,57 @@ def rasterise(
         mirrored = inside[::-1]
         union = np.count_nonzero(inside | mirrored)
         symmetric = union > 0 and np.count_nonzero(inside & mirrored) / union >= threshold
+    parts, sides = 0, ()
+    if symmetry == "auto" and symmetric:
+        parts, found = _one_sided(inside, resolution)
+        if parts:
+            middle = len(inside) // 2
+            sides = found[:middle][::-1].copy(), found[middle:].copy()
+            inside = np.where(found, 0, inside).astype(np.int8)
     doubled = inside + (inside[::-1] if symmetric else inside)
-    return Raster(doubled, origin, step, bool(symmetric), mirror is not None)
+    return Raster(
+        doubled, origin, step, bool(symmetric), mirror is not None, parts, sides)
+
+
+def _one_sided(inside: np.ndarray, resolution: int):
+    """(number of parts, their voxels): what a mesh has on one side of the mirror plane only."""
+    factor = max(1, round(resolution / _PART_RESOLUTION))
+    small = inside > 0
+    if factor > 1:
+        shape = [n // factor for n in small.shape]
+        small = small[tuple(slice(n * factor) for n in shape)]
+        blocks = small.reshape([v for n in shape for v in (n, factor)])
+        small = blocks.sum((1, 3, 5), dtype=np.uint8) * 2 >= factor**3
+    size = resolution / factor
+    alone = small & ~small[::-1]
+    core = ndimage.distance_transform_edt(alone)
+    labels, count = ndimage.label(core > _CORE * size)
+    if not count:
+        return 0, None
+    radius = ndimage.maximum(core, labels, range(1, count + 1))
+    volume = np.count_nonzero(small)
+    reach = _PART_REACH * size
+    pad = int(reach) + 1
+    found = np.zeros(small.shape, bool)
+    parts = 0
+    for number, box in enumerate(ndimage.find_objects(labels)):
+        if radius[number] < _PART_RADIUS * size:
+            continue
+        box = tuple(slice(max(s.start - pad, 0), s.stop + pad) for s in box)
+        near = ndimage.distance_transform_edt(labels[box] != number + 1) <= reach
+        part = near & alone[box]
+        if np.count_nonzero(part) >= _PART_VOLUME * volume:
+            found[box] |= part
+            parts += 1
+    if not parts:
+        return 0, None
+    if factor > 1:
+        # one step more, so that no rim of the part is left on the hull
+        found = ndimage.maximum_filter(found, 3)
+        for axis in range(3):
+            found = found.repeat(factor, axis)
+        found = np.pad(found, [(0, n - m) for n, m in zip(inside.shape, found.shape)])
+    return parts, found & (inside > 0) & (inside[::-1] == 0)
 
 
 def _winding_along(points: np.ndarray, axis: int, shape: np.ndarray) -> np.ndarray:

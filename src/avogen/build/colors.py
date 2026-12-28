@@ -711,8 +711,13 @@ def assign_colors(image: ImageColors, cells: Cells) -> ColorResult:
             other = np.zeros_like(votes)
             vote(other, ship * (-1, 1, 1))
             votes = np.where(votes.sum(-1, keepdims=True) > 0, votes, other)
-    if cells.symmetric:
+    if cells.symmetric and cells.one_sided is None:
         votes = votes + votes[::-1]
+    elif cells.symmetric:
+        # one-sided cells keep their own colours and give none to the other side
+        own = cells.one_sided[..., None]
+        hull = np.where(own, 0, votes)
+        votes = np.where(own, votes, hull + hull[::-1])
 
     # neighbours count a little, which removes speckles
     spread = np.zeros_like(votes)

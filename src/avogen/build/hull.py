@@ -1,7 +1,7 @@
 """Build a hull from a mesh: fitted block grid, one shape per cell, large blocks, block tree."""
 
 import math
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from collections.abc import Sequence
 from typing import Literal
 
@@ -31,6 +31,8 @@ _SURFACE_WEIGHT = 3.0
 # the smallest spacing is a third of the largest
 _SMAX, _REFERENCE_DETAIL = 12, 800
 _RUNS = 8
+# share of a cell that must belong to a one-sided part, so that it is solved with the part
+_PART_CELL = 0.15
 # block types of the glowing shapes
 GLOW_TYPES = {
     "Box": 150,
@@ -77,6 +79,8 @@ class Cells:
     centre: np.ndarray
     scale: float
     mirrored: bool = False  # the shape has a known mirror plane at x = 0
+    parts: int = 0  # one-sided parts of a symmetric ship
+    one_sided: np.ndarray | None = None  # bool per cell: belongs to such a part
 
 
 @dataclass
@@ -91,6 +95,7 @@ class BuildResult:
     shapes: tuple[int, ...] = (1,)  # numbers of the images that have a shape
     best: int = 1  # the shape that fits all images best
     images: int = 1  # of the job
+    parts: int = 0  # one-sided parts of a symmetric ship
 
 
 class BuildError(RuntimeError):
@@ -120,7 +125,11 @@ class _Fitter:
         centres = triangles.mean(1)
         self.weights = [
             grid.face_weights(normals, norm / 2, centres, raster, a) for a in range(3)]
-        self.raster = raster
+        self.raster = self.full = raster
+        if raster.parts:
+            low, high = raster.sides
+            part = np.concatenate([low[::-1], high]).view(np.int8)
+            self.part, self.full = part, replace(raster, inside=raster.inside + 2 * part)
         self.scale = options.resolution / 512
         points = triangles.reshape(-1, 3)
         # the middle of the raster: that of the bounds, in x the mirror plane
@@ -128,7 +137,7 @@ class _Fitter:
         self.mirrored = raster.mirrored
         self.ship_scale = options.length / float(np.ptp(points[:, 2]))
         # cells are about two thirds of the largest spacing wide
-        box = ndimage.find_objects((raster.inside > 0).view(np.int8))[0]
+        box = ndimage.find_objects((self.full.inside > 0).view(np.int8))[0]
         volume = math.prod(side.stop - side.start for side in box)
         self.finest = max(3, math.ceil(1.5 * (volume / _MAX_CELLS) ** (1 / 3)))
         self.solved: dict[int, tuple] = {}
@@ -137,20 +146,35 @@ class _Fitter:
         if smax not in self.solved:
             raster = self.raster
             smin = max(2, math.ceil(smax / 3))
-            cuts = grid.snapped_grid(self.weights, raster, smin, smax)
+            cuts = grid.snapped_grid(self.weights, self.full, smin, smax)
             samples = solver.cell_samples(raster.inside, cuts)
             labels = solver.solve(samples, cuts, _SURFACE_WEIGHT * self.scale, raster.symmetric)
             labels = _connect(labels, cuts, raster.symmetric)
-            count = len(_merged(labels, np.zeros_like(labels), raster.symmetric))
-            self.solved[smax] = count, labels, cuts, samples
+            one_sided = None
+            if raster.parts:
+                labels, samples, one_sided = self._add_parts(labels, samples, cuts)
+            count = len(_merged_all(labels, np.zeros_like(labels), raster.symmetric, one_sided))
+            self.solved[smax] = count, labels, cuts, samples, one_sided
         return self.solved[smax]
+
+    def _add_parts(self, labels: np.ndarray, samples: np.ndarray, cuts: list):
+        """(labels, samples, cells of the parts) with the one-sided parts put back."""
+        full = solver.cell_samples(self.full.inside, cuts)
+        solved = solver.solve(full, cuts, _SURFACE_WEIGHT * self.scale, False)
+        share = solver.cell_samples(self.part, cuts).mean(-1)
+        changed = (share > _PART_CELL) & (solved != labels)
+        labels = _connect(np.where(changed, solved, labels), cuts, False)
+        # cells of bars that join a part count as part of it
+        changed |= (share > 0) | (labels != labels[::-1]) & (labels > 0) & (
+            labels != solver.tables().mirror[labels[::-1]])
+        return labels, np.where(changed[..., None], full, samples), changed
 
     def fit(self, detail: int) -> Cells:
         # a target at the limit itself would often end above it
         detail = min(max(detail, 1), round(MAX_BLOCKS * 0.95))
         first = max(
             self.finest, round(_SMAX * self.scale * math.sqrt(_REFERENCE_DETAIL / detail)))
-        _, labels, cuts, samples = _search(self._attempt, first, self.finest, detail)
+        _, labels, cuts, samples, one_sided = _search(self._attempt, first, self.finest, detail)
         unit = self.raster.step * self.ship_scale
         middle = [n / 2 for n in self.raster.inside.shape]
         return Cells(
@@ -162,6 +186,8 @@ class _Fitter:
             centre=self.centre,
             scale=self.ship_scale,
             mirrored=self.mirrored,
+            parts=self.raster.parts,
+            one_sided=one_sided,
         )
 
 
@@ -312,6 +338,17 @@ def _merged(labels: np.ndarray, colors: np.ndarray, symmetric: bool) -> list:
     return blocks
 
 
+def _merged_all(
+    labels: np.ndarray, colors: np.ndarray, symmetric: bool, one_sided: np.ndarray | None,
+) -> list:
+    """_merged; one-sided cells and the cells opposite them are merged without mirroring."""
+    if one_sided is None:
+        return _merged(labels, colors, symmetric)
+    apart = one_sided | one_sided[::-1]
+    hull_blocks = _merged(np.where(apart, 0, labels), colors, symmetric)
+    return hull_blocks + _merged(np.where(apart, labels, 0), colors, False)
+
+
 def build_ship(
     mesh, image_rgba: Image.Image | None, options: HullOptions,
     analysis: "coloring.ImageColors | None" = None,
@@ -330,7 +367,7 @@ def build_ship(
     if image_rgba is None:
         cells = fitter.fit(options.detail)
         ship = cells_to_ship(cells, None, [DEFAULT_COLOR], options)
-        return BuildResult(ship, cells.iou, cells.symmetric, [], None)
+        return BuildResult(ship, cells.iou, cells.symmetric, [], None, parts=cells.parts)
 
     image = analysis or coloring.analyse_image(mesh, image_rgba, MAX_COLORS)
     wanted = min(max(options.detail, 1), round(MAX_BLOCKS * 0.95))
@@ -339,7 +376,8 @@ def build_ship(
     for _ in range(_COLOR_TRIES):
         cells = fitter.fit(request)
         result = coloring.assign_colors(image, cells)
-        count = len(_merged(cells.labels + 1, result.colors, cells.symmetric))
+        count = len(_merged_all(
+            cells.labels + 1, result.colors, cells.symmetric, cells.one_sided))
         if count <= MAX_BLOCKS:
             distance = abs(math.log(count / wanted))
             if best is None or distance < best[0]:
@@ -358,7 +396,8 @@ def build_ship(
     else:
         _, cells, result = best
         ship = cells_to_ship(cells, result.colors, result.palette, options, result.glow)
-    return BuildResult(ship, cells.iou, cells.symmetric, notes, result.camera, image)
+    return BuildResult(
+        ship, cells.iou, cells.symmetric, notes, result.camera, image, parts=cells.parts)
 
 
 def cells_to_ship(
@@ -378,7 +417,7 @@ def cells_to_ship(
     elif (colors.shape != labels.shape or colors.min(initial=-1) < -1
           or colors.max(initial=-1) >= max(len(palette), 1)):
         raise ValueError("colors passt nicht zu den Zellen oder zur Palette")
-    merged = _merged(labels, colors, cells.symmetric)
+    merged = _merged_all(labels, colors, cells.symmetric, cells.one_sided)
     if not merged:
         raise BuildError("Die Form ergibt keine Blöcke.")
     if len(merged) > MAX_BLOCKS:

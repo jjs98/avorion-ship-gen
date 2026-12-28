@@ -220,7 +220,7 @@ def _result_json(result: BuildResult) -> dict:
     return _ship_json("Neues Schiff", result.ship.blocks) | {
         "iou": result.iou, "notes": result.notes, "symmetric": result.symmetric,
         "shape": result.shape, "best": result.best, "shapes": list(result.shapes),
-        "images": result.images}
+        "images": result.images, "one_sided": result.parts}
 
 
 def _size(blocks: list[Block]) -> list[float]:

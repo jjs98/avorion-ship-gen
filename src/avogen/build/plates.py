@@ -4,7 +4,9 @@ The ship is cut into plates along one axis, the outline of every plate is a poly
 (see outline.py) and is filled with boxes and wedges. All blocks have corners on a lattice
 whose unit is the smallest block size, so nothing is thinner than that. Only large colour
 areas split the plates; smaller ones become thin boxes on top (see decals.py).
-A symmetric ship is computed on its upper x half and mirrored.
+A symmetric ship is computed on its upper x half and mirrored. Parts that it has on one side
+only (see occupancy.py) are added to the mirrored hull: they are cut into the same plates (and
+finer ones) and filled where the hull has no block, so the hull stays exactly mirrored.
 """
 
 import math
@@ -110,14 +112,15 @@ def build(mesh, image_rgba: Image.Image | None, options, analysis=None):
         # the plates of a coloured result show the large areas already
         patches = best.patches if coloured is not None else 0
         room = min(fields, int(1.2 * total) - len(pieces), hull.MAX_BLOCKS - len(pieces))
-        added = model.fields(pieces, best.pitch, options.length, room, patches)
+        added = model.fields(pieces, best.pitch, options.length, room, patches, best.layout)
         pieces = pieces + added
         uncoloured = uncoloured and not added
     if uncoloured:
         notes.append(_COLOR_NOTE)
     ship = model.ship(pieces, best.pitch, image, options)
     result = hull.BuildResult(
-        ship, best.iou, model.symmetric, notes, image.camera if image else None, image)
+        ship, best.iou, model.symmetric, notes, image.camera if image else None, image,
+        parts=model.raster.parts)
     return result
 
 
@@ -147,7 +150,8 @@ def _coloured(model, best, compare: int, wanted: int):
 
 
 class _Result:
-    def __init__(self, axis, pieces, scale, pitch, iou, wanted, patches):
+    def __init__(self, axis, pieces, scale, pitch, iou, wanted, patches, layout):
+        self.layout = layout  # see _Model.pieces
         self.axis, self.pieces, self.pitch, self.iou = axis, pieces, pitch, iou
         self.patches = patches  # of the colours that split the plates, 0 without any
         self.scale = scale
@@ -175,7 +179,11 @@ class _Model:
         points = triangles.reshape(-1, 3)
         self.unit = raster.step * options.length / float(np.ptp(points[:, 2]))
 
-        box = ndimage.find_objects((raster.inside > 0).view(np.int8))[0]
+        occupied = raster.inside > 0
+        middle = raster.inside.shape[0] // 2
+        for part in raster.sides:
+            occupied[middle:] |= part
+        box = ndimage.find_objects(occupied.view(np.int8))[0]
         self.start = [s.start for s in box]
         self.stop = [s.stop for s in box]
         if self.symmetric:
@@ -183,6 +191,18 @@ class _Model:
         region = tuple(slice(a, b) for a, b in zip(self.start, self.stop))
         # the raster holds 2 for inside, 1 for inside on one side of the mirror plane only
         self.solid = raster.inside[region].astype(np.float32) / 2
+        # (side of the mirror plane, solid) of the one-sided parts, in the upper frame
+        upper = (slice(0, self.stop[0] - middle), *region[1:])
+        self.parts = [
+            (side, part[upper].astype(np.float32))
+            for side, part in zip((-1, 1), raster.sides) if part.any()]
+        # bounds of every part: it is small, so only they are resampled
+        self.part_boxes = {
+            side: ndimage.find_objects((part > 0).view(np.int8))[0]
+            for side, part in self.parts}
+        self.part_samples: dict = {}
+        self._part_cells: dict = {}
+        self._part_stacks: dict = {}
         self.samples = self.unseen = None
         self.accents = ()
         self.fine = False
@@ -202,14 +222,32 @@ class _Model:
         points = image.points - image.normals * extent * 2 / self.size
         points = (points - self.raster.origin) / self.raster.step
         normals = np.array(image.normals, float)
+        hull_points = np.ones(len(points), bool)
         if self.symmetric:
             middle = self.start[0]
+            sides = []
+            for side, solid in self.parts:
+                # the surface of a one-sided part, a little around it
+                near = ndimage.maximum_filter(solid > 0, 7)
+                at = points - self.start
+                at[:, 0] = np.abs(points[:, 0] - middle)
+                index = tuple(np.clip(at.astype(int), 0, np.array(near.shape) - 1).T)
+                own = ((points[:, 0] >= middle) == (side > 0)) & near[index]
+                sides.append((side, own))
+                hull_points &= ~own
             normals[points[:, 0] < middle, 0] *= -1
             points[:, 0] = middle + np.abs(points[:, 0] - middle)
         elif self.mirrored:
             other = points * (-1, 1, 1) + (self.raster.inside.shape[0], 0, 0)
             self.unseen = other - self.start, normals * (-1, 1, 1)
-        self.samples = points - self.start, normals, image.labels, len(image.palette)
+        points = points - self.start
+        if self.parts:
+            self.part_samples = {
+                side: (points[own], normals[own], image.labels[own], len(image.palette))
+                for side, own in sides}
+        self.samples = (
+            points[hull_points], normals[hull_points], image.labels[hull_points],
+            len(image.palette))
         self.glowing = image.glow
         self.accents = image.accents
 
@@ -229,6 +267,17 @@ class _Model:
             self._lattices[pitch] = share
         return self._lattices[pitch]
 
+    def part_cells(self, side: int, pitch: int):
+        """Share of every lattice cell that is inside the part of this side."""
+        if (side, pitch) not in self._part_cells:
+            counts, sizes = self.lattice(pitch)
+            share = next(solid for s, solid in self.parts if s == side)[self.part_boxes[side]]
+            for k in range(3):
+                start = self.part_boxes[side][k].start
+                share = _resample(share, k, counts[k], sizes[k], start)
+            self._part_cells[side, pitch] = share
+        return self._part_cells[side, pitch]
+
     def layers(self, axis: int, pitch: int):
         """Pixel images of all lattice layers across the axis, summed up, and the cost
         of every possible plate."""
@@ -242,17 +291,7 @@ class _Model:
             self._stacks[axis] = pitch, total
         total = self._stacks[axis][1]
         if (axis, pitch) not in self._errors:
-            stack = np.diff(total, axis=0)
-            filled = (stack[:, ::2, ::2] >= 0.5 - 1e-3).reshape(len(stack), -1)
-            filled = filled[:, filled.any(0)]
-            sums = np.zeros((len(stack) + 1, filled.shape[1]), np.int16)
-            np.cumsum(filled, 0, dtype=np.int16, out=sums[1:])
-            error = np.zeros((len(stack) + 1,) * 2)
-            for b in range(1, len(stack) + 1):
-                inside = sums[b] - sums[:b]
-                length = (b - np.arange(b))[:, None].astype(np.int16)
-                error[:b, b] = np.minimum(inside, length - inside).sum(1, dtype=np.int64)
-            self._errors[axis, pitch] = error, filled.shape[1]
+            self._errors[axis, pitch] = _wrong_cells(np.diff(total, axis=0))
         return (total, *self._errors[axis, pitch])
 
     def fit(self, axis: int, wanted: int, patches: float, start: float = 1.0):
@@ -263,10 +302,12 @@ class _Model:
         scale, runs, tried = start, [], {}
         low, high = _SCALES
         for _ in range(_RUNS):
-            pieces = self.pieces(axis, scale, patches)
+            pieces, layout = self.pieces(axis, scale, patches)
             count = len(pieces)
             if 0 < count <= hull.MAX_BLOCKS:
-                runs.append((abs(math.log(count / wanted)), len(tried), pieces, scale, self.pitch(scale)))
+                runs.append((
+                    abs(math.log(count / wanted)), len(tried), pieces, scale, self.pitch(scale),
+                    layout))
                 # colours cost a second search per plate, so it is content sooner (time limit)
                 if -(2 if patches else 1) * _CLOSE <= count / wanted - 1 <= _CLOSE:
                     break
@@ -291,15 +332,17 @@ class _Model:
                 break
         if not runs:
             return None
-        pieces, scale, pitch = min(runs, key=lambda r: r[:2])[2:]
-        return _Result(axis, pieces, scale, pitch, self.overlap(pieces, pitch), wanted, patches)
+        pieces, scale, pitch, layout = min(runs, key=lambda r: r[:2])[2:]
+        return _Result(
+            axis, pieces, scale, pitch, self.overlap(pieces, pitch), wanted, patches, layout)
 
     def pitch(self, scale: float) -> int:
         return max(1, math.ceil(self.size * _MIN_PITCH),
                    round(self.size * _PITCH * math.sqrt(scale)))
 
-    def pieces(self, axis: int, scale: float, patches: float) -> list:
-        """All blocks of the ship for one plate axis and one coarseness."""
+    def pieces(self, axis: int, scale: float, patches: float) -> tuple:
+        """All blocks of the ship for one plate axis and one coarseness, and its layout:
+        None, or (hull blocks, blocks of every side) with one-sided parts."""
         pitch = self.pitch(scale)
         counts, sizes = self.lattice(pitch)
         total, error, columns = self.layers(axis, pitch)
@@ -338,13 +381,143 @@ class _Model:
         pieces = _join(pieces)
         if self.symmetric:
             pieces = _mirror(pieces)
-        return self.connect(pieces, counts)
+        pieces = self.connect(pieces, counts, self.symmetric)
+        if not self.parts:
+            return pieces, None
+        hull_blocks = set(pieces)
+        added = []
+        for side, solid in self.parts:
+            own = self.part_pieces(side, solid, axis, scale, patches, cuts, pieces)
+            added.append(own if side > 0 else _reflect(own))
+        pieces = self.connect(pieces + [p for own in added for p in own], counts, False)
+        kept = set(pieces)
+        return pieces, (hull_blocks & kept, [(side, set(own) & kept)
+                                            for (side, _), own in zip(self.parts, added)])
 
-    def paints(self, pitch: int, patches: float):
+    def part_pieces(
+        self, side: int, solid: np.ndarray, axis: int, scale: float, patches: float,
+        cuts: list, hull_blocks: list,
+    ) -> list:
+        """Blocks of the one-sided part of one side, in the upper frame, without overlap with
+        the hull blocks."""
+        pitch = self.pitch(scale)
+        counts, sizes = self.lattice(pitch)
+        u, v = (k for k in range(3) if k != axis)
+        unit = (sizes[u], sizes[v])
+        box = self.part_boxes[side]
+        window = box[u], box[v]  # pixels of a plate that the part reaches
+        if self._part_stacks.get((axis, side), (None,))[0] != pitch:
+            stack = np.moveaxis(
+                _resample(solid[box], axis, counts[axis], sizes[axis], box[axis].start), axis, 0)
+            total = np.zeros((len(stack) + 1, *stack.shape[1:]), np.float32)
+            np.cumsum(stack, 0, out=total[1:])
+            filled = np.flatnonzero((stack > 0).any((1, 2)))
+            first, last = (filled[0], filled[-1] + 1) if len(filled) else (0, 0)
+            error, columns = _wrong_cells(stack[first:last])
+            self._part_stacks[axis, side] = pitch, total, int(first), error, columns
+        total, first, error, columns = self._part_stacks[axis, side][1:]
+        cell_share = self.part_cells(side, pitch)
+        if not columns:
+            return []
+        # finer plates within the hull's: its cross section stays the same in them
+        least = 1 if self.fine else _LAYERS
+        own = _cuts(error, _PLATE_COST * min(scale ** 1.5, 5) * columns, least)
+        cuts = sorted(set(cuts) | {
+            c + first for c in own if all(abs(c + first - h) >= least for h in cuts)})
+
+        # how many hull blocks touch every lattice cell
+        shape = tuple(n + 4 for n in counts)
+        taken = np.zeros(shape, np.int16)
+        slopes = []
+        for lower, upper, wedge, colour in hull_blocks:
+            if upper[0] <= 0:
+                continue
+            piece = (max(lower[0], 0), *lower[1:]), upper, wedge, colour
+            region = _region(piece)
+            taken[region] += _cells(piece)
+            if wedge:
+                slopes.append(piece)
+
+        paints = self.paints(pitch, patches, side) if patches and self.samples else None
+        boxes = np.full(shape, -1, np.int8)
+        slanted = np.zeros(shape, bool)
+        wedges = []
+
+        # the other half of a sloped hull block: the part meets the slope without a gap
+        for lower, upper, (long, first_sign, second_sign), _ in slopes:
+            piece = lower, upper, (long, -first_sign, -second_sign), 0
+            region = _region(piece)
+            if any(s.stop > n for s, n in zip(region, counts)) or taken[region].max() > 1:
+                continue
+            cells = _cells(piece)
+            only = cells & (taken[region] == 0)
+            only = only if only.any() else cells
+            if cell_share[region][only].mean() < 0.5:
+                continue
+            colour = 0
+            if paints is not None:
+                colour = int(np.bincount(paints[0][region][only], minlength=1).argmax())
+            wedges.append((lower, upper, piece[2], colour))
+            taken[region] += 1
+
+        hole = (self.size * _HOLE * scale) ** 2
+        thin = int(max(unit)) | 1
+        eps = max(self.size * max(_MIN_EPS, _EPS * scale), 1.1 * max(unit))
+        hull_total = self._stacks[axis][1]
+        pixels = hull_total.shape[1:]
+        below = None
+        for a, b in zip(cuts, cuts[1:]):
+            share = np.zeros(pixels, np.float32)
+            share[window] = (total[b] - total[a]) / (b - a)
+            if share.max() <= _UNDECIDED:
+                below = None
+                continue
+            covered = (taken > 0)[(slice(None),) * axis + (slice(a, b),)].any(axis)
+            at = [np.minimum(((np.arange(n) + 0.5) / p).astype(int), c - 1)
+                  for n, p, c in zip(pixels, unit, covered.shape)]
+            covered = covered[np.ix_(*at)]
+            both = share + (hull_total[b] - hull_total[a]) / (b - a)
+            mask = (both >= 0.5 - 1e-3) & (share > _UNDECIDED) & ~covered
+            mask = _tidy(mask, hole, thin, False) & ~covered
+            if not mask.any():
+                below = None
+                continue
+            labels = np.where(mask, 0, -1)
+            if paints is not None:
+                cells, surface = (np.moveaxis(x, axis, 0)[max(a - 1, 0):b + 1] for x in paints)
+                labels = np.where(mask, self.colors(cells, surface, mask, unit, axis == 1), -1)
+            shapes = outline.decompose(labels, unit, eps, below)
+            below = shapes.vertices
+            for piece in _extrude(shapes, axis, a, b):
+                lower, upper, wedge, colour = piece
+                if any(x < 0 for x in lower) or any(x > n for x, n in zip(upper, counts)):
+                    continue
+                region, cells = _region(piece), _cells(piece)
+                free = taken[region] == 0
+                if wedge and free[cells].all():
+                    wedges.append(piece)
+                    slanted[region] |= cells
+                    continue
+                if wedge:
+                    # it reaches into the hull: boxes for the cells that are mostly inside it
+                    cells = _cells(piece, centres=True)
+                boxes[region][cells & free] = colour
+
+        boxes[slanted] = -1
+        filled = boxes >= 0
+        if filled.any():
+            wedges += [
+                (tuple(low), tuple(high), None, int(colour))
+                for (low, high), _, colour in merge.merge_cells(
+                    filled.astype(np.int8), np.where(filled, boxes, 0), [(), (0, 1, 2)])]
+        return _join(wedges)
+
+    def paints(self, pitch: int, patches: float, side: int = 0):
         """(colour, surface) per lattice cell. The patches are cleaned on the surface as a
         whole, so that they stay calm however the plates cut through them."""
-        if (pitch, patches) not in self._paints:
-            points, _, labels, colours = self.samples
+        key = pitch, patches, side
+        if key not in self._paints:
+            points, _, labels, colours = self.part_samples[side] if side else self.samples
             counts, sizes = self.lattice(pitch)
             # accents only become fields on top
             labels = np.where(np.isin(labels, self.accents), 0, labels)
@@ -360,7 +533,10 @@ class _Model:
 
             # beyond the mirror plane lies the other half, not the outside
             first = 1 if self.symmetric else 0
-            solid = np.pad(self.occupied(pitch) >= 0.5, ((first, 0), (0, 0), (0, 0)), "symmetric")
+            occupied = self.occupied(pitch)
+            if side:
+                occupied = occupied + self.part_cells(side, pitch)
+            solid = np.pad(occupied >= 0.5, ((first, 0), (0, 0), (0, 0)), "symmetric")
             surface = (solid & ~ndimage.binary_erosion(solid))[first:]
 
             votes = blurred(points)
@@ -374,22 +550,42 @@ class _Model:
                 for k in range(colours)])
             cells = np.where(surface, near.argmax(0), 0)
 
-            area = (self.size * _PATCH / pitch) ** 2 * patches
+            # a part is small, and so are its patches
+            area = (self.size * _PATCH / pitch) ** 2 * patches / (4 if side else 1)
             for k in range(1, colours):
                 parts, _ = ndimage.label(cells == k, np.ones((3, 3, 3)))
                 members = np.bincount(parts.ravel())
                 limit = area / 4 if k in self.glowing else area
                 cells[(parts > 0) & (members[parts] < limit)] = 0
-            self._paints[pitch, patches] = cells, surface
-        return self._paints[pitch, patches]
+            self._paints[key] = cells, surface
+        return self._paints[key]
 
     def fields(
         self, pieces: list, pitch: int, length: float, limit: int, patches: float,
+        layout: tuple | None = None,
     ) -> list:
         """Colour fields on top of the pieces, see decals.py. patches as for the plates."""
         if not self.samples:
             return []
-        points, normals, labels, colours = self.samples
+        if layout is None:
+            return self._fields(pieces, pitch, length, limit, patches, 0, ())
+        hull_blocks, sides = layout
+        result = []
+        # the parts first: they are small, and the hull would use up the room
+        for side, own in sides:
+            hosts = [p for p in pieces if p in own]
+            if hosts:
+                others = [p for p in pieces if p not in own] + result
+                result += self._fields(
+                    hosts, pitch, length, limit - len(result), patches, side, others)
+        others = [p for p in pieces if p not in hull_blocks] + result
+        result += self._fields(
+            [p for p in pieces if p in hull_blocks], pitch, length, limit - len(result),
+            patches, 0, others + _reflect(others))
+        return result
+
+    def _fields(self, pieces, pitch, length, limit, patches, side, blockers) -> list:
+        points, normals, labels, colours = self.part_samples[side] if side else self.samples
         sizes = np.array(self.lattice(pitch)[1])
         views = [(points, normals)]
         if self.unseen:
@@ -397,7 +593,7 @@ class _Model:
         kinds = [labels] * len(views)
         if patches:
             # what is in a patch that splits the plates (or right at its border) needs no field
-            cells = self.paints(pitch, patches)[0]
+            cells = self.paints(pitch, patches, side)[0]
             for k in range(1, colours):
                 patch = ndimage.binary_dilation(cells == k, np.ones((5, 5, 5), bool))
                 for n, (positions, _) in enumerate(views):
@@ -405,12 +601,15 @@ class _Model:
                         (positions / sizes).astype(int), 0, np.array(cells.shape) - 1).T)
                     kinds[n] = np.where((kinds[n] == k) & patch[index], 0, kinds[n])
         views = [(p / sizes, n, kind) for (p, n), kind in zip(views, kinds)]
+        if side < 0:
+            views = [(p * (-1, 1, 1), n * (-1, 1, 1), kind) for p, n, kind in views]
         thickness = np.minimum(_FIELD * length / (self.unit * sizes), 0.9)
         longest = max(stop - start for start, stop in zip(self.start, self.stop))
         longest *= 2 if self.symmetric else 1
         return decals.place(
-            pieces, views, colours, self.accents, self.symmetric, tuple(sizes),
-            tuple(thickness.tolist()), max(longest, self.stop[2] - self.start[2]), limit)
+            pieces, views, colours, self.accents, self.symmetric and not side, tuple(sizes),
+            tuple(thickness.tolist()), max(longest, self.stop[2] - self.start[2]), limit,
+            blockers)
 
     def colors(self, cells, surface, mask, unit, upright: bool):
         """Colour of every pixel of a plate; cells and surface are the plate's lattice layers."""
@@ -446,7 +645,7 @@ class _Model:
             ~kept, return_distances=False, return_indices=True)
         return labels[tuple(near)]
 
-    def connect(self, pieces: list, counts) -> list:
+    def connect(self, pieces: list, counts, mirrored: bool) -> list:
         """Drop crumbs and join the remaining parts with bars of boxes."""
         offset = np.array([counts[0] + 1 if self.symmetric else 1, 1, 1])
         shape = (offset[0] + counts[0] + 1, counts[1] + 2, counts[2] + 2)
@@ -480,7 +679,7 @@ class _Model:
                     goal[touch] = n + 1
             paths = _paths(free, own & free, np.where(free, goal, 0))
             # a part and its mirror image are kept or dropped together
-            twins = _twins(pieces, parts) if self.symmetric else list(range(len(parts)))
+            twins = _twins(pieces, parts) if mirrored else list(range(len(parts)))
             if not paths:  # walled in: the parts cannot be reached
                 worst = min(others, key=volumes.__getitem__)
                 lost = {*parts[worst], *parts[twins[worst]]}
@@ -503,18 +702,18 @@ class _Model:
             bar[tuple(np.array([cell for path in paths.values() for cell in path]).T)] = True
             bar = ndimage.binary_dilation(bar, np.ones((2, 2, 2))) & free
             cells = np.argwhere(bar) - offset
-            if self.symmetric:
+            if mirrored:
                 # cell i covers [i, i + 1], its mirror image is cell -i - 1
-                mirrored = cells * (-1, 1, 1) - (1, 0, 0)
-                bar[tuple((mirrored + offset).T)] = True
-            start = offset * (1, 0, 0) if self.symmetric else offset * 0
+                image = cells * (-1, 1, 1) - (1, 0, 0)
+                bar[tuple((image + offset).T)] = True
+            start = offset * (1, 0, 0) if mirrored else offset * 0
             upper = bar[start[0]:]
             bars = [
                 (tuple((np.array(low) + start - offset).tolist()),
                  tuple((np.array(high) + start - offset).tolist()), None, 0)
                 for (low, high), _, _ in merge.merge_cells(
                     upper.astype(np.int8), np.zeros(upper.shape, int), [(), (0, 1, 2)])]
-            pieces = pieces + (_mirror(bars) if self.symmetric else bars)
+            pieces = pieces + (_mirror(bars) if mirrored else bars)
 
     def overlap(self, pieces: list, own_pitch: int) -> float:
         """Intersection over union of the blocks and the mesh, on the finest lattice."""
@@ -522,9 +721,19 @@ class _Model:
         pitch = self.pitch(1.0)
         solid = self.occupied(pitch)
         counts, sizes = self.lattice(pitch)
+        shift = 0
+        if self.parts:
+            # both halves: they differ
+            halves = [
+                np.minimum(solid + self.part_cells(side, pitch), 1)
+                if side in self.part_boxes else solid
+                for side in (-1, 1)]
+            solid = np.concatenate([halves[0][::-1], halves[1]])
+            shift = counts[0]
+            counts = [2 * counts[0], *counts[1:]]
         built = np.zeros([4 * n for n in counts], bool)  # four samples per unit
         for lower, upper, wedge, _ in pieces:
-            if lower[0] < 0:
+            if lower[0] < 0 and not shift:
                 if upper[0] <= 0:
                     continue
                 lower = (0, lower[1], lower[2])
@@ -533,6 +742,8 @@ class _Model:
                 # the piece may be on a coarser lattice: positions in raster steps
                 own = own_sizes[k]
                 a, b = (round(v * own / sizes[k] * 4) for v in (lower[k], upper[k]))
+                if k == 0:
+                    a, b = a + 4 * shift, b + 4 * shift
                 index.append(slice(max(a, 0), min(b, built.shape[k])))
             inside = np.ones([max(s.stop - s.start, 0) for s in index], bool)
             if wedge:
@@ -597,16 +808,33 @@ def _orientations() -> dict:
     return found
 
 
-def _resample(values: np.ndarray, axis: int, count: int, size: float) -> np.ndarray:
-    """Mean over `count` equal ranges of `size` steps along the axis."""
+def _resample(
+    values: np.ndarray, axis: int, count: int, size: float, start: int = 0,
+) -> np.ndarray:
+    """Mean over `count` equal ranges of `size` steps along the axis. values begin at step
+    `start`; what lies before and after them is empty."""
     values = np.moveaxis(values, axis, 0)
     total = np.zeros((len(values) + 1, *values.shape[1:]), np.float32)
     np.cumsum(values, 0, out=total[1:])
-    edges = np.minimum(np.arange(count + 1) * size, len(values))
+    edges = np.clip(np.arange(count + 1) * size - start, 0, len(values))
     whole = np.minimum(edges.astype(int), len(values) - 1)
     part = (edges - whole).astype(np.float32).reshape(-1, *[1] * (values.ndim - 1))
     at = total[whole] + part * values[whole]
     return np.moveaxis(np.diff(at, axis=0) / np.float32(size), 0, axis)
+
+
+def _wrong_cells(stack: np.ndarray):
+    """(wrong cells of every possible plate [from, to], number of pixel columns) of the layers."""
+    filled = (stack[:, ::2, ::2] >= 0.5 - 1e-3).reshape(len(stack), -1)
+    filled = filled[:, filled.any(0)]
+    sums = np.zeros((len(stack) + 1, filled.shape[1]), np.int16)
+    np.cumsum(filled, 0, dtype=np.int16, out=sums[1:])
+    error = np.zeros((len(stack) + 1,) * 2)
+    for b in range(1, len(stack) + 1):
+        inside = sums[b] - sums[:b]
+        length = (b - np.arange(b))[:, None].astype(np.int16)
+        error[:b, b] = np.minimum(inside, length - inside).sum(1, dtype=np.int64)
+    return error, filled.shape[1]
 
 
 def _cuts(error: np.ndarray, cost: float, layers: int) -> list[int]:
@@ -724,6 +952,41 @@ def _mirror(pieces: list) -> list:
     return result
 
 
+def _reflect(pieces: list) -> list:
+    """The pieces mirrored in x."""
+    result = []
+    for lower, upper, wedge, colour in pieces:
+        if wedge and wedge[0] != 0:
+            wedge = (wedge[0], -wedge[1], wedge[2])
+        result.append(((-upper[0], *lower[1:]), (-lower[0], *upper[1:]), wedge, colour))
+    return result
+
+
+def _region(piece) -> tuple:
+    return tuple(slice(a, b) for a, b in zip(piece[0], piece[1]))
+
+
+def _cells(piece, centres: bool = False) -> np.ndarray:
+    """Which lattice cells of its box a piece touches; with centres, those whose centre it has."""
+    lower, upper, wedge, _ = piece
+    size = np.array(upper) - np.array(lower)
+    cells = np.ones(size, bool)
+    if wedge:
+        axis, *signs = wedge
+        u, v = (k for k in range(3) if k != axis)
+        # distance of each cell from the solid corner, as shares of the sides
+        shares = []
+        for k, sign in zip((u, v), signs):
+            t = (np.arange(size[k]) + (0.5 if centres else 0)) / size[k]
+            if sign < 0:
+                t = (np.arange(size[k])[::-1] + (0.5 if centres else 0)) / size[k]
+            shape = [1, 1, 1]
+            shape[k] = size[k]
+            shares.append(t.reshape(shape))
+        cells &= shares[0] + shares[1] < 1 - 1e-9
+    return cells
+
+
 def _twins(pieces: list, parts: list) -> list[int]:
     """For every part of a symmetric ship the part that is its mirror image."""
     def key(part, sign):
@@ -834,18 +1097,7 @@ def _mark(piece, offset, free: np.ndarray, touch: np.ndarray) -> None:
     lower, upper, wedge, _ = piece
     low = np.array(lower) + offset
     size = np.array(upper) - np.array(lower)
-    cells = np.ones(size, bool)
-    if wedge:
-        axis, *signs = wedge
-        u, v = (k for k in range(3) if k != axis)
-        # distance of each cell from the solid corner, as shares of the sides
-        shares = []
-        for k, sign in zip((u, v), signs):
-            t = np.arange(size[k]) / size[k]
-            shape = [1, 1, 1]
-            shape[k] = size[k]
-            shares.append((t if sign > 0 else t[::-1]).reshape(shape))
-        cells &= shares[0] + shares[1] < 1 - 1e-9
+    cells = _cells(piece)
     region = tuple(slice(a, a + n) for a, n in zip(low, size))
     free[region] &= ~cells
     for axis in range(3):

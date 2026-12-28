@@ -338,8 +338,10 @@ function showShapes({ ship, settings }: GeneratorState): void {
 
 function summary({ ship, settings }: GeneratorState): string {
   if (!ship) return "";
+  const parts = ship.one_sided ?? 0;
+  const alone = parts ? `, ${parts} ${parts === 1 ? "Teil" : "Teile"} nur auf einer Seite` : "";
   const mirrored = settings.symmetry === "auto"
-    ? (ship.symmetric ? "Symmetrie erkannt" : "keine Symmetrie erkannt")
+    ? (ship.symmetric ? `Symmetrie erkannt${alone}` : "keine Symmetrie erkannt")
     : (ship.symmetric ? "gespiegelt" : "nicht gespiegelt");
   const from = (ship.images ?? 1) > 1 ? `Form aus Bild ${ship.shape}, ` : "";
   return `${from}${number.format(ship.blocks.length)} Blöcke, Länge ${number.format(ship.size[2])}, ${mirrored}`;

@@ -23,7 +23,7 @@ _OFFSETS = (0, 1, -1, 2, -2, 3, -3)
 
 def place(
     pieces: list, views: list, colours: int, accents, symmetric: bool,
-    units: tuple, thickness: tuple, size: float, limit: int,
+    units: tuple, thickness: tuple, size: float, limit: int, blockers: list = (),
 ) -> list:
     """At most `limit` fields as pieces (lower, upper, None, colour); the lower and upper
     bounds across the face are no whole numbers.
@@ -31,12 +31,14 @@ def place(
     views are (points in lattice units, normals, palette labels) of the surface; a view only
     counts for the faces that the ones before it do not show. units are the sizes of a lattice
     unit per axis, thickness the thickness of a field in lattice units, size the longest side
-    of the ship in the measure of units.
+    of the ship in the measure of units. blockers are further pieces in the way of fields, but
+    without fields of their own.
     """
     if limit <= 0 or colours < 2:
         return []
-    low = np.min([p[0] for p in pieces], 0) - 3
-    high = np.max([p[1] for p in pieces], 0) + 3
+    everything = [*pieces, *blockers]
+    low = np.floor(np.min([p[0] for p in everything], 0)).astype(int) - 3
+    high = np.ceil(np.max([p[1] for p in everything], 0)).astype(int) + 3
     # host: colour of the box in a cell, -1 none; blocked: anything at all is there
     host = np.full(high - low, -1, np.int8)
     blocked = np.zeros(host.shape, bool)
@@ -45,6 +47,11 @@ def place(
         blocked[region] = True
         if not wedge:
             host[region] = colour
+
+    for lower, upper, _, _ in blockers:  # fields have bounds between the cells
+        blocked[tuple(
+            slice(a, b) for a, b in zip(np.floor(lower).astype(int) - low,
+                                        np.ceil(upper).astype(int) - low))] = True
 
     fields = []  # (not an accent, -area, order, pieces)
     for axis in range(3):
