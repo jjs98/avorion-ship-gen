@@ -36,7 +36,7 @@ export interface GeneratorState {
 
 export const DEFAULT_SETTINGS: BuildSettings = {
   detail: 800, symmetry: "auto", length: 30, flip_front: false, flip_up: false, glow: true, turn: false,
-  style: "plates", layers: "auto", align: "auto", shape: 0, lay: "auto",
+  style: "plates", layers: "auto", align: "auto", shape: 0, lay: "auto", paint: "normal",
 };
 export const MAX_IMAGES = 6;
 export const MAX_FAILURES = 5;

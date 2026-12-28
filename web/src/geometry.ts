@@ -32,6 +32,10 @@ export interface Geometry {
   positions: Float32Array;
   normals: Float32Array;
   colors: Float32Array; // sRGB, 0..1
+  uvs: Float32Array; // texture coordinates from the ship coordinates
+  faceUvs: Float32Array; // 0..1 over each face
+  tangents: Float32Array; // direction of growing uvs[0]
+  secondary: Float32Array; // second colour as sRGB and alpha
   blockOfTriangle: Uint32Array; // index into the blocks given
 }
 
@@ -56,6 +60,8 @@ export const GROUPS = [
 const DEFAULT_LOOK = 1;
 const DEFAULT_UP = 3;
 const GREY = [0.5, 0.5, 0.5];
+/** Ship units covered by one texture tile, as in the game. */
+export const TILE = 10;
 
 export function typeInfo(type: number, catalog: Catalog): BlockType {
   return Object.hasOwn(catalog.types, type)
@@ -150,6 +156,22 @@ function rotation(catalog: Catalog, look: number, up: number): number[][] {
     [0, 1, 2].map((column) => [0, 1, 2].reduce((sum, k) => sum + turned[k][row] * base[k][column], 0)));
 }
 
+/** Second colour as sRGB and alpha; alpha 0 if the block has none. */
+function parseSecondary(color: string | null): number[] {
+  if (!color || !/^[0-9a-f]{8}$/i.test(color)) return [0, 0, 0, 0];
+  const alpha = parseInt(color.slice(0, 2), 16) / 255;
+  return alpha ? [...parseColor(color), alpha] : [0, 0, 0, 0];
+}
+
+/** Two directions in the plane of a face, upright where possible, so slopes are not stretched. */
+function basis(normal: number[]): [number[], number[]] {
+  const reference = Math.abs(normal[1]) > 0.99 ? [0, 0, 1] : [0, 1, 0];
+  const side = cross(reference, normal);
+  const length = Math.hypot(...side);
+  const tangent = side.map((v) => v / length);
+  return [tangent, cross(normal, tangent)];
+}
+
 /** The shape of a block and its corner points in scene coordinates. */
 function place(block: ShipBlock, catalog: Catalog, mirrorX: boolean) {
   const name = typeInfo(block.type, catalog).shape;
@@ -175,25 +197,37 @@ export function buildGeometry(
   const positions: number[] = [];
   const normals: number[] = [];
   const colors: number[] = [];
+  const uvs: number[] = [];
+  const faceUvs: number[] = [];
+  const tangents: number[] = [];
+  const secondary: number[] = [];
   const blockOfTriangle: number[] = [];
   blocks.forEach((block, index) => {
     const { faces, points } = place(block, catalog, mirrorX);
     const color = colorMode === "ship"
       ? parseColor(block.color)
       : parseColor("ff" + groupOf(typeInfo(block.type, catalog).group).color.slice(1));
+    const second = colorMode === "ship" ? parseSecondary(block.secondaryColor) : [0, 0, 0, 0];
     for (const face of faces) {
-      for (let n = 1; n < face.length - 1; n++) {
-        const a = points[face[0]];
-        let b = points[face[n]];
-        let c = points[face[n + 1]];
-        // a mirrored triangle winds the other way round
-        if (mirrorX) [b, c] = [c, b];
-        const normal = cross(minus(b, a), minus(c, a));
-        const length = Math.hypot(...normal) || 1;
-        for (const vertex of [a, b, c]) {
-          positions.push(...vertex);
-          normals.push(normal[0] / length, normal[1] / length, normal[2] / length);
+      // a mirrored face winds the other way round
+      const corners = face.map((i) => points[i]);
+      if (mirrorX) corners.reverse();
+      const cornerNormal = cross(minus(corners[1], corners[0]), minus(corners[2], corners[0]));
+      const size = Math.hypot(...cornerNormal) || 1;
+      const normal = cornerNormal.map((v) => v / size);
+      const [tangent, bitangent] = basis(normal);
+      const planar = corners.map((p) => [dot(p, tangent), dot(p, bitangent)]);
+      const low = [0, 1].map((k) => Math.min(...planar.map((p) => p[k])));
+      const span = [0, 1].map((k) => Math.max(...planar.map((p) => p[k])) - low[k] || 1);
+      for (let n = 1; n < corners.length - 1; n++) {
+        for (const i of [0, n, n + 1]) {
+          positions.push(...corners[i]);
+          normals.push(...normal);
           colors.push(...color);
+          uvs.push(planar[i][0] / TILE, planar[i][1] / TILE);
+          faceUvs.push((planar[i][0] - low[0]) / span[0], (planar[i][1] - low[1]) / span[1]);
+          tangents.push(...tangent);
+          secondary.push(...second);
         }
         blockOfTriangle.push(index);
       }
@@ -203,6 +237,10 @@ export function buildGeometry(
     positions: new Float32Array(positions),
     normals: new Float32Array(normals),
     colors: new Float32Array(colors),
+    uvs: new Float32Array(uvs),
+    faceUvs: new Float32Array(faceUvs),
+    tangents: new Float32Array(tangents),
+    secondary: new Float32Array(secondary),
     blockOfTriangle: new Uint32Array(blockOfTriangle),
   };
 }

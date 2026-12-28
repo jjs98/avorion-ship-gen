@@ -52,12 +52,13 @@ mise run setup-ai   # nur zum Erzeugen
 - **Exportieren:** speichert nach `%APPDATA%\Avorion\ships`. Gibt es den Namen schon, wird „(2)“ angehängt.
 - **Grenzen:** Dünne Teile wie Antennen gehen oft verloren (glatte Platten lassen Rippen und Spitzen absichtlich weg). Bei glatten Platten werden sanfte Schrägen quer zur Platte zu Stufen, und einfache Formen erreichen den gewählten Detailgrad nicht (mehr Blöcke bringen dort nichts). Eine Farbe, die so dunkel ist wie die Schattenseite, kann verschwinden. Die im Bild unsichtbare Seite ist geraten (mit Spiegelebene: von der Gegenseite übernommen, die Unterseite bleibt meist in der Hauptfarbe). Höchstens fünf Farben; große Flächen färben die Platten, kleine werden dünne aufgesetzte Blöcke (nur bei **Glatte Platten**, nicht auf Schrägen und schmalen Teilen). Vorn und hinten werden nicht immer richtig erkannt (etwa 9 von 10); dann **Bug/Heck tauschen**.
 
-Ohne Oberfläche: `mise run ship -- [--lage auto|liegend|ki] <Bild> [weitere Bilder]` (`--lage` entspricht der Einstellung **Lage**); die Datei heißt wie das erste Bild, die Pfade relativ zum Projektordner oder absolut angeben.
+Ohne Oberfläche: `mise run ship -- [--lage auto|liegend|ki] [--farben aus|normal|fein] <Bild> [weitere Bilder]` (`--lage` entspricht der Einstellung **Lage**; `--farben` setzt dünne Farbfelder auf die Platten: `aus` keine, `normal` höchstens 40 % zusätzliche Blöcke, `fein` höchstens 100 %, zusammen nie mehr als 2000); die Datei heißt wie das erste Bild, die Pfade relativ zum Projektordner oder absolut angeben.
 
 ## Schiffe ansehen
 
 `mise run app` starten und im Reiter **Meine Schiffe** ein Schiff wählen.
 
+- **Texturen** (Schalter neben **Kantenlinien**, im Browser gemerkt): Die Ansicht nutzt die Blocktexturen des installierten Spiels (`AVORION_DIR`, sonst Suche in den Steam-Bibliotheken). Sie werden nur gelesen, verkleinert unter `.work/textures` zwischengespeichert und lokal ausgeliefert; sie gehören dem Spiel und kommen nicht ins Projekt. Ohne Spiel bleibt die Ansicht einfarbig. Die Darstellung ist eine Annäherung an das Spiel.
 - **Ansichten:** Hülle, Innenleben (Hülle durchsichtig), Blocktypen, Schnitt (Achse und Regler).
 - **Maus:** Ziehen dreht, rechte Taste verschiebt, Mausrad zoomt, Klick zeigt Angaben zum Block.
 - **Tastatur** (3D-Ansicht im Fokus): Pfeiltasten drehen, `+`/`-` zoomen, Eingabe wählt den Block in der Mitte, Escape hebt die Wahl auf.

@@ -1,5 +1,7 @@
 import "./style.css";
-import { getCatalog, getShip, getShips, jobApi, type Ship, type ShipList } from "./api";
+import {
+  getCatalog, getShip, getShips, getTextures, jobApi, type ApiError, type Ship, type ShipList,
+} from "./api";
 import {
   canBuild, canCancel, canExport, canStart, duration, Generator, MAX_IMAGES, type GeneratorState,
 } from "./generate";
@@ -19,6 +21,8 @@ const symmetry = element<HTMLSelectElement>("symmetry");
 const align = element<HTMLSelectElement>("align");
 const style = element<HTMLSelectElement>("style");
 const layers = element<HTMLSelectElement>("layers");
+const paint = element<HTMLSelectElement>("paint");
+const textures = element<HTMLInputElement>("textures");
 const length = element<HTMLInputElement>("length");
 const exportName = element<HTMLInputElement>("export-name");
 const flags = { glow: "glow", turn: "turn", flip_front: "flip-front", flip_up: "flip-up" } as const;
@@ -31,7 +35,7 @@ type Tab = "create" | "library";
 // hidden block groups per tab, and the ship they were chosen for
 const hiddenGroups: Record<Tab, Set<string>> = { create: new Set(), library: new Set() };
 const hiddenFor: Partial<Record<Tab, string>> = {};
-const display: Display = { view: "hull", edges: true, hidden: hiddenGroups.create, axis: 2, cut: 0.5 };
+const display: Display = { view: "hull", edges: true, textures: true, hidden: hiddenGroups.create, axis: 2, cut: 0.5 };
 
 let list: ShipList | undefined;
 let catalog: Catalog | undefined;
@@ -395,6 +399,7 @@ function drawPanel(): void {
   lay.value = settings.lay;
   style.value = settings.style;
   layers.value = settings.layers;
+  paint.value = settings.paint;
   element("layers-field").hidden = settings.style !== "plates";
   // not while typing
   if (document.activeElement !== length) {
@@ -482,6 +487,29 @@ edges.addEventListener("change", () => {
   display.edges = edges.checked;
   viewer?.update(display);
 });
+// remembered in the browser; without storage it starts switched on
+const TEXTURES_KEY = "avogen.textures";
+textures.addEventListener("change", () => {
+  display.textures = textures.checked;
+  try { localStorage.setItem(TEXTURES_KEY, textures.checked ? "on" : "off"); } catch { /* not remembered */ }
+  viewer?.update(display);
+});
+
+async function loadTextures(): Promise<void> {
+  let problem = "";
+  try {
+    const info = await getTextures();
+    if (info.available) viewer?.setTextures(info);
+    else problem = "Texturen: Avorion nicht gefunden (AVORION_DIR setzen).";
+  } catch (error) {
+    problem = (error as ApiError).status === 404
+      ? "Texturen: erst nach einem Neustart der App."
+      : "Texturen sind gerade nicht verfügbar.";
+  }
+  textures.disabled = !!problem;
+  if (problem) textures.checked = false;
+  write("texture-note", problem);
+}
 search.addEventListener("input", showList);
 element("reload").addEventListener("click", () => void loadList());
 
@@ -557,6 +585,9 @@ style.addEventListener("change", () => {
 layers.addEventListener("change", () => {
   generator.change({ layers: layers.value as "auto" | "vertical" | "sideways" | "lengthwise" });
 });
+paint.addEventListener("change", () => {
+  generator.change({ paint: paint.value as "off" | "normal" | "fine" });
+});
 length.addEventListener("input", () => {
   const valid = length.checkValidity();
   write("length-error", valid ? "" : "Bitte eine Länge von 5 bis 2000 angeben.");
@@ -583,10 +614,15 @@ setInterval(() => {
   if (phase === "uploading" || phase === "running") write("elapsed", clock(startedAt));
 }, 1000);
 
+try {
+  textures.checked = localStorage.getItem(TEXTURES_KEY) !== "off";
+} catch { /* stays on */ }
 // the browser may restore form values after a reload
+display.textures = textures.checked;
 display.edges = edges.checked;
 display.cut = Number(cut.value) / Number(cut.max);
 generator.restore();
 drawPanel();
 drawStage();
 void loadList();
+void loadTextures();

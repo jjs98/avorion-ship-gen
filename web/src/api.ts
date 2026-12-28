@@ -1,4 +1,5 @@
 import type { Catalog, ShipBlock } from "./geometry";
+import type { TextureInfo } from "./textures";
 
 export interface ShipList {
   folder: string;
@@ -31,6 +32,7 @@ export interface BuildSettings {
   layers: "auto" | "vertical" | "sideways" | "lengthwise";
   shape: number; // number of the image whose 3D shape is built, 0: the best one
   lay: "auto" | "flat" | "upright"; // pose of the shape
+  paint: "off" | "normal" | "fine"; // colour details from extra blocks
 }
 
 export interface GeneratedShip extends Ship {
@@ -76,6 +78,7 @@ const postJson = <T>(url: string, body: unknown) => requestJson<T>(url, {
 });
 
 export const getShips = () => requestJson<ShipList>("/api/ships");
+export const getTextures = () => requestJson<TextureInfo>("/api/textures");
 export const getCatalog = () => requestJson<Catalog>("/api/catalog");
 export const getShip = (name: string, signal: AbortSignal) =>
   requestJson<Ship>(`/api/ships/${encodeURIComponent(name)}`, { signal });
@@ -94,9 +97,11 @@ export const jobApi = {
   },
   status: (id: string) => requestJson<JobStatus>(job(id)),
   cancel: (id: string) => requestJson<JobStatus>(job(id), { method: "DELETE" }),
-  // an automatic pose is not sent, so that a server from before it still answers
-  build: (id: string, { lay, ...settings }: BuildSettings) =>
-    postJson<GeneratedShip>(`${job(id)}/build`, lay === "auto" ? settings : { ...settings, lay }),
+  // defaults of newer settings are not sent, so that a server from before them still answers
+  build: (id: string, { lay, paint, ...settings }: BuildSettings) =>
+    postJson<GeneratedShip>(`${job(id)}/build`, {
+      ...settings, ...(lay !== "auto" && { lay }), ...(paint !== "normal" && { paint }),
+    }),
   ship: (id: string) => requestJson<GeneratedShip>(`${job(id)}/ship`),
   export: (id: string, name: string) => postJson<{ name: string }>(`${job(id)}/export`, { name }),
 };

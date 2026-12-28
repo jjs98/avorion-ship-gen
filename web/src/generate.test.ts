@@ -557,6 +557,16 @@ describe("several images", () => {
     vi.unstubAllGlobals();
   });
 
+  it("sends the colour details only when they are not normal", async () => {
+    const send = vi.fn(async (_url: string, _init: RequestInit) => new Response("{}"));
+    vi.stubGlobal("fetch", send);
+    await jobApi.build("j", DEFAULT_SETTINGS);
+    await jobApi.build("j", { ...DEFAULT_SETTINGS, paint: "fine" });
+    expect(JSON.parse(send.mock.calls[0][1].body as string)).not.toHaveProperty("paint");
+    expect(JSON.parse(send.mock.calls[1][1].body as string).paint).toBe("fine");
+    vi.unstubAllGlobals();
+  });
+
   it("refuses more than 60 MB in all", () => {
     const big = (name: string) => image(name, "image/png", 20 * 1024 * 1024);
     generator.pick([big("1.png"), big("2.png"), big("3.png"), image("4.png")]);

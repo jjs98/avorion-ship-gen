@@ -269,3 +269,47 @@ describe("pickBlock", () => {
     expect(pickBlock([hit(1, hull, 6)], groups, "section", new Set(), cut)).toBeUndefined();
   });
 });
+
+describe("texture coordinates", () => {
+  const data = (values: Partial<ShipBlock> = {}) => buildGeometry([block(values)], catalog, "ship");
+  const at = (a: Float32Array, i: number, size: number) => Array.from(a.slice(i * size, i * size + size));
+
+  it("follows the ship coordinates on each face side, one tile per 10 units", () => {
+    const { positions, normals, uvs } = data();
+    for (let i = 0; i < positions.length / 3; i++) {
+      if (at(normals, i, 3)[2] !== 1) continue; // the face towards +z
+      const [x, y] = at(positions, i, 3);
+      expect(at(uvs, i, 2)[0]).toBeCloseTo(x / 10);
+      expect(at(uvs, i, 2)[1]).toBeCloseTo(y / 10);
+    }
+  });
+
+  it("does not stretch on slopes and keeps the tangent in the face", () => {
+    const { positions, normals, uvs, tangents } = data({ type: typeOf("Edge") });
+    for (let t = 0; t < positions.length / 9; t++) {
+      const [a, b] = [t * 3, t * 3 + 1];
+      const length = Math.hypot(...sub(at(positions, a, 3), at(positions, b, 3)));
+      expect(Math.hypot(...sub(at(uvs, a, 2).concat(0), at(uvs, b, 2).concat(0)))).toBeCloseTo(length / 10);
+      expect(dot(at(tangents, a, 3), at(normals, a, 3))).toBeCloseTo(0);
+      expect(Math.hypot(...at(tangents, a, 3))).toBeCloseTo(1);
+    }
+  });
+
+  it("spans 0..1 over every face", () => {
+    const { faceUvs } = data();
+    for (let face = 0; face < 6; face++) {
+      const corners = Array.from({ length: 6 }, (_, i) => at(faceUvs, face * 6 + i, 2));
+      for (const k of [0, 1]) {
+        expect(Math.min(...corners.map((c) => c[k]))).toBeCloseTo(0);
+        expect(Math.max(...corners.map((c) => c[k]))).toBeCloseTo(1);
+      }
+    }
+  });
+
+  it("carries the second colour with its alpha, none as alpha 0", () => {
+    expect(at(data().secondary, 0, 4)).toEqual([0, 0, 0, 0]);
+    const second = at(data({ secondaryColor: "ffff0000" }).secondary, 0, 4);
+    expect(second).toEqual([1, 0, 0, 1]);
+    expect(at(data({ secondaryColor: "00ffffff" }).secondary, 0, 4)[3]).toBe(0);
+  });
+});

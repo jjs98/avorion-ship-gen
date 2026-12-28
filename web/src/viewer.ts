@@ -4,6 +4,8 @@ import {
   buildEdges, buildGeometry, isCutAway, isHidden, isTranslucent, MIRROR_X, pickBlock,
   type Catalog, type Cut, type ShipBlock, type View,
 } from "./geometry";
+import { buckets, loadTexture, TextureCache, type Look, type TextureInfo } from "./textures";
+import { texturedMaterial } from "./textureMaterial";
 
 export type { View };
 export type Direction = "default" | "front" | "side" | "top";
@@ -20,6 +22,7 @@ export interface Pose {
 export interface Display {
   view: View;
   edges: boolean;
+  textures: boolean; // the game's textures, if the server has them
   hidden: ReadonlySet<string>; // groups; ignored in the hull view
   axis: Axis;
   cut: number; // 0..1, share of the ship kept along the axis
@@ -48,6 +51,9 @@ export class Viewer {
   private catalog?: Catalog;
   private display?: Display;
   private selected?: ShipBlock;
+  private info?: TextureInfo;
+  private cache: TextureCache<THREE.Texture>;
+  private rebuild?: ReturnType<typeof setTimeout>;
 
   constructor(
     private canvas: HTMLCanvasElement,
@@ -56,6 +62,15 @@ export class Viewer {
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true });
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
     this.renderer.localClippingEnabled = true;
+    const anisotropy = this.renderer.capabilities.getMaxAnisotropy();
+    this.cache = new TextureCache(
+      (name, done) => loadTexture(name, anisotropy, done),
+      () => {
+        // textures arrive one by one: rebuild once for those that come together
+        clearTimeout(this.rebuild);
+        this.rebuild = setTimeout(() => this.display && this.update(this.display), 100);
+      },
+    );
 
     // bright all round plus a light from the camera: dark ship colours must keep their shape
     const headlight = new THREE.DirectionalLight(0xffffff, 1.8);
@@ -118,6 +133,12 @@ export class Viewer {
     }
   }
 
+  /** What the game offers; textures are loaded as ships need them. */
+  setTextures(info: TextureInfo): void {
+    this.info = info;
+    if (this.display) this.update(this.display);
+  }
+
   pose(): Pose | undefined {
     if (this.bounds.isEmpty()) return undefined;
     return { position: this.camera.position.clone(), target: this.controls.target.clone(), ...this.frame() };
@@ -145,15 +166,28 @@ export class Viewer {
     this.shown = this.blocks.filter((b) => !isHidden(b, catalog, display.view, display.hidden));
     const translucent = (b: ShipBlock) => isTranslucent(b, catalog, display.view);
 
-    for (const see of [false, true]) {
-      const blocks = this.shown.filter((b) => translucent(b) === see);
+    const info = display.textures ? this.info : undefined;
+    const opaque = this.shown.filter((b) => !translucent(b));
+    // one draw call per look and material; without textures all blocks together
+    const parts: { blocks: ShipBlock[]; see: boolean; look?: Look; material: number }[] = info
+      ? buckets(opaque, info).map((bucket) => ({ ...bucket, see: false }))
+      : [{ blocks: opaque, see: false, material: 0 }];
+    parts.push({ blocks: this.shown.filter(translucent), see: true, material: 0 });
+
+    for (const { blocks, see, look, material: blockMaterial } of parts) {
       if (!blocks.length) continue;
       const data = buildGeometry(blocks, catalog, groupColors ? "group" : "ship");
       const geometry = new THREE.BufferGeometry();
       geometry.setAttribute("position", new THREE.BufferAttribute(data.positions, 3));
       geometry.setAttribute("normal", new THREE.BufferAttribute(data.normals, 3));
       geometry.setAttribute("color", new THREE.BufferAttribute(toLinear(data.colors), 3));
-      const material = new THREE.MeshLambertMaterial({
+      if (look) {
+        geometry.setAttribute("tileUv", new THREE.BufferAttribute(data.uvs, 2));
+        geometry.setAttribute("faceUv", new THREE.BufferAttribute(data.faceUvs, 2));
+        geometry.setAttribute("faceTangent", new THREE.BufferAttribute(data.tangents, 3));
+        geometry.setAttribute("secondary", new THREE.BufferAttribute(data.secondary, 4));
+      }
+      const options: THREE.MeshLambertMaterialParameters = {
         vertexColors: true,
         clippingPlanes,
         // pushed back a little so that edge lines are not swallowed
@@ -163,7 +197,11 @@ export class Viewer {
         transparent: see,
         opacity: see ? 0.15 : 1,
         depthWrite: !see,
-      });
+      };
+      const create = (): THREE.Material => look
+        ? texturedMaterial(look, blockMaterial, info!, this.cache, options)
+        : new THREE.MeshLambertMaterial(options);
+      const material = create();
       const userData = { blocks, blockOfTriangle: data.blockOfTriangle };
       const mesh = new THREE.Mesh(geometry, material);
       mesh.userData = userData;
@@ -172,7 +210,7 @@ export class Viewer {
 
       if (see) {
         // depth first, so only the nearest translucent face is blended: exactly 15 %
-        const depth = material.clone();
+        const depth = create();
         depth.colorWrite = false;
         depth.depthWrite = true;
         const first = new THREE.Mesh(geometry, depth);
@@ -183,9 +221,8 @@ export class Viewer {
         // Inside faces of cut blocks. They coincide with faces of the neighbours and are pulled
         // forward, so the cut shows the colour of the block that is cut.
         material.side = THREE.FrontSide;
-        const inner = material.clone();
+        const inner = create(); // clone() would lose the shader of a textured material
         inner.side = THREE.BackSide;
-        inner.clippingPlanes = clippingPlanes; // clone() copies the plane, the slider moves ours
         inner.polygonOffsetFactor = -1;
         inner.polygonOffsetUnits = -1;
         const back = new THREE.Mesh(geometry, inner);
@@ -196,7 +233,6 @@ export class Viewer {
     }
 
     if (display.edges) {
-      const opaque = this.shown.filter((b) => !translucent(b));
       const edges = lines(buildEdges(opaque, catalog), {
         color: 0xa9bdd6, transparent: true, opacity: 0.3, clippingPlanes,
       });
