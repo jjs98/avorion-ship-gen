@@ -22,6 +22,22 @@ class ShapeError(RuntimeError):
     """An image cannot be turned into a shape."""
 
 
+NO_MEMORY = (
+    "Der Grafikspeicher reicht nicht. Andere Programme schließen, die die Grafikkarte "
+    "nutzen, und erneut versuchen."
+)
+
+
+def reason(error: Exception) -> str:
+    """What the user is told about a failed image: no local paths, and no reference to the
+    error, whose traceback would hold memory of the GPU."""
+    if isinstance(error, ShapeError):
+        return str(error).replace(f" ({error.__cause__})", "")
+    if type(error).__name__ == "OutOfMemoryError":
+        return NO_MEMORY
+    return "Unerwarteter Fehler."
+
+
 def _share(img: Image.Image, value: int) -> float:
     return float(np.mean(np.asarray(img.getchannel("A")) == value))
 

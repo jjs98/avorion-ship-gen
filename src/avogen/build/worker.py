@@ -13,16 +13,12 @@ from pathlib import Path
 from PIL import Image
 
 from avogen.shape.cutout import (
-    MAX_IMAGES, ShapeError, background_remover, check_cutout, cutout, numbered,
+    MAX_IMAGES, NO_MEMORY, ShapeError, background_remover, check_cutout, cutout, numbered, reason,
 )
 from avogen.shape.setup import MARKER, MODELS, MODELS_DIR, TRIPOSG_DIR
 
 _SETUP = "Bitte einmal ausführen: mise run setup-ai"
 _NO_ENVIRONMENT = f"Die KI-Umgebung fehlt oder ist unvollständig. {_SETUP}"
-_NO_MEMORY = (
-    "Der Grafikspeicher reicht nicht. Andere Programme schließen, die die Grafikkarte "
-    "nutzen, und erneut versuchen."
-)
 
 
 def _check_environment() -> None:
@@ -62,7 +58,7 @@ def _run_several(folder: Path, numbers: list[int], report) -> None:
     report(step=f"Bild 1 von {len(numbers)} freistellen")
     _check_environment()
     remove = background_remover()
-    cut, failure = [], None
+    cut, failed = [], {}
     for k, n in enumerate(numbers, 1):
         report(step=f"Bild {k} von {len(numbers)} freistellen")
         try:
@@ -73,16 +69,19 @@ def _run_several(folder: Path, numbers: list[int], report) -> None:
             cut.append(n)
         except Exception as error:
             traceback.print_exc()
-            failure = error
+            failed[n] = reason(error)
     remove = None  # BiRefNet leaves the GPU before TripoSG is loaded
-    if not cut:
-        raise failure
 
-    from avogen.shape.triposg import cutouts_to_meshes
+    if cut:
+        from avogen.shape.triposg import cutouts_to_meshes
 
-    cutouts_to_meshes(
-        [(folder / numbered("cutout.png", n), folder / numbered("mesh.glb", n)) for n in cut],
-        lambda k: report(step=f"3D-Form {k} von {len(cut)} erzeugen"))
+        errors = cutouts_to_meshes(
+            [(folder / numbered("cutout.png", n), folder / numbered("mesh.glb", n)) for n in cut],
+            lambda k: report(step=f"3D-Form {k} von {len(cut)} erzeugen"))
+        failed |= {cut[k - 1]: why for k, why in errors.items()}
+    if len(failed) == len(numbers):
+        raise ShapeError("Aus keinem Bild ließ sich ein Schiff erzeugen. " + " ".join(
+            f"Bild {n}: {failed[n]}" for n in sorted(failed)))
 
 
 def main(argv: list[str]) -> int:
@@ -110,7 +109,7 @@ def main(argv: list[str]) -> int:
     except Exception as error:
         traceback.print_exc()
         if type(error).__name__ == "OutOfMemoryError":
-            report(error=_NO_MEMORY)
+            report(error=NO_MEMORY)
         else:
             report(error="Unerwarteter Fehler in der KI-Verarbeitung. Einzelheiten stehen "
                          "im Protokoll des Auftrags (worker.log).")

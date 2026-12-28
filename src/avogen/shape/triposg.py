@@ -11,7 +11,7 @@ from pathlib import Path
 import numpy as np
 from PIL import Image, ImageOps
 
-from avogen.shape.cutout import ShapeError, check_cutout, cutout
+from avogen.shape.cutout import ShapeError, check_cutout, cutout, reason
 from avogen.shape.gallery import three_complete, write_gallery
 from avogen.shape.setup import MODELS_DIR, REPO_DIR, TRIPOSG_DIR
 
@@ -92,14 +92,14 @@ def _add_triposg() -> None:
             sys.path.append(str(folder))
 
 
-def cutouts_to_meshes(pairs: list[tuple[Path, Path]], report, seed: int = 42) -> None:
+def cutouts_to_meshes(pairs: list[tuple[Path, Path]], report, seed: int = 42) -> dict[int, str]:
     """(cutout, GLB to write) for several images with one loaded model. report(k) is called
-    before the k-th; one that fails is left out, and only if all fail the last error is raised."""
+    before the k-th; one that fails is left out. Returns why, by k."""
     import torch
 
     _add_triposg()
     _free_vram()
-    pipe, made, failure = None, 0, None
+    pipe, failed = None, {}
     try:
         for k, (source, out_glb) in enumerate(pairs, 1):
             report(k)
@@ -108,16 +108,14 @@ def cutouts_to_meshes(pairs: list[tuple[Path, Path]], report, seed: int = 42) ->
                 with Image.open(source) as picture:
                     rgba = picture.convert("RGBA")
                 _generate(_prepare(rgba), seed, pipe).export(out_glb)
-                made += 1
             except Exception as error:
                 traceback.print_exc()
-                failure = error
+                failed[k] = reason(error)
             _free_vram()
     finally:
         pipe = None
         _free_vram()
-    if not made:
-        raise failure
+    return failed
 
 
 def image_to_mesh(image: Path, out_glb: Path, seed: int = 42) -> MeshReport:
