@@ -26,6 +26,7 @@ export interface BuildSettings {
   flip_up: boolean;
   glow: boolean;
   turn: boolean;
+  align: "auto" | "off";
   style: "plates" | "cells";
   layers: "auto" | "vertical" | "sideways" | "lengthwise";
 }

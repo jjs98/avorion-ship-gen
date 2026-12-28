@@ -495,3 +495,19 @@ describe("turning", () => {
     expect(api.build).toHaveBeenLastCalledWith("job1", { ...DEFAULT_SETTINGS, turn: true });
   });
 });
+
+describe("alignment", () => {
+  it("is automatic at first and sent with a build", async () => {
+    expect(DEFAULT_SETTINGS.align).toBe("auto");
+    await ready();
+    generator.change({ align: "off" });
+    await wait(400);
+    expect(api.build).toHaveBeenLastCalledWith("job1", { ...DEFAULT_SETTINGS, align: "off" });
+  });
+
+  it("is filled in for a session saved without it", () => {
+    store.save(JSON.stringify({ job: "job1", settings: { detail: 900 }, built: true }));
+    generator.restore();
+    expect(state().settings).toEqual({ ...DEFAULT_SETTINGS, detail: 900 });
+  });
+});

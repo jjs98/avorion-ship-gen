@@ -61,6 +61,9 @@ class HullOptions:
     style: Literal["plates", "cells"] = "plates"
     # plate axis: vertical = y, sideways = x, lengthwise = z
     layers: Literal["auto", "vertical", "sideways", "lengthwise"] = "auto"
+    # x of the mirror plane in mesh coordinates as orient.align found it; unseen sides then
+    # take the colours of the mirrored place
+    mirror: float | None = None
 
 
 @dataclass
@@ -73,6 +76,7 @@ class Cells:
     # ship = (mesh - centre) * scale
     centre: np.ndarray
     scale: float
+    mirrored: bool = False  # the shape has a known mirror plane at x = 0
 
 
 @dataclass
@@ -102,7 +106,7 @@ class _Fitter:
             raise ValueError(f"resolution muss zwischen 16 und {MAX_RESOLUTION} liegen")
         triangles = _triangles(mesh)
         raster = occupancy.rasterise(
-            triangles, options.resolution, options.symmetry, SYMMETRY_THRESHOLD)
+            triangles, options.resolution, options.symmetry, SYMMETRY_THRESHOLD, options.mirror)
         if not raster.inside.any():
             raise BuildError("Die Form hat kein Volumen (leer, flach oder zu dünn).")
 
@@ -115,7 +119,9 @@ class _Fitter:
         self.raster = raster
         self.scale = options.resolution / 512
         points = triangles.reshape(-1, 3)
-        self.centre = (points.min(0) + points.max(0)) / 2
+        # the middle of the raster: that of the bounds, in x the mirror plane
+        self.centre = raster.origin + np.array(raster.inside.shape) * raster.step / 2
+        self.mirrored = options.mirror is not None
         self.ship_scale = options.length / float(np.ptp(points[:, 2]))
         # cells are about two thirds of the largest spacing wide
         box = ndimage.find_objects((raster.inside > 0).view(np.int8))[0]
@@ -151,6 +157,7 @@ class _Fitter:
             iou=solver.overlap(samples, cuts, labels),
             centre=self.centre,
             scale=self.ship_scale,
+            mirrored=self.mirrored,
         )
 
 

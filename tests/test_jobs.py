@@ -575,13 +575,15 @@ def test_turn_swaps_length_and_width_without_mirroring(make, lying):
     api = make(mesh=path, resolution=96)
     job = upload(api, image).json()["id"]
     assert finish(api, job)["state"] == "done"
-    lengthwise = api.get(f"/api/jobs/{job}/ship").json()
-    assert lengthwise["size"][0] > 2 * lengthwise["size"][2]
 
     def build(**body):
-        response = api.post(f"/api/jobs/{job}/build", json=body)
+        # the shape as the AI made it: the automatic alignment would turn it already
+        response = api.post(f"/api/jobs/{job}/build", json={"align": "off", **body})
         assert response.status_code == 200, response.json()
         return response.json()
+
+    lengthwise = build()
+    assert lengthwise["size"][0] > 2 * lengthwise["size"][2]
 
     ship = build(turn=True, length=40)
     assert ship["size"][2] == pytest.approx(40, rel=1e-6)
@@ -669,3 +671,24 @@ def test_ship_task_with_a_missing_file(tmp_path, monkeypatch):
     monkeypatch.setattr(jobs, "JobStore", lambda: pytest.fail("no job for a missing file"))
     with pytest.raises(SystemExit, match="nicht gefunden"):
         jobs.main([str(tmp_path / "fehlt.png")])
+
+
+def test_a_lying_ship_is_aligned_unless_switched_off(make, lying):
+    path, image = lying
+    api = make(mesh=path, resolution=96)
+    job = upload(api, image).json()["id"]
+    assert finish(api, job)["state"] == "done"
+
+    def build(body):
+        response = api.post(f"/api/jobs/{job}/build", json=body)
+        assert response.status_code == 200, response.json()
+        return response.json()
+
+    aligned = api.get(f"/api/jobs/{job}/ship").json()
+    assert aligned["size"][2] > 2 * aligned["size"][0]
+    as_made = build({"align": "off"})
+    assert as_made["size"][0] > 2 * as_made["size"][2]
+    # the other mesh is not taken from the cache, and the notes come with it
+    again = build({})
+    assert again["blocks"] == aligned["blocks"] and again["notes"] == aligned["notes"]
+    assert api.post(f"/api/jobs/{job}/build", json={"align": "on"}).status_code == 422

@@ -22,15 +22,22 @@ class Raster:
     symmetric: bool
 
 
-def rasterise(triangles: np.ndarray, resolution: int, symmetry: str, threshold: float) -> Raster:
+def rasterise(
+    triangles: np.ndarray, resolution: int, symmetry: str, threshold: float,
+    mirror: float | None = None,
+) -> Raster:
     """Raster with `resolution` steps along the longest side of the bounds.
 
     With symmetry "auto" the raster is mirrored if the mesh overlaps its mirror image
-    (in x) by at least `threshold`.
+    (in x) by at least `threshold`. `mirror` is the x of the mirror plane; without it the
+    plane lies in the middle of the bounds.
     """
     low = triangles.reshape(-1, 3).min(0)
     high = triangles.reshape(-1, 3).max(0)
     step = float((high - low).max()) / resolution
+    if mirror is not None:
+        half = max(mirror - low[0], high[0] - mirror)
+        low[0], high[0] = mirror - half, mirror + half
     # even in every axis, so that the middle of the mesh is a raster line
     shape = (np.ceil((high - low) / step / 2 - 1e-6).astype(int) + _PADDING) * 2
     origin = (low + high) / 2 - shape * step / 2

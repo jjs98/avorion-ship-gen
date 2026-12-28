@@ -25,6 +25,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from avogen.app.export import ExportError, save_ship
 from avogen.blockshapes import SHAPES_FILE
+from avogen.build import orient
 from avogen.build.hull import BuildError, BuildResult, HullOptions, build_ship
 from avogen.shape.setup import REPO_DIR
 from avogen.shipfile import Block, Ship
@@ -67,6 +68,8 @@ class BuildOptions(BaseModel):
     flip_up: bool = False
     glow: bool = True
     turn: bool = False  # swap length and width of the 3D shape
+    # "auto": straightened along the mirror plane, bow to the front; "off": as the AI made it
+    align: Literal["auto", "off"] = "auto"
     style: Literal["plates", "cells"] = "plates"
     layers: Literal["auto", "vertical", "sideways", "lengthwise"] = "auto"
 
@@ -91,8 +94,10 @@ class _Cache:
     """What a further build of the newest job does not have to do again."""
 
     job: str
-    turn: bool
-    mesh: trimesh.Trimesh
+    shape: tuple  # (turn, align) of the mesh
+    mesh: trimesh.Trimesh  # turned and aligned
+    mirror: float | None  # x of its mirror plane
+    notes: list[str]  # of the alignment
     image: Image.Image
     options: tuple  # (detail, symmetry, glow, style, layers) of the result
     result: BuildResult  # unflipped, at the default length
@@ -308,16 +313,21 @@ class JobStore:
         """
         with self._lock:
             cache = self._cache
-        if cache is None or (cache.job, cache.turn) != (job.id, options.turn):
+        shape = (options.turn, options.align)
+        if cache is None or (cache.job, cache.shape) != (job.id, shape):
             cache = None
             mesh = trimesh.load(job.folder / "mesh.glb", force="mesh")
-            if options.turn:
-                # 90 degrees about the up axis: (x, y, z) -> (z, y, -x)
-                mesh.apply_transform([[0, 0, 1, 0], [0, 1, 0, 0], [-1, 0, 0, 0], [0, 0, 0, 1]])
+            mirror, notes = None, []
+            # an empty or broken shape is refused by the build, in plain words
+            if options.align == "auto" and len(mesh.faces) and mesh.area > 0:
+                aligned = orient.align(mesh, options.turn)
+                mesh, mirror, notes = aligned.mesh, aligned.mirror, aligned.notes
+            elif options.turn:
+                mesh.apply_transform(orient.QUARTER_TURN)
             with Image.open(job.folder / "cutout.png") as cutout:
                 image = cutout.convert("RGBA")
         else:
-            mesh, image = cache.mesh, cache.image
+            mesh, mirror, notes, image = cache.mesh, cache.mirror, cache.notes, cache.image
         # the plate axis means nothing to the cells
         layers = options.layers if options.style == "plates" else "auto"
         key = (options.detail, options.symmetry, options.glow, options.style, layers)
@@ -326,11 +336,12 @@ class JobStore:
         else:
             result = build_ship(mesh, image, HullOptions(
                 detail=options.detail, symmetry=options.symmetry, glow=options.glow,
-                style=options.style, layers=layers,
+                style=options.style, layers=layers, mirror=mirror,
                 resolution=self.resolution), cache.result.analysis if cache else None)
+            result = replace(result, notes=result.notes + notes)
             with self._lock:
                 if job.id == self._newest and not job.dropped:
-                    self._cache = _Cache(job.id, options.turn, mesh, image, key, result)
+                    self._cache = _Cache(job.id, shape, mesh, mirror, notes, image, key, result)
         ship = stretch(result.ship, options.length)
         return replace(result, ship=flip(ship, options.flip_front, options.flip_up))
 
