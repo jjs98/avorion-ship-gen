@@ -10,7 +10,7 @@ from scipy.spatial import ConvexHull
 
 from avogen.blockshapes import block_vertices, shape_of
 from avogen.build.hull import MAX_BLOCKS, HullOptions, build_ship, check_ship, link
-from avogen.interior.layout import _LEVELS, _Hull, _Packing, brighten, build_interior
+from avogen.interior.layout import _LEVELS, _Cube, _Hull, _Packing, _stern, brighten, build_interior
 from avogen.interior.options import ALWAYS, CLASSES, LABELS, InteriorOptions
 from avogen.shipfile import Block, Ship, read_ship, write_ship
 
@@ -237,6 +237,126 @@ def test_each_housing_at_the_stern_gets_one_large_engine():
         sign * (b.lower[0] + b.upper[0]) / 2, *b.size, b.lower[2])) for b in engines)
         for sign in (1, -1)]
     assert sides[0] == sides[1]
+
+
+def engines_of(result):
+    return [b for b in result.ship.blocks if b.type == 3]
+
+
+def saucer():
+    """A thin disc over two slender nacelles: next to no room for cargo, many gaps."""
+    specs = [box((-5, -0.5, 0), (5, 0.5, 15)), box((-3.5, -0.5, -2), (3.5, 0.5, 0)),
+             box((-1, -2, -8), (1, -0.5, 4))]
+    for side in (-1, 1):
+        for x0, x1, y0, y1, z0, z1 in ((3, 4.5, -2, -0.5, -15, 2), (1, 3, -1.7, -1.1, -6, -3)):
+            low, high = sorted((side * x0, side * x1))
+            specs.append(box((low, y0, z0), (high, y1, z1)))
+    return ship_of(*specs)
+
+
+# thrust when every gap still got an engine of its own
+@pytest.mark.parametrize("ship_class, before", [
+    ("fighter", 9.615e7), ("freighter", 5.669e7), ("warship", 3.876e7), ("miner", 4.107e7)])
+def test_few_large_engines_do_not_cost_thrust(ship_class, before):
+    result = build_interior(saucer(), InteriorOptions(ship_class=ship_class))
+    assert result.values.thrust >= 0.9 * before
+    assert result.values.energy_yield >= result.values.energy_use
+    engines = engines_of(result)
+    assert len(engines) <= 16
+    assert min(min(b.size) for b in engines) > 0.3
+
+
+def pyramid(steps):
+    """A stern that gets smaller in steps, down to a point if there are many."""
+    specs, deep = [box((-7, -7, -2), (7, 7, 15))], 13 / (steps - 1)
+    for i in range(1, steps):
+        half = 7 - i * 7 / steps
+        specs.append(box((-half, -half, -2 - i * deep), (half, half, -2 - (i - 1) * deep)))
+    return ship_of(*specs)
+
+
+@pytest.mark.parametrize("steps", [7, 14])
+@pytest.mark.parametrize("ship_class", list(CLASSES))
+def test_a_stepped_stern_gets_no_needles(steps, ship_class):
+    result = build_interior(pyramid(steps), InteriorOptions(ship_class=ship_class))
+    assert check_ship(result.ship) == []
+    engines = engines_of(result)
+    assert 0 < len(engines) <= 20
+    for b in engines:
+        assert b.size[2] <= 6.5 * min(b.size[:2]) and min(b.size[:2]) >= 0.45, b.size
+
+
+def test_nothing_stands_in_front_of_a_side_hangar_beside_the_housings():
+    # glowing blocks close the bow, so the hangar has to open to the side
+    specs = [box((-3, -3, -12), (3, 3, 12)), box((-3, -3, 12), (3, 3, 12.5), BLUE, 150)]
+    for side in (-1, 1):
+        low, high = sorted((side * 3, side * 9))
+        specs += [box((low, -3, -12.4), (high, 0, 12)),
+                  box((low, -3, 12), (high, 0, 12.5), BLUE, 150)]
+    result = build_interior(ship_of(*specs), InteriorOptions(material=3, select={"Hangar": True}))
+    assert check_ship(result.ship) == []
+    hangars = [b for b in result.ship.blocks if b.type == 10]
+    assert hangars and all(b.look // 2 == 2 for b in hangars)
+    assert len([b for b in engines_of(result) if b.lower[2] < -11.5]) >= 3
+    for hangar in hangars:
+        side = 1 if hangar.lower[0] + hangar.upper[0] > 0 else -1
+        for b in result.ship.blocks:
+            beyond = b.lower[0] >= hangar.upper[0] - 1e-6 if side > 0 else (
+                b.upper[0] <= hangar.lower[0] + 1e-6)
+            across = all(min(b.upper[a], hangar.upper[a]) - max(b.lower[a], hangar.lower[a]) > 1e-6
+                         for a in (1, 2))
+            assert not (beyond and across), b
+
+
+def test_an_engine_does_not_fill_the_step_in_front_of_a_side_door():
+    # the wings end a small step before the body, but not in their upper part
+    specs = [box((-6, -6, -30), (6, 6, 30))]
+    for side in (-1, 1):
+        low, high = sorted((side * 6, side * 20))
+        specs += [box((low, -6, -29), (high, 2, 30)), box((low, 2, -30), (high, 6, 30))]
+    hull = _Hull(ship_of(*specs), "none")
+
+    def in_front_of_the_door(look):
+        packing = _Packing(hull)
+        cells = [hull.grid.region((x, -1, -30), (x + 2, 1, -29)) for x in (-6, 4)]
+        for region in cells:
+            packing.taken[region] = True
+            packing.cubes.append(_Cube("Hangar", tuple(zip(*((s.start, s.stop) for s in region))),
+                                       look=look))
+        assert packing.engines(3000, 20) > 0
+        return packing.taken[hull.grid.region((6, -1, -30), (20, 1, -29))].any()
+
+    # a door to the front has nothing to do with it
+    assert in_front_of_the_door(1) and not in_front_of_the_door(5)
+
+
+def test_a_ship_without_mirror_plane_gets_an_engine_per_housing():
+    ship = ship_of(box((-1, -3, -15), (9, 3, 15)), box((9, -3, -14), (15, 3, 6)))
+    assert not _Hull(ship, "high").symmetric
+    result = build_interior(ship, InteriorOptions())
+    assert check_ship(result.ship) == []
+    back = sorted((b.lower[0], b.size[0] * b.size[1]) for b in engines_of(result)
+                  if b.lower[2] < -13.9)
+    assert len(back) == 2
+    # most of 10 x 6, and of 6 x 6 without the room beside the first
+    assert back[0][1] > 40 and back[1][0] > 9 and back[1][1] > 10
+
+
+def test_an_engine_that_sticks_out_counts_as_seen_from_behind():
+    # the back of the body has a smaller plate on it
+    ship = ship_of(box((-2, -2, -8), (2, 2, 10)), box((-1, -1, -8.25), (1, 1, -8), BLUE))
+    hull = _Hull(ship, "none")
+    packing = _Packing(hull)
+    (x0, y0, z0), (x1, y1, _) = (tuple(hull.grid.index(a, p[a]) for a in range(3))
+                                 for p in ((-2, -2, -8.25), (2, 2, 10)))
+    body, deep = hull.grid.index(2, -8), hull.grid.index(2, -4)
+    packing.cubes = [_Cube("Engine", ((x0, y0, z0), (x1, y1, deep)))]
+    assert _stern(hull, packing) == pytest.approx(1)
+    # flush with the body it is hidden behind the plate, 4 of 16
+    packing.cubes = [_Cube("Engine", ((x0, y0, body), (x1, y1, deep)))]
+    assert _stern(hull, packing) == pytest.approx(0.75)
+    packing.cubes = [_Cube("Engine", ((x0, y0, body + 1), (x1, y1, deep)))]
+    assert _stern(hull, packing) == 0
 
 
 def test_turret_bases_sit_flush_on_top_and_below_in_pairs():

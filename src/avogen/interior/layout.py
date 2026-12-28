@@ -21,7 +21,7 @@ from avogen.interior.grid import (
 from avogen.interior.options import (
     ALWAYS, AMOUNTS, ARMOR, CLASSES, EXTRAS, LABELS, MATERIALS, OPTIONAL, ROOM, InteriorOptions,
 )
-from avogen.interior.surface import Surface
+from avogen.interior.surface import _SLIM, Surface
 from avogen.interior.values import (
     Values, load_data, ship_values, usable_material,
 )
@@ -79,9 +79,20 @@ _FILLERS = (
     "Engine", "Thruster", "Gyro", "Generator", "EnergyContainer", "Quarters", "InertiaDampener",
     "CargoBay", "ShieldGenerator", "ComputerCore", "HyperspaceCore", "TorpedoStorage",
 )
-# engines aim this much above their share: a few large ones replace the many small ones in the
-# gaps, which gave that much more than the share
-_ENGINES = 1.15
+# engines aim this much above their share, as they get next to nothing in the gaps
+_ENGINES = 1.04
+# parts that give large blocks to the engines when gaps gave them more than their share, and
+# the most blocks (a mirrored pair is one) that change
+_GIVERS = ("Generator", "Quarters", "EnergyContainer", "InertiaDampener", "Thruster")
+_SWAPS = 4
+# thinnest of these blocks, as multiple of the thinnest layer, and the share of that common
+# multiple that the giving part keeps
+_SWAP_EDGE = 2.5
+_LEFT = 0.8
+_LEFT_GENERATOR = 0.95  # expensive, and the energy is planned
+# share of the thrust that may be missing after that; else the ship is packed once more
+_LACKING = 0.1
+_AGAIN = 0.92
 # thinnest filler engine, as multiple of the thinnest layer: no slivers
 _FILLER_ENGINE = 4.0
 # how far the engines at the stern may reach forward, as a share of the ship's length
@@ -183,6 +194,7 @@ class _Hull:
         self.inner_usable = usable & deep
         self.interior = float(self.volumes[self.inner_usable].sum())
         self._exposed = {}
+        self.housings = {}  # engine faces found, by what was taken before
 
     def resized(self, ship: Ship) -> "_Hull":
         """The same analysis for the same hull in another size."""
@@ -190,6 +202,7 @@ class _Hull:
         other.length = _length(ship)
         factor = other.length / self.length
         other.blocks = ship.blocks
+        other.housings = {}
         other.grid = copy.copy(self.grid)
         other.grid.lines = [line * factor for line in self.grid.lines]
         other.grid.widths = [width * factor for width in self.grid.widths]
@@ -281,6 +294,7 @@ class _Packing(Surface):
         self.free = hull.inner_usable.copy()
         self.taken = np.zeros(hull.grid.shape, bool)  # by any functional block
         self.cubes: list[_Cube] = []
+        self.engines_wanted = self.lacking = 0.0  # volume, and the share of it that is missing
         self.keep: dict[str, float] = {}  # volume per component that trimming leaves
         self.centres = [(line[:-1] + line[1:]) / 2 for line in hull.grid.lines]
         inside = np.nonzero(hull.inner_usable)
@@ -482,6 +496,48 @@ class _Packing(Surface):
                     count -= 1
         return len(self.cubes) < before
 
+    def swap_engines(self, targets: dict, floors: dict) -> None:
+        """Gaps are filled by the other parts, on some ships far beyond their share. Then large
+        blocks of these become engines, until all have about the same multiple of the share.
+        No part gets below its volume in `floors`; that of the engines is what they aim at."""
+        if not targets["Engine"]:
+            return
+        parts = [n for n in _MANDATORY if targets.get(n, 0) > 0]
+        have = {n: self.volume(n) for n in parts}
+        level = sum(have.values()) / max(sum(targets[n] for n in parts), 1e-9)
+        wanted = floors.get("Engine") or level * targets["Engine"]
+        self.engines_wanted = wanted
+        width = self.grid.shape[0]
+        thin = _SWAP_EDGE * self.hull.skin
+        groups: dict[tuple, list] = {}
+        for cube in self.cubes:
+            lower, upper = cube.box
+            low, up = self.grid.bounds(cube.box)
+            edges = [b - a for a, b in zip(low, up)]
+            if (cube.name in _GIVERS and cube.color is None and min(edges) >= thin
+                    and max(edges) <= _SLIM * min(edges)):
+                key = min(lower[0], width - upper[0]), lower[1:], upper[1:]
+                groups.setdefault((cube.name, *key), []).append(cube)
+        size = {key: sum(float(self.hull.volumes[_slices(c.box)].sum()) for c in cubes)
+                for key, cubes in groups.items()}
+        for _ in range(_SWAPS):
+            missing = wanted - have["Engine"]
+            if missing < 0.03 * wanted:
+                break
+            fitting = [key for key in groups
+                       if 0.2 * missing <= size[key] <= 1.1 * missing
+                       and have[key[0]] - size[key] >= max(floors.get(key[0], 0), level * (
+                           _LEFT_GENERATOR if key[0] == "Generator" else _LEFT)
+                           * targets[key[0]])]
+            if not fitting:
+                break
+            key = max(fitting, key=lambda k: (size[k], k))
+            have[key[0]] -= size[key]
+            have["Engine"] += size[key]
+            for cube in groups.pop(key):
+                cube.name = "Engine"
+        self.lacking = max(1 - have["Engine"] / max(wanted, 1e-9), 0.0)
+
     def fill(self, targets: dict, least: float) -> None:
         """Smaller blocks into the gaps, each for the component that is shortest of its share."""
         names = [n for n in _FILLERS if targets.get(n, 0) > 0]
@@ -594,6 +650,7 @@ def _pack(hull: _Hull, options: InteriorOptions, shares: dict, floors: dict, fou
     # amounts are relative: more of everything than fits would leave crumbs for the last ones
     scale = min(1.0, _FILL * interior / max(sum(targets.values()), 1e-9))
     targets = {n: max(v * scale, first.get(n, 0)) for n, v in targets.items()}
+    share = targets["Engine"]
     targets["Engine"] *= _ENGINES
     if modest:
         # a block may get larger than wanted
@@ -601,6 +658,8 @@ def _pack(hull: _Hull, options: InteriorOptions, shares: dict, floors: dict, fou
     packing.keep = {n: v * _KEEP / _FIRST for n, v in first.items()}
     for name, volume in floors.items():
         targets[name] = max(targets[name], volume)
+        if name == "Engine":  # wished for, not needed
+            continue
         first[name] = max(first[name], volume)
         packing.keep[name] = max(packing.keep[name], volume * _KEEP / _FIRST)
     length = hull.length
@@ -678,6 +737,7 @@ def _pack(hull: _Hull, options: InteriorOptions, shares: dict, floors: dict, fou
         packing.remove(tuple(gone))
         if least is not None:
             packing.fill({n: v for n, v in fillers.items() if n not in gone}, least)
+    packing.swap_engines({**targets, "Engine": share}, floors)
     packing.hollow = hollow
     return packing
 
@@ -751,6 +811,10 @@ def _balanced(hull: _Hull, options: InteriorOptions, shares: dict, found: dict,
     least = None if level.cut is None else (level.cut * hull.skin) ** 3
     for attempt in range(_ROUNDS):
         packing = _pack(hull, options, shares, floors, found, level, modest)
+        if packing.lacking > _LACKING and "Engine" not in floors and not level.single:
+            # large engines take room from the others, whose multiple falls
+            floors["Engine"] = _AGAIN * packing.engines_wanted
+            packing = _pack(hull, options, shares, floors, found, level, modest)
         blocks = _blocks(hull, packing, options, found, armor_material, least)
         # a little over the limit: without the smallest blocks it fits
         for _ in range(16):
@@ -783,12 +847,14 @@ def _balanced(hull: _Hull, options: InteriorOptions, shares: dict, found: dict,
             continue
         if lacking_power > 0:
             k = data["Generator"]["k"][str(found["Generator"])]
-            floors["Generator"] = packing.volume("Generator") + 1.2 * lacking_power / k
+            # a little more: a further round takes room from the consumers
+            floors["Generator"] = packing.volume("Generator") + (
+                1.2 * lacking_power + 0.01 * need) / k
         if lacking_places > 0:
             floors["Quarters"] = packing.volume("Quarters") + max(
                 1.3 * lacking_places * data["Quarters"]["volume_per_unit"], (2 * hull.skin) ** 3)
         # a full ship: the consumers have to give room
-        if attempt >= 1:
+        if attempt >= 2:
             for name in ("Thruster", "Gyro", "Engine", "InertiaDampener", "CargoBay"):
                 if name in shares and (lacking_power > 0 or name == "CargoBay"):
                     shares[name] *= 0.8 if name != "CargoBay" else 0.93

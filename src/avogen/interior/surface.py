@@ -19,6 +19,10 @@ _LEAST_HOUSING = 0.2
 _LONG = 3.0
 # free room around an engine, as a share of its shorter edge: the rest of the same housing
 _MARGIN = 0.35
+# an engine gets at most this many times as deep as its face is wide or high: no needles
+_SLIM = 6.0
+# shortest edge of an engine face, as a share of the ship's length, if there is any such face
+_LEAST_FACE = 0.015
 # share of the face that keeps its rim of hull on the way into the housing; the rest may
 # reach the surface at the side
 _RIMMED = 0.95
@@ -171,20 +175,18 @@ class Surface:
         """One large engine for each large housing at the stern, the largest first. Its face
         looks back into empty space; small steps and colour changes of the hull are filled and
         painted over, what sticks out further stays hull."""
-        stern = self._stern_columns()
-        if stern is None:
-            return 0.0
-        patches = []
-        most = _HOUSINGS if limit is None else min(limit, _HOUSINGS)
-        while len(patches) < most:
-            found = _housing(stern)
-            if found is None or patches and found[0] < _LEAST_HOUSING * patches[0][0]:
-                break
-            patches.append(found)
-            stern.close(found)
         smallest = 0.6 * self.hull.skin
+        # a ship that is packed again has the same housings
+        sides = tuple(c.box for c in self.cubes if c.name == "Hangar" and c.look // 2 == 2)
+        key = self.taken.tobytes(), sides, limit
+        if key not in self.hull.housings:
+            self.hull.housings[key] = self._find_housings(smallest, limit)
+        stern, patches = self.hull.housings[key]
+        if not patches:
+            return 0.0
         # one depth for all; what a shallow housing cannot take, the others reach further for
-        runs = [self._run(stern, patch, depth) for patch in patches]
+        runs = [self._run(stern, patch, min(depth, _SLIM * stern.short(patch)))
+                for patch in patches]
         faces = [stern.face(patch) for patch in patches]
         remaining, area = target, sum(faces)
         wanted = [0.0] * len(patches)
@@ -193,6 +195,23 @@ class Surface:
             remaining -= faces[i] * wanted[i]
             area -= faces[i]
         return sum(self._engine(stern, patch, deep) for patch, deep in zip(patches, wanted))
+
+    def _find_housings(self, smallest: float, limit: int | None) -> tuple:
+        """(columns of the stern, engine faces with the largest first)."""
+        stern, patches = self._stern_columns(), []
+        if stern is None:
+            return stern, patches
+        stern.least = max(smallest, _LEAST_FACE * self.hull.length)
+        if _housing(stern) is None:
+            stern.least = smallest
+        most = _HOUSINGS if limit is None else min(limit, _HOUSINGS)
+        while len(patches) < most:
+            found = _housing(stern)
+            if found is None or patches and found[0] < _LEAST_HOUSING * patches[0][0]:
+                break
+            patches.append(found)
+            stern.close(found)
+        return stern, patches
 
     def _stern_columns(self) -> "_Stern | None":
         hull, half = self.hull, self.half
@@ -205,7 +224,7 @@ class Surface:
         bad = self.taken | occupied & ~hull.full
         for cube in self.cubes:
             lower, upper = cube.box
-            if cube.name == "Hangar" and cube.look // 2 == 0:
+            if cube.name == "Hangar" and cube.look // 2 == 2:  # its door looks to the side
                 outside = (slice(upper[0], None) if lower[0] >= self.grid.shape[0] // 2
                            else slice(0, lower[0]))
                 region = outside, slice(lower[1], upper[1]), slice(lower[2], upper[2])
@@ -342,6 +361,14 @@ class _Stern:
         if self.half:
             width *= 2
         return width * float(self.grid.widths[1][y0:y1].sum())
+
+    def short(self, patch) -> float:
+        """The shorter edge of the face of a patch."""
+        _, _, _, (x0, y0), (x1, y1) = patch
+        width = float(self.grid.widths[0][x0:x1].sum())
+        if self.half and x0 == self.half:
+            width *= 2
+        return min(width, float(self.grid.widths[1][y0:y1].sum()))
 
     def close(self, patch) -> None:
         """No further engine on or close to this one."""
