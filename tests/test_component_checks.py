@@ -1,6 +1,7 @@
 """Second round of block measurements; the sample numbers were recorded in the game."""
 
 import json
+import math
 
 import pytest
 
@@ -62,7 +63,7 @@ def test_shaped_blocks_count_as_boxes_and_hangars_with_their_full_volume():
     assert values["mass"] == pytest.approx(checks.game_values(box, content)["mass"], rel=1e-5)
     hangar = checks.game_values([["Hangar", 3, [0, 0, 0], [20, 14, 24]]], content)
     per_volume = content["components"]["Hangar"]["money"]["3"]
-    assert hangar["money"] == pytest.approx(per_volume * 20 * 14 * 24)
+    assert hangar["money"] == math.ceil(per_volume * 20 * 14 * 24)
 
 
 def test_field_protects_every_block_that_reaches_into_it():

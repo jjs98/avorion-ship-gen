@@ -4,11 +4,11 @@ Zwölf Schiffe: aus den Hüllen „Neu6 Falke“ (6) und „Neu7 Falke“ (7) je
 
 ## Ergebnis
 
-- **Laden:** Jedes Schiff hat alle Blöcke, mit gleichem Typ, Material, Farbe, Maßen und Ausrichtung. Bei Quadern ohne Richtung (Hülle, Triebwerk usw.) setzt das Spiel die Standardausrichtung; bei Schrägen, Gyroskop, Hangar und Torpedoschacht bleibt sie erhalten (alle 24 geprüft).
+- **Laden:** Jedes Schiff hat alle Blöcke, mit gleichem Typ, Material, Farbe, Maßen und Ausrichtung. Bei Quadern ohne Richtung (Hülle, Triebwerk usw.) setzt das Spiel die Standardausrichtung; bei Schrägen, Gyroskop, Hangar und Torpedoschacht bleibt sie erhalten (alle 24 Lagen geprüft für Schräge und Gyroskop).
 - **Schräge Paare mit überlappenden Hüllquadern** (94 bzw. 29): bleiben erhalten. Eine Gültigkeitsprüfung bietet die Server-API nicht; selbst zwei Blöcke am selben Platz werden klaglos geladen. Ob der Baumodus die Paare annimmt, ist damit offen.
 - **Zusammenhang:** Die Zusammenhangsprüfung des Spiels (`reassignParents`) findet in keinem Schiff lose Teile (ein Kontrollplan mit Lücke wird gemeldet). Nach dem Flug gleiche Blockzahl, keine Trümmer. Die Schiffe waren dabei unverwundbar und stießen nirgends an.
 - **Flug:** Das Höchsttempo wird mit idealer Crew erreicht. Drehraten sind die Werte der Schiffsübersicht (ein Drehmanöver führt der Server nicht physikalisch aus).
-- **Werte:** Slots, Techniker, Mechaniker und Crewplätze exakt. Alles außer dem Material innerhalb 4 %. Energie überall im Plus.
+- **Werte:** Slots, Techniker, Mechaniker und Crewplätze exakt. Alles außer dem Material innerhalb 4 % (Material: siehe unten, inzwischen behoben). Energie überall im Plus.
 
 | Schiff | Blöcke (gesendet = geladen) | Größte Abweichung | Ohne Material | Slots | Crew / Plätze | Energie erzeugt / Ruhe | Tempo m/s |
 |---|---|---|---|---|---|---|---|
@@ -37,9 +37,9 @@ Zwölf Schiffe: aus den Hüllen „Neu6 Falke“ (6) und „Neu7 Falke“ (7) je
 
 Das Spiel nennt in seinen Matrizen **+x „right“** (right = +x, up = +y, look = +z; `MatrixLookUp` ebenso). In der Ansicht (three.js, rechtshändig) liegt +x beim Blick vom Heck zum Bug **links**. Wenn das Spiel +x auch auf dem Bildschirm rechts zeigt, ist die Ansicht gespiegelt (`MIRROR_X` müsste `true` sein). Der Server zeichnet nichts, also ist das **ein Indiz, kein Beweis**: ein Blick im Spiel auf ein Schiff mit einseitigem Cockpit klärt es.
 
-## Offene Abweichung
+## Behobene Abweichung
 
-**Material und Preis** (`src/avogen/interior/values.py`, `compute`): Das Spiel rundet `money` und `resources` **je Block auf**. Summe von `ceil(k · Volumen)` trifft auf die Einheit genau (vier Schiffe nachgerechnet); die bisherige Summe ohne Rundung liegt je Schiff um rund 1000 zu niedrig (etwa 0,5 je Block), beim Material 4 bis 6,5 %, beim Preis bis 1,7 %.
+**Material und Preis** (`src/avogen/interior/values.py`, `compute`): Das Spiel rundet `money` und `resources` **je Block auf**. Summe von `ceil(k · Volumen)` trifft auf die Einheit genau (vier Schiffe nachgerechnet); die frühere Summe ohne Rundung lag je Schiff um rund 1000 zu niedrig (etwa 0,5 je Block), beim Material 4 bis 6,5 %, beim Preis bis 1,7 %. Seit 63e77ad rundet das Wertemodell ebenso; Material und Preis aller zwölf Schiffe stimmen damit genau.
 
 ## Unbekannt
 
