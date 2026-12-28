@@ -48,6 +48,13 @@ _LAB_WEIGHT = np.array([0.35, 1.0, 1.0])
 # rarer colours are taken for outliers, such as pixels of a neighbouring face at an edge
 _MIN_COLOUR_SHARE = 0.015
 _FALLBACK_RGB = (184, 168, 156)  # as hull.DEFAULT_COLOR
+# the main colour is this percentile of its samples, so that it is not darker than in the image
+_BRIGHTNESS = 65
+# accents: hues at least this far (CIELAB a, b) from every base colour, within this many degrees
+# of each other, on this share of the seen surface; their colour is that of the most colourful
+# pixels of the image
+_ACCENT_CHROMA, _ACCENT_HUE, _ACCENT_SHARE, _ACCENT_SAMPLES = 12.0, 30.0, 0.001, 8
+_STRONGEST = 90  # percentile
 # a colour glows if it is rare, this bright and saturated, this much more colourful
 # (saturation * value) than the dull colours and this much brighter than the main colour
 _GLOW_VALUE, _GLOW_SATURATION, _GLOW_SHARE = 0.85, 0.5, 0.2
@@ -94,6 +101,7 @@ class ImageColors:
     camera: Camera
     notes: tuple[str, ...]
     glow: tuple[int, ...]
+    accents: tuple[int, ...] = ()  # palette indices of rare colours that are kept however small
 
 
 def color_cells(
@@ -128,15 +136,21 @@ def analyse_image(mesh, image_rgba: Image.Image, max_colors: int = 5) -> ImageCo
     normals = np.asarray(mesh.face_normals)[faces]
     if mesh.volume < 0:  # faces wound inside out
         normals = -normals
-    visible, rgb, near, patch = _visible_colors(mesh, points, normals, image, mask, camera)
+    smooth = ndimage.median_filter(image, (3, 3, 1))  # without noise and single pixels
+    visible, rgb, near, patch, soft = _visible_colors(
+        mesh, points, normals, image, smooth, mask, camera)
     if visible.sum() < _MIN_VISIBLE:
         return plain(np.median(image[mask], axis=0), camera, *notes, _NO_CAMERA_NOTE)
     points, normals, rgb = points[visible], normals[visible], rgb[visible]
     lit = _without_shading(rgb, normals, near[visible])
     labels, palette = _join_patches(
         rgb, lit, patch[visible], _palette(lit, max_colors)[0], _directions(normals))
+    palette[0] = tuple(
+        int(v) for v in np.round(np.percentile(lit[labels == 0], _BRIGHTNESS, axis=0)))
+    labels, palette, accents = _accents(
+        soft[visible], lit, labels, palette, image[mask], max_colors)
     glow = _glowing(labels, palette)
-    return ImageColors(points, normals, labels, palette, camera, notes, glow)
+    return ImageColors(points, normals, labels, palette, camera, notes, glow, accents)
 
 
 def _cut_to_ship(image_rgba: Image.Image):
@@ -183,10 +197,10 @@ def _directions(normals: np.ndarray) -> np.ndarray:
     return np.concatenate([normals, -normals], 1).argmax(1)
 
 
-def _visible_colors(mesh, points, normals, image, mask, camera):
+def _visible_colors(mesh, points, normals, image, smooth, mask, camera):
     """Which points the camera sees, the pixel colour at every point, the surface directions
-    that appear around that pixel (N x 6) and the flat patch of the image that the pixel
-    belongs to (0 for none)."""
+    that appear around that pixel (N x 6), the flat patch of the image that the pixel
+    belongs to (0 for none) and the pixel of the smoothed image."""
     centre = mesh.bounds.mean(0)
     dense, faces = trimesh.sample.sample_surface(mesh, _DEPTH_SAMPLES, seed=1)
     dense = np.asarray(dense) - centre
@@ -229,7 +243,7 @@ def _visible_colors(mesh, points, normals, image, mask, camera):
 
     # pixels of like colour that hang together
     spread = ndimage.maximum_filter(image, (3, 3, 1)) - ndimage.minimum_filter(image, (3, 3, 1))
-    level = (ndimage.median_filter(image, (3, 3, 1)) // _LEVEL).astype(int)
+    level = (smooth // _LEVEL).astype(int)
     patches = _connected(mask & (spread.max(-1) < _FLAT), level @ (64, 8, 1))
     # the pixels of the edges around a patch belong to it
     distance, (near_row, near_column) = ndimage.distance_transform_edt(
@@ -241,7 +255,7 @@ def _visible_colors(mesh, points, normals, image, mask, camera):
     if inner.sum() < mask.sum() / 2:
         inner = mask
     seen_at = facing & front & inner[row, column]
-    return seen_at, image[row, column], near, patches[row, column]
+    return seen_at, image[row, column], near, patches[row, column], smooth[row, column]
 
 
 def _connected(mask: np.ndarray, key: np.ndarray) -> np.ndarray:
@@ -420,6 +434,68 @@ def _join_patches(raw, rgb, patch, labels, directions):
     return labels, palette
 
 
+def _accents(rgb, lit, labels, palette, pixels, max_colors: int):
+    """Add the hues that no base colour has, such as small red or yellow marks.
+
+    rgb are smoothed image colours at the samples, pixels all colours of the ship. If there is no
+    room, the rarest base colours are dropped, but two of them stay.
+    """
+    lab = _lab(rgb)
+    base = np.array([np.median(lab[labels == k, 1:], 0) for k in range(len(palette))])
+
+    def apart(values):
+        """Far from every base colour, and no shade of one that has a hue."""
+        distance = np.linalg.norm(values[:, None, 1:] - base, axis=-1)
+        hue = np.degrees(np.arctan2(base[:, 1], base[:, 0]))
+        shade = within(hue_of(values)[:, None], hue) & (np.hypot(*base.T) > _ACCENT_CHROMA)
+        return (distance.min(1) > _ACCENT_CHROMA) & ~shade.any(1)
+
+    def hue_of(values):
+        return np.degrees(np.arctan2(values[:, 2], values[:, 1]))
+
+    def within(hues, centre):
+        return np.abs((hues - centre + 180) % 360 - 180) <= _ACCENT_HUE
+
+    hues = hue_of(lab)
+    strong = _lab(pixels)
+    strong_hues, odd = hue_of(strong), apart(strong)
+    left = apart(lab)
+    need = max(_ACCENT_SAMPLES, _ACCENT_SHARE * len(labels))
+    found = []  # (samples, colour)
+    while left.sum() >= need:
+        counts = np.histogram(hues[left], 36, (-180, 180))[0]
+        densest = (counts + np.roll(counts, 1) + np.roll(counts, -1)).argmax()
+        centre = -175 + 10 * densest
+        group = left & within(hues, centre)
+        if group.sum() < need:
+            break
+        left &= ~group
+        alike = strong[odd & within(strong_hues, centre)]
+        colours = pixels[odd & within(strong_hues, centre)]
+        if not len(alike):
+            continue
+        chroma = np.hypot(alike[:, 1], alike[:, 2])
+        colour = np.median(colours[chroma >= np.percentile(chroma, _STRONGEST)], axis=0)
+        found.append((group, tuple(int(v) for v in np.round(colour))))
+    if not found:
+        return labels, palette, ()
+
+    found = sorted(found, key=lambda f: -f[0].sum())[:max_colors - min(len(palette), 2)]
+    keep = min(len(palette), max_colors - len(found))
+    if keep < len(palette):
+        values = _lab(lit) * _LAB_WEIGHT
+        centres = np.array([np.median(values[labels == k], 0) for k in range(keep)])
+        dropped = labels >= keep
+        labels = labels.copy()
+        labels[dropped] = ((values[dropped, None] - centres) ** 2).sum(-1).argmin(1)
+        palette = palette[:keep]
+    labels = labels.copy()
+    for number, (group, _) in enumerate(found):
+        labels[group] = len(palette) + number
+    accents = tuple(range(len(palette), len(palette) + len(found)))
+    return labels, palette + [colour for _, colour in found], accents
+
+
 def _glowing(labels: np.ndarray, palette) -> tuple[int, ...]:
     """Colours that are rare and clearly brighter and more saturated than the rest."""
     hsv = [colorsys.rgb_to_hsv(*(v / 255 for v in colour)) for colour in palette]
@@ -455,10 +531,19 @@ def assign_colors(image: ImageColors, cells: Cells) -> ColorResult:
         extent = np.ptp(image.points, axis=0).max()
         inwards = image.points - image.normals * extent * 1.5 / 512
         ship = (inwards - cells.centre) * cells.scale
-        index = tuple(
-            np.clip(np.searchsorted(cells.cuts[a], ship[:, a], "right") - 1, 0, shape[a] - 1)
-            for a in range(3))
-        np.add.at(votes, (*index, image.labels), 1)
+
+        def vote(into, points):
+            index = tuple(
+                np.clip(np.searchsorted(cells.cuts[a], points[:, a], "right") - 1, 0, shape[a] - 1)
+                for a in range(3))
+            np.add.at(into, (*index, image.labels), 1)
+
+        vote(votes, ship)
+        if cells.mirrored and not cells.symmetric:
+            # cells the image does not show take the colours of the mirrored place
+            other = np.zeros_like(votes)
+            vote(other, ship * (-1, 1, 1))
+            votes = np.where(votes.sum(-1, keepdims=True) > 0, votes, other)
     if cells.symmetric:
         votes = votes + votes[::-1]
 
@@ -482,6 +567,7 @@ def assign_colors(image: ImageColors, cells: Cells) -> ColorResult:
     size = np.where(surface, dx * dy + dy * dz + dx * dz, 0)
     area = np.bincount(colors[surface], size[surface], len(image.palette))
     negligible = np.flatnonzero(area < _MIN_AREA_SHARE * area.sum())
+    negligible = negligible[~np.isin(negligible, image.accents)]
     colors = np.where(np.isin(colors, negligible[negligible > 0]), 0, colors)
 
     # colours that no cell got are left out
