@@ -107,6 +107,14 @@ export interface GeneratedShip extends Ship {
   length?: { chosen: number; built: number } | null; // with targets
 }
 
+export interface PictureStatus {
+  state: "running" | "done" | "failed" | "cancelled";
+  step: string;
+  message: string | null;
+  prompt: string;
+  images: number[]; // numbers of the pictures that are there
+}
+
 const NO_SERVER = "Server nicht erreichbar. Läuft „mise run app“ noch?";
 
 export class ApiError extends Error {
@@ -146,6 +154,28 @@ export const getCatalog = () => requestJson<Catalog>("/api/catalog");
 export const getInteriorOptions = () => requestJson<InteriorChoices>("/api/interior/options");
 export const getShip = (name: string, signal: AbortSignal) =>
   requestJson<Ship>(`/api/ships/${encodeURIComponent(name)}`, { signal });
+
+const pictures = (id: string) => `/api/pictures/${encodeURIComponent(id)}`;
+
+export const pictureApi = {
+  // a server from before the pictures answers with 404
+  available: () => requestJson<{ available: boolean; reason: string | null }>("/api/pictures/available"),
+  create: (prompt: string) => postJson<{ id: string }>("/api/pictures", { prompt }),
+  status: (id: string) => requestJson<PictureStatus>(pictures(id)),
+  cancel: (id: string) => requestJson<PictureStatus>(pictures(id), { method: "DELETE" }),
+  url: (id: string, n: number) => `${pictures(id)}/${n}`,
+  image: async (id: string, n: number): Promise<Blob> => {
+    let response: Response;
+    try {
+      response = await fetch(`${pictures(id)}/${n}`);
+    } catch {
+      throw new ApiError(NO_SERVER, 0);
+    }
+    if (!response.ok) throw new ApiError("Das Bild kann nicht geladen werden.", response.status);
+    return response.blob();
+  },
+};
+export type PictureApi = typeof pictureApi;
 
 const job = (id: string) => `/api/jobs/${encodeURIComponent(id)}`;
 

@@ -600,3 +600,14 @@ describe("several images", () => {
     expect(api.build).toHaveBeenCalledWith("job1", { ...DEFAULT_SETTINGS, shape: 3 });
   });
 });
+
+describe("a generated picture", () => {
+  it("replaces the chosen images and names the ship", async () => {
+    generator.pick([image("a.png"), image("b.png")]);
+    generator.take(image("Ein Frachter.png"));
+    expect(state().files.map((f) => f.name)).toEqual(["Ein Frachter.png"]);
+    await generator.start();
+    expect(api.create).toHaveBeenCalledWith(state().files);
+    expect(state().exportName).toBe("Ein Frachter");
+  });
+});

@@ -156,6 +156,11 @@ export class Generator {
     this.set({ files, fileError });
   }
 
+  /** A generated picture: it is a ship of its own, so it replaces the chosen images. */
+  take(file: File): void {
+    this.set({ files: [file], fileError: undefined });
+  }
+
   remove(index: number): void {
     this.set({ files: this.state.files.filter((_, i) => i !== index), fileError: undefined });
   }

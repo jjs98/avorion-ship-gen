@@ -1,12 +1,15 @@
 import "./style.css";
 import {
-  getCatalog, getImpossible, getInteriorOptions, getShip, getShips, getTextures, jobApi, type Ship, type ShipList,
+  getCatalog, getImpossible, getInteriorOptions, getShip, getShips, getTextures, jobApi, pictureApi,
+  type Ship, type ShipList,
 } from "./api";
 import {
   canBuild, canCancel, canExport, canStart, duration, Generator, MAX_IMAGES, type GeneratorState,
 } from "./generate";
 import { buildingText, choicesLoader } from "./interior";
 import { InteriorPanel } from "./interiorPanel";
+import { Pictures, picturesBusy } from "./pictures";
+import { PicturesPanel } from "./picturesPanel";
 import { impossibleLoader } from "./targets";
 import { TargetsPanel } from "./targetsPanel";
 import { GROUPS, materialName, orientation, typeInfo, groupOf, type Catalog, type ShipBlock } from "./geometry";
@@ -56,18 +59,27 @@ let viewer: Viewer | undefined;
 let drawn: { tab: Tab; ship: Ship; key: string } | undefined;
 const poses: Partial<Record<Tab, { key: string; pose: Pose }>> = {};
 
-const store = {
+const sessionStore = (key: string) => ({
   load: () => {
-    try { return sessionStorage.getItem("avogen.job"); } catch { return null; }
+    try { return sessionStorage.getItem(key); } catch { return null; }
   },
   save: (value: string | null) => {
     try {
-      if (value === null) sessionStorage.removeItem("avogen.job");
-      else sessionStorage.setItem("avogen.job", value);
+      if (value === null) sessionStorage.removeItem(key);
+      else sessionStorage.setItem(key, value);
     } catch { /* without storage a reload starts clean */ }
   },
-};
-const generator = new Generator(jobApi, store);
+});
+const generator = new Generator(jobApi, sessionStore("avogen.job"));
+const pictures = new Pictures(pictureApi, sessionStore("avogen.pictures"), (file) => generator.take(file));
+const shipBusy = () => generator.state.phase === "uploading" || generator.state.phase === "running";
+const picturesPanel = new PicturesPanel({
+  describe: (prompt) => pictures.describe(prompt),
+  make: () => void pictures.start(shipBusy()),
+  cancel: () => void pictures.cancel(),
+  reconnect: () => pictures.reconnect(),
+  pick: (n) => void pictures.pick(n),
+}, pictureApi.url);
 const interior = new InteriorPanel((settings) => generator.change({ interior: settings }));
 const targets = new TargetsPanel((wanted) => generator.change({ targets: wanted }));
 const askImpossible = impossibleLoader(getImpossible, (found) => targets.showImpossible(found));
@@ -381,7 +393,10 @@ function drawPanel(): void {
   write("duration", duration(state.images));
   showShapes(state);
   write("file-error", state.fileError ?? "");
-  element<HTMLButtonElement>("generate").disabled = !canStart(state);
+  // one AI at a time
+  element<HTMLButtonElement>("generate").disabled = !canStart(state) || picturesBusy(pictures.state);
+  picturesPanel.draw(pictures.state, state.files, shipBusy());
+  write("pictures-elapsed", picturesBusy(pictures.state) ? clock(pictures.state.startedAt) : "");
 
   element("progress").hidden = !working;
   write("step", state.cancelling ? "Wird abgebrochen …" : `${state.step} …`);
@@ -455,6 +470,9 @@ const NEIGHBOURS: Record<string, string[]> = {
   reconnect: ["cancel", "generate", "choose"],
   rebuild: ["detail", "choose"],
   export: ["export-name", "choose"],
+  "make-pictures": ["cancel-pictures", "description"],
+  "cancel-pictures": ["make-pictures", "description"],
+  "retry-pictures": ["cancel-pictures", "make-pictures", "description"],
 };
 
 function keepFocus(focused: HTMLElement | null): void {
@@ -468,6 +486,7 @@ const tabButtons = [...element("tabs").querySelectorAll("button")];
 function selectTab(button: HTMLButtonElement): void {
   tab = button.dataset.tab as Tab;
   retryCatalog();
+  if (tab === "create" && !pictures.state.offered) void pictures.check();
   for (const other of tabButtons) {
     other.setAttribute("aria-selected", String(other === button));
     other.tabIndex = other === button ? 0 : -1;
@@ -650,7 +669,9 @@ generator.onChange = () => {
   drawStage();
 };
 generator.onExported = () => void loadList();
+pictures.onChange = drawPanel;
 setInterval(() => {
+  if (picturesBusy(pictures.state)) write("pictures-elapsed", clock(pictures.state.startedAt));
   const { phase, startedAt } = generator.state;
   if (phase === "uploading" || phase === "running") write("elapsed", clock(startedAt));
 }, 1000);
@@ -660,8 +681,10 @@ showTextures(textureSwitch.state);
 display.edges = edges.checked;
 display.cut = Number(cut.value) / Number(cut.max);
 generator.restore();
+pictures.restore();
 drawPanel();
 drawStage();
 void loadInterior();
 void loadList();
 void textureSwitch.load();
+void pictures.check();

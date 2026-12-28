@@ -17,6 +17,25 @@
     </div>
 
     <div class="panel" role="tabpanel" id="panel-create" aria-labelledby="tab-create">
+      <section id="pictures" aria-label="Bild aus einer Beschreibung" hidden>
+        <p id="pictures-reason" class="note" hidden></p>
+        <div id="pictures-form">
+          <label for="description">Beschreibung</label>
+          <textarea id="description" rows="3" maxlength="500"
+            placeholder="z. B. ein breiter Frachter mit zwei Triebwerken, rostrot"></textarea>
+          <button type="button" id="make-pictures" disabled>4 Bilder erzeugen</button>
+          <div id="pictures-progress" hidden>
+            <p id="pictures-step" role="status"></p>
+            <p id="pictures-elapsed" class="note"></p>
+            <p id="pictures-notice" class="note" role="status"></p>
+            <button type="button" id="cancel-pictures">Abbrechen</button>
+          </div>
+          <p id="pictures-error" class="error" role="alert"></p>
+          <button type="button" id="retry-pictures" hidden>Erneut versuchen</button>
+          <ul id="candidates" class="candidates" aria-label="Erzeugte Bilder"></ul>
+          <p id="pictures-hint" class="note" role="status"></p>
+        </div>
+      </section>
       <input type="file" id="file" accept="image/png,image/jpeg,image/webp,image/bmp" multiple hidden>
       <button type="button" id="choose">Bilder wählen</button>
       <p class="note">oder hierher ziehen (PNG, JPG, WEBP, BMP, bis 6 Bilder, je 20 MB, zusammen 60 MB)</p>
