@@ -76,6 +76,10 @@ _WORTH = 0.015
 # colours: smoothing over lattice cells, votes a cell needs, and lattice units squared below
 # which a patch of one plate is a speck
 _COLOR_BLUR, _SEEN, _SPECK = 1.0, 0.05, 6
+# masts and the like at the top and bottom: layers with less than this share of the largest cross
+# section, at least this high (share of the longest side), and at the same place of the ship if
+# they are at most this far apart (share of the length)
+_MAST, _MAST_HEIGHT, _MAST_APART = 0.04, 0.02, 0.05
 # whole blocks take a tone of the paint that is this much closer (CIELAB) if they are seen by
 # this many samples
 _TONE_GAIN, _TONE_SEEN = 3.0, 5.0
@@ -457,7 +461,7 @@ class _Model:
             below = shapes.vertices
             pieces += _extrude(shapes, axis, a, b)
 
-        pieces = _join(pieces)
+        pieces = self.even_ends(_join(pieces), pitch)
         if self.symmetric:
             pieces = _mirror(pieces)
         pieces = self.connect(pieces, counts, self.symmetric)
@@ -472,6 +476,41 @@ class _Model:
         kept = set(pieces)
         return pieces, (hull_blocks & kept, [(side, set(own) & kept)
                                             for (side, _), own in zip(self.parts, added)])
+
+    def even_ends(self, pieces: list, pitch: int) -> list:
+        """The pieces without a thin remainder, such as a mast, at the top or bottom if the
+        ship has the same at the other end, where nothing was built of it: how the plates cut
+        through it is chance."""
+        if not pieces:
+            return pieces
+        layers = self.occupied(pitch).sum(0)  # (y, z)
+        area = layers.sum(1)
+        thin = area < _MAST * area.max()
+        count = len(area)
+        low, high = int(np.argmin(thin)), count - int(np.argmin(thin[::-1]))
+        if min(low, count - high) * self.lattice(pitch)[1][1] < _MAST_HEIGHT * self.size:
+            return pieces
+        # the same: at about the same place along the ship
+        along = np.arange(layers.shape[1])
+        below, above = (
+            float((part.sum(0) * along).sum() / max(part.sum(), 1e-9))
+            for part in (layers[:low], layers[high:]))
+        if abs(below - above) > _MAST_APART * len(along):
+            return pieces
+        reach_low = (low - min(p[0][1] for p in pieces)) / low
+        reach_high = (max(p[1][1] for p in pieces) - high) / (count - high)
+        if (reach_low >= 0.5) == (reach_high >= 0.5):
+            return pieces
+        first, last = (low, count) if reach_low > reach_high else (0, high)
+        result = []
+        for lower, upper, wedge, colour in pieces:
+            if upper[1] <= first or lower[1] >= last:
+                continue
+            if wedge is None or wedge[0] == 1:  # its cross section is the same all along
+                lower = lower[0], max(lower[1], first), lower[2]
+                upper = upper[0], min(upper[1], last), upper[2]
+            result.append((lower, upper, wedge, colour))
+        return result
 
     def part_pieces(
         self, side: int, solid: np.ndarray, axis: int, scale: float, patches: float,

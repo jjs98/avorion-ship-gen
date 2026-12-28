@@ -399,3 +399,28 @@ def test_colour_borders_leave_the_volume_unchanged(layers):
     colored = build(mesh, Image.new("RGBA", (8, 8)), analysis, layers=layers).ship
     assert len({b.color for b in colored.blocks}) == 3
     assert volume(colored) == pytest.approx(volume(build(mesh, layers=layers).ship), rel=0.001)
+
+
+@pytest.mark.parametrize("thicker", [1.15, 1.4])
+@pytest.mark.parametrize("layers", ["vertical", "sideways", "lengthwise", "auto"])
+def test_a_mast_stays_on_both_ends_or_on_none(layers, thicker):
+    """Two guns on masts, top and bottom, that differ a little as AI shapes do."""
+    def gun(sign, wide):
+        return [box((wide, 1.2, wide), (0, sign * 2.0, 1)),
+                box((wide, 0.5, 2.4), (0, sign * 2.7, 1.3))]
+
+    mesh = join(box((3, 3, 12)), *gun(1, 0.2), *gun(-1, 0.2 * thicker))
+    ship = build(mesh, symmetry="on", layers=layers, resolution=256, detail=300).ship
+    scale = LENGTH / 12
+    top = max(b.upper[1] for b in ship.blocks) / scale
+    bottom = -min(b.lower[1] for b in ship.blocks) / scale
+    assert (top > 2.2) == (bottom > 2.2), (top, bottom)
+
+
+def test_a_mast_on_one_end_only_stays():
+    mesh = join(box((3, 3, 12)), box((0.28, 1.2, 0.28), (0, -2.0, 1)),
+                box((0.28, 0.5, 2.4), (0, -2.7, 1.3)))
+    ship = build(mesh, symmetry="on", layers="vertical", resolution=256, detail=300).ship
+    # the whole ship is about 4.45 high, without the mast 3
+    height = max(b.upper[1] for b in ship.blocks) - min(b.lower[1] for b in ship.blocks)
+    assert height > 3.7 * LENGTH / 12
