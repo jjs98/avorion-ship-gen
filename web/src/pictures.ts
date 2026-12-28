@@ -140,6 +140,13 @@ export class Pictures {
     }
   }
 
+  /** The user chose other images: a picture still being loaded must not replace them. */
+  dropPick(): void {
+    if (this.state.taking === undefined) return;
+    this.picks++;
+    this.set({ taking: undefined });
+  }
+
   /** Picks up the run of this tab after a reload, if the server still knows it. */
   restore(): void {
     let saved;

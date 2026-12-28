@@ -337,6 +337,7 @@ function showPreviews({ files }: GeneratorState): void {
     button.title = `Bild ${index + 1} entfernen`;
     button.setAttribute("aria-label", button.title);
     button.addEventListener("click", () => {
+      pictures.dropPick();
       generator.remove(index);
       // the keyboard goes on with the image that moved up
       const buttons = previews.querySelectorAll("button");
@@ -394,7 +395,8 @@ function drawPanel(): void {
   showShapes(state);
   write("file-error", state.fileError ?? "");
   // one AI at a time
-  element<HTMLButtonElement>("generate").disabled = !canStart(state) || picturesBusy(pictures.state);
+  element<HTMLButtonElement>("generate").disabled =
+    !canStart(state) || picturesBusy(pictures.state) || pictures.state.taking !== undefined;
   picturesPanel.draw(pictures.state, state.files, shipBusy());
   write("pictures-elapsed", picturesBusy(pictures.state) ? clock(pictures.state.startedAt) : "");
 
@@ -578,7 +580,10 @@ element("tabs").addEventListener("keydown", (event) => {
 
 element("choose").addEventListener("click", () => file.click());
 file.addEventListener("change", () => {
-  if (file.files?.length) generator.pick([...file.files]);
+  if (file.files?.length) {
+    pictures.dropPick();
+    generator.pick([...file.files]);
+  }
   file.value = ""; // the same file can be picked again
 });
 
@@ -603,10 +608,14 @@ window.addEventListener("drop", (event) => {
   event.preventDefault();
   highlight(false);
   const dropped = [...event.dataTransfer!.files];
-  if (dropped.length && takes(event)) generator.pick(dropped);
+  if (dropped.length && takes(event)) {
+    pictures.dropPick();
+    generator.pick(dropped);
+  }
 });
 
 element("clear").addEventListener("click", () => {
+  pictures.dropPick();
   generator.clear();
   element("choose").focus();
 });

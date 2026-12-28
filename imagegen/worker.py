@@ -21,6 +21,10 @@ STYLE = (
 )
 
 
+class PictureError(RuntimeError):
+    """Its text is for the user."""
+
+
 def full_prompt(text: str) -> str:
     return f"A single spaceship: {text.strip().rstrip('.')}. {STYLE}"
 
@@ -49,7 +53,7 @@ def run(folder: Path, model: Path, report) -> None:
     order = json.loads((folder / "prompt.json").read_text(encoding="utf-8"))
     seeds, size = order["seeds"], order.get("size", 1024)
     if not torch.cuda.is_available():
-        raise RuntimeError("cuda")
+        raise PictureError("Es wurde keine nutzbare NVIDIA-Grafikkarte gefunden.")
     report(step="Beschreibung lesen")
     embeds = [e.to("cuda") for e in encode(model, full_prompt(order["prompt"]))]
     report(step="Bildmodell laden")
@@ -81,6 +85,14 @@ def main(argv: list[str]) -> int:
 
     try:
         run(Path(argv[0]), Path(argv[1]), report)
+    except PictureError as error:
+        report(error=str(error))
+        return 1
+    except ImportError:
+        traceback.print_exc()
+        report(error="Die Umgebung für Bilder ist unvollständig. Bitte einmal ausführen: "
+                     "mise run setup-bilder")
+        return 1
     except Exception as error:
         traceback.print_exc()
         report(error=(

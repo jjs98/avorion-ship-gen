@@ -204,6 +204,19 @@ describe("choice", () => {
     expect(state().chosen?.n).toBe(3);
   });
 
+  it("does not replace images chosen while a picture was loading", async () => {
+    await made();
+    let answer!: (blob: Blob) => void;
+    api.image.mockReturnValueOnce(new Promise((ok) => { answer = ok; }));
+    const slow = pictures.pick(1);
+    pictures.dropPick();
+    expect(state().taking).toBeUndefined();
+    answer(new Blob(["x"]));
+    await slow;
+    expect(taken).toHaveLength(0);
+    expect(state().chosen).toBeUndefined();
+  });
+
   it("says when a picture cannot be loaded", async () => {
     await made();
     api.image.mockRejectedValueOnce(new ApiError("Dieses Bild gibt es nicht.", 404));
