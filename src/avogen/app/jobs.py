@@ -99,6 +99,7 @@ class Job:
     requests: int = 0  # number of the newest build request
     result: BuildResult | None = None
     dropped: bool = False  # deleted by the user: nothing is cached for it any more
+    lay: str = "auto"  # of the first build
     # of several images: compared once, and every camera of a pose searched once, by
     # (shape, laid flat, turned over)
     choice: "views.Choice | None" = None
@@ -271,7 +272,7 @@ class JobStore:
                 raise JobError(409, "Für diesen Auftrag gibt es noch kein Schiff.")
             return job.result
 
-    def create(self, data: bytes | Sequence[bytes]) -> str:
+    def create(self, data: bytes | Sequence[bytes], lay: str = "auto") -> str:
         """Check the image, or the images of one ship, and start a job."""
         uploads = [data] if isinstance(data, (bytes, bytearray)) else list(data)
         check_count(len(uploads))
@@ -295,7 +296,7 @@ class JobStore:
                 _log.exception("Sperrdatei %s", self.lock_file)
                 raise JobError(500, "Der Auftrag konnte nicht starten.") from error
             job_id = secrets.token_hex(8)
-            job = self._jobs[job_id] = Job(job_id, self.folder / job_id)
+            job = self._jobs[job_id] = Job(job_id, self.folder / job_id, lay=lay)
         try:
             pictures = []
             for n, upload in enumerate(uploads, 1):
@@ -529,18 +530,19 @@ class JobStore:
             job.analyses[key] = views.analyse(*_analysis_task(job, key, pictures))
         return mesh, mirror, notes, pictures[0][1], views.moved(job.analyses[key], turn)
 
-    def _search(self, job: Job, keys: list[tuple], stop=None) -> None:
+    def _search(self, job: Job, keys: list[tuple]) -> None:
         """Search and keep the cameras of those (shape, laid flat, turned over) not known."""
         masks = {n: mask for n, (_, mask) in _images(job.folder).items()}
         groups = {key: _search_tasks(job, key, masks) for key in keys if key not in job.cameras}
-        for key, found in views.search_each(groups, stop):
-            job.cameras[key] = dict(zip(masks, found))
+        found = iter(views.cameras([task for tasks in groups.values() for task in tasks]))
+        for key in groups:
+            job.cameras[key] = {n: next(found) for n in masks}
 
-    def _lies(self, job: Job, number: int, stop=None) -> bool:
+    def _lies(self, job: Job, number: int) -> bool:
         """Whether this shape of several images has to be laid flat."""
         if number not in job.choice.laid:
             keys = [(number, False, False), (number, True, False)]
-            self._search(job, keys, stop)
+            self._search(job, keys)
             found = _images(job.folder)
             job.choice.laid[number] = views.lies(
                 job.cameras[keys[0]], job.cameras[keys[1]],
@@ -548,36 +550,15 @@ class JobStore:
                 found[number][1] if number in found else None)
         return job.choice.laid[number]
 
-    def _make_ready(self, job: Job) -> None:
-        """Search the cameras of the other shapes in their pose, so that picking one is as
-        quick as any other setting."""
-        def stop() -> bool:
-            return self._closed or job.cancel or job.dropped or job.id != self._newest
+    def _forget_older(self, current: Job) -> None:
+        """Free what other jobs have computed; a further build of one computes it again.
 
-        try:
-            numbers = [
-                n for n in range(1, MAX_IMAGES + 1)
-                if (job.folder / numbered("mesh.glb", n)).is_file()]
-            # all poses in one go; which one a shape takes follows from them
-            keys = [(n, False, False) for n in numbers]
-            keys += [(n, True, False) for n in numbers if (n, True) in job.choice.starts]
-            self._search(job, keys, stop)
-            # the shapes that turn out to be upside down
-            keys = [(n, self._lies(job, n, stop), False) for n in numbers]
-            keys = [
-                (n, laid, views.upside_down(list(job.cameras[n, laid, False].values())))
-                for n, laid, _ in keys]
-            self._search(job, keys, stop)
-            pictures = [(n, picture) for n, (picture, _) in _images(job.folder).items()]
-            tasks = {
-                key: _analysis_task(job, key, pictures)
-                for key in keys if key not in job.analyses}
-            for key, analysis in views.analyse_each(tasks, stop):
-                job.analyses[key] = analysis
-        except views.Stopped:
-            pass
-        except Exception:  # the next build searches them itself
-            _log.warning("Formen von Auftrag %s nicht vorbereitet", job.id, exc_info=True)
+        Only called with the build lock held, so that no build is using it.
+        """
+        with self._lock:
+            for job in self._jobs.values():
+                if job is not current:
+                    job.choice, job.cameras, job.analyses = None, {}, {}
 
     def _watch(self, job: Job) -> None:
         """Follow the worker of a job, then build the first ship."""
@@ -619,12 +600,11 @@ class JobStore:
             with self._build_lock:
                 if job.cancel:
                     return
-                result = self._build(job, BuildOptions())
+                self._forget_older(job)
+                result = self._build(job, BuildOptions(lay=job.lay))
             with self._lock:
                 if not job.cancel:
                     job.result, job.state, job.step = result, "done", "Fertig"
-            if job.choice:
-                self._make_ready(job)
         except BuildError as error:
             self._fail(job, str(error))
         except Exception as error:  # the job must never stay "running"
@@ -817,12 +797,14 @@ class _Windows:
 _windows = _Windows() if os.name == "nt" else None
 
 
-def run_ship(store: JobStore, images: Path | Sequence[Path], ships_dir: Path) -> None:
+def run_ship(
+    store: JobStore, images: Path | Sequence[Path], ships_dir: Path, lay: str = "auto"
+) -> None:
     """Turn the images of one ship into <ships_dir>/<name of the first image>.xml."""
     images = [images] if isinstance(images, Path) else list(images)
     check_count(len(images))
     started = time.monotonic()
-    job_id = store.create([image.read_bytes() for image in images])
+    job_id = store.create([image.read_bytes() for image in images], lay)
     step = None
     while (status := store.status(job_id))["state"] == "running":
         if status["step"] != step:
@@ -843,16 +825,22 @@ def run_ship(store: JobStore, images: Path | Sequence[Path], ships_dir: Path) ->
 
 
 def main(argv: list[str]) -> None:
-    if not 1 <= len(argv) <= MAX_IMAGES:
-        sys.exit(
-            "Aufruf: mise run ship -- <Bild> [weitere Bilder desselben Schiffs, "
-            f"höchstens {MAX_IMAGES}]")
+    usage = (
+        "Aufruf: mise run ship -- [--lage auto|liegend|ki] <Bild> "
+        f"[weitere Bilder desselben Schiffs, höchstens {MAX_IMAGES}]")
+    argv, lay = list(argv), "auto"
+    if "--lage" in argv:
+        at = argv.index("--lage")
+        lay = {"auto": "auto", "liegend": "flat", "ki": "upright"}.get("".join(argv[at + 1:at + 2]))
+        del argv[at:at + 2]
+    if lay is None or not 1 <= len(argv) <= MAX_IMAGES:
+        sys.exit(usage)
     for name in argv:
         if not Path(name).is_file():
             sys.exit(f"Die Bilddatei „{name}“ wurde nicht gefunden.")
     store = JobStore()
     try:
-        run_ship(store, [Path(name) for name in argv], SHIPS_DIR)
+        run_ship(store, [Path(name) for name in argv], SHIPS_DIR, lay)
     except (JobError, ExportError, OSError) as error:
         sys.exit(str(error))
     except KeyboardInterrupt:

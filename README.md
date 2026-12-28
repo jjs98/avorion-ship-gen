@@ -44,7 +44,7 @@ mise run setup-ai   # nur zum Erzeugen
 
 `mise run app` starten, im Reiter **Erzeugen** ein bis sechs Bilder desselben Schiffs wählen oder hineinziehen (auch nacheinander; je 20 MB, zusammen 60 MB). Nach etwa einer Minute, plus etwa 35 Sekunden je weiteres Bild, steht das Schiff. Für ein anderes Schiff vorher **Alle entfernen**.
 
-- **Mehrere Bilder:** Ein Bild genügt; Ansichten von oben, unten, von der Seite und von hinten machen Form und Farben genauer. Aus jedem Bild entsteht eine eigene 3D-Form, gebaut wird die, deren Umrisse zu allen Bildern am besten passen („Form aus Bild 4“, unter **Form aus** änderbar, ohne neuen KI-Lauf). Die Farben kommen aus allen passenden Bildern: die Helligkeit wird angeglichen, jede Stelle nimmt das Bild mit der besten Sicht. Alle Bilder sollten dasselbe Schiff vollständig zeigen.
+- **Mehrere Bilder:** Ein Bild genügt; Ansichten von oben, unten, von der Seite und von hinten machen Form und Farben genauer. Aus jedem Bild entsteht eine eigene 3D-Form, gebaut wird die, deren Umrisse zu allen Bildern am besten passen („Form aus Bild 4“, unter **Form aus** änderbar, ohne neuen KI-Lauf, beim ersten Wechsel in bis zu etwa 20 Sekunden). Die Farben kommen aus allen passenden Bildern: die Helligkeit wird angeglichen, jede Stelle nimmt das Bild mit der besten Sicht. Alle Bilder sollten dasselbe Schiff vollständig zeigen.
 - **Liegen statt stehen:** Ein Bild genau von oben ergibt eine stehende Form. Mit mehreren Bildern zeigt der Vergleich, ob sie liegen muss. Mit einem Bild wird nur hingelegt, wenn es eindeutig ist (Blick von vorn, Form viel flacher als breit und hoch); sonst steht ein Hinweis da. Unter **Lage** lässt sich das ändern: **Automatisch**, **Hingelegt**, **Wie von der KI**.
 
 - **Gute Bilder:** ein einzelnes Schiff, schräg von vorn oben, ganz im Bild, ruhiger Hintergrund.
@@ -52,7 +52,7 @@ mise run setup-ai   # nur zum Erzeugen
 - **Exportieren:** speichert nach `%APPDATA%\Avorion\ships`. Gibt es den Namen schon, wird „(2)“ angehängt.
 - **Grenzen:** Dünne Teile wie Antennen gehen oft verloren (glatte Platten lassen Rippen und Spitzen absichtlich weg). Bei glatten Platten werden sanfte Schrägen quer zur Platte zu Stufen, und einfache Formen erreichen den gewählten Detailgrad nicht (mehr Blöcke bringen dort nichts). Eine Farbe, die so dunkel ist wie die Schattenseite, kann verschwinden. Die im Bild unsichtbare Seite ist geraten (mit Spiegelebene: von der Gegenseite übernommen, die Unterseite bleibt meist in der Hauptfarbe). Höchstens fünf Farben; große Flächen färben die Platten, kleine werden dünne aufgesetzte Blöcke (nur bei **Glatte Platten**, nicht auf Schrägen und schmalen Teilen). Vorn und hinten werden nicht immer richtig erkannt (etwa 9 von 10); dann **Bug/Heck tauschen**.
 
-Ohne Oberfläche: `mise run ship -- <Bild> [weitere Bilder]`; die Datei heißt wie das erste Bild, die Pfade relativ zum Projektordner oder absolut angeben.
+Ohne Oberfläche: `mise run ship -- [--lage auto|liegend|ki] <Bild> [weitere Bilder]` (`--lage` entspricht der Einstellung **Lage**); die Datei heißt wie das erste Bild, die Pfade relativ zum Projektordner oder absolut angeben.
 
 ## Schiffe ansehen
 

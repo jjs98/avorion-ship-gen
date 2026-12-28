@@ -133,22 +133,6 @@ def searching(tasks: list[tuple]):
         yield submit(_camera, tasks)
 
 
-def analyse_each(tasks: dict, stop=None):
-    """(key, analysis) for the arguments of analyse by key, all in the same processes."""
-    with _processes(len(tasks)) as submit:
-        pending = {key: submit(analyse, [task], stop) for key, task in tasks.items()}
-        for key, collect in pending.items():
-            yield key, collect()[0]
-
-
-def search_each(groups: dict, stop=None):
-    """(key, cameras) for the tasks of every group, in order, all in the same processes."""
-    with _processes(sum(map(len, groups.values()))) as submit:
-        pending = {key: submit(_camera, tasks, stop) for key, tasks in groups.items()}
-        for key, collect in pending.items():
-            yield key, collect()
-
-
 def cameras(tasks: list[tuple]) -> list[Camera]:
     with searching(tasks) as found:
         return found()

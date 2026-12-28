@@ -735,13 +735,8 @@ def known_cameras(monkeypatch):
     def searching(tasks):
         yield lambda: [camera] * len(tasks)
 
-    def search_each(groups, stop=None):
-        for key, tasks in groups.items():
-            yield key, [camera] * len(tasks)
-
     monkeypatch.setattr(jobs.views, "choose", choose)
     monkeypatch.setattr(jobs.views, "searching", searching)
-    monkeypatch.setattr(jobs.views, "search_each", search_each)
 
 
 def several(api, images):
@@ -929,18 +924,83 @@ def test_a_failed_first_image_leaves_the_others(make, two_shapes):
     assert api.store.result(job).shape == 2
 
 
-def test_the_other_shapes_are_made_ready_after_the_first_build(make, two_shapes, monkeypatch):
+def spy_on_computations(monkeypatch, record):
+    """record(name) at every heavy computation in this process; other processes, which
+    do not see the patches, may compute at any time."""
+    # everything runs in this process, the worst case (one image, few CPUs)
+    monkeypatch.setattr(jobs.views, "_PROCESSES", 1)
+    for module, name in (
+            (jobs.views, "find_camera"), (jobs.views, "quick_cameras"),
+            (jobs.views, "refine_camera"), (jobs.views, "stand_up"),
+            (jobs.views.coloring, "analyse_images"), (jobs.orient, "align"),
+            (jobs, "build_ship")):
+        def spy(*args, _real=getattr(module, name), _name=name, **kwargs):
+            record(_name)
+            return _real(*args, **kwargs)
+
+        monkeypatch.setattr(module, name, spy)
+
+
+def test_the_server_computes_only_with_the_build_lock(make, two_shapes, monkeypatch):
     mesh, images = two_shapes
     api = make(mesh=mesh)
+    lock = api.store._build_lock = threading.RLock()  # knows who holds it
+    calls = []
+    spy_on_computations(monkeypatch, lambda name: calls.append((name, lock._is_owned())))
     job = several(api, images)
-    analyses = api.store.get(job).analyses
-    end = time.monotonic() + 30
-    while (1, False, False) not in analyses:
-        assert time.monotonic() < end
-        time.sleep(0.05)
-    searched = []
-    searching = jobs.views.searching
+    for options in ({"shape": 1}, {"shape": 1, "lay": "flat"}, {"turn": True}):
+        assert api.post(f"/api/jobs/{job}/build", json=options).status_code == 200
+    time.sleep(2)  # anything running beside the requests shows itself
+    assert {"find_camera", "quick_cameras", "analyse_images", "align", "build_ship"} <= {
+        name for name, _ in calls}
+    assert not [name for name, held in calls if not held]
+
+
+def test_nothing_is_computed_after_a_job_is_done(make, two_shapes, monkeypatch):
+    mesh, images = two_shapes
+    api = make(mesh=mesh)
+    late = []
+    spy_on_computations(monkeypatch, lambda name: late.append(name) if any(
+        job.result for job in list(api.store._jobs.values())) else None)
+    several(api, images)
+    time.sleep(2)
+    assert not late
+
+
+def test_a_new_job_drops_what_older_jobs_have_computed(make, two_shapes):
+    mesh, images = two_shapes
+    api = make(mesh=mesh)
+    old = several(api, images)
+    first = api.post(f"/api/jobs/{old}/build", json={"shape": 1}).json()
+    assert api.store.get(old).cameras and api.store.get(old).analyses
+    several(api, images)
+    job = api.store.get(old)
+    assert not (job.choice or job.cameras or job.analyses)
+    # and computes them again when asked
+    assert api.post(f"/api/jobs/{old}/build", json={"shape": 1}).json() == first
+
+
+@pytest.mark.parametrize("word, lay", [("auto", "auto"), ("liegend", "flat"), ("ki", "upright")])
+def test_the_command_line_takes_the_lay(tmp_path, monkeypatch, word, lay):
+    (tmp_path / "a.png").write_bytes(b"x")
+    seen = []
+    monkeypatch.setattr(jobs, "run_ship", lambda store, images, ships, lay="auto":
+                        seen.append((images, lay)))
+    jobs.main(["--lage", word, str(tmp_path / "a.png")])
+    assert seen == [([tmp_path / "a.png"], lay)]
+
+
+def test_the_command_line_refuses_an_unknown_lay(tmp_path):
+    with pytest.raises(SystemExit, match="--lage auto\\|liegend\\|ki"):
+        jobs.main(["--lage", "quer", str(tmp_path / "a.png")])
+
+
+def test_the_lay_of_the_command_line_is_used_for_its_ship(make, tmp_path, monkeypatch):
+    api = make()
+    lays = []
+    build = api.store._build
     monkeypatch.setattr(
-        jobs.views, "searching", lambda tasks: searched.extend(tasks) or searching(tasks))
-    assert api.post(f"/api/jobs/{job}/build", json={"shape": 1}).status_code == 200
-    assert not searched
+        api.store, "_build", lambda job, options: lays.append(options.lay) or build(job, options))
+    (tmp_path / "a.png").write_bytes(picture())
+    jobs.run_ship(api.store, tmp_path / "a.png", tmp_path / "out", lay="upright")
+    assert lays == ["upright"]
