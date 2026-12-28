@@ -42,9 +42,11 @@ class Alignment:
     matrix: np.ndarray  # turns the given mesh into the aligned one
 
 
-def align(mesh: trimesh.Trimesh, turn: bool = False) -> Alignment:
+def align(mesh: trimesh.Trimesh, turn: bool = False, drawn: bool = False) -> Alignment:
     """Mirror plane to x = const, then `turn` (length and width swapped), then the bow to +z.
-    After a turn only a plane across the first one can be the mirror plane."""
+    After a turn only a plane across the first one can be the mirror plane. A shape made from
+    drawings (drawn) is only turned around if the bow is sure to be at -z: else it stays as
+    drawn."""
     given = mesh
     total = np.eye(4)
     yaw, mirror = _mirror_plane(mesh)
@@ -69,7 +71,7 @@ def align(mesh: trimesh.Trimesh, turn: bool = False) -> Alignment:
         mirror = _unturned_plane(mesh)
 
     value = bow(mesh)
-    if value > _NO_BOW:
+    if value > (_UNSURE if drawn else _NO_BOW):
         mesh = mesh.copy() if mesh is given else mesh
         mesh.apply_transform(np.diag([-1.0, 1.0, -1.0, 1.0]))
         total = np.diag([-1.0, 1.0, -1.0, 1.0]) @ total

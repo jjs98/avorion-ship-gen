@@ -3,7 +3,7 @@ import pytest
 import trimesh
 
 from avogen.build import views
-from avogen.build.camera import find_camera, quick_cameras, refine_camera
+from avogen.build.camera import Camera, find_camera, quick_cameras, refine_camera
 from test_colors import GREY, box, mask_of, painted, render
 
 
@@ -135,3 +135,29 @@ def test_refining_a_rough_camera_fits_like_a_full_search():
     mask = seen(ship, yaw=35, pitch=35)
     [(_, starts)] = quick_cameras(ship, [mask])
     assert refine_camera(ship, mask, starts).score > find_camera(ship, mask).score - 0.02
+
+
+@pytest.mark.parametrize("scores,chosen", [
+    # the second has the higher mean, but contradicts one image
+    ({1: (0.75, 0.75, 0.75), 2: (0.9, 0.9, 0.51)}, 1),
+    ({1: (0.6, 0.6, 0.6), 2: (0.9, 0.9, 0.51)}, 2),
+    # the shape made from all images has to be clearly better
+    ({1: (0.85, 0.85, 0.82), views.COMBINED: (0.93, 0.92, 0.8)}, 1),
+    ({1: (0.87, 0.63, 0.63), views.COMBINED: (0.95, 0.9, 0.89)}, views.COMBINED),
+])
+def test_a_shape_has_to_fit_every_image(tmp_path, monkeypatch, scores, chosen):
+    paths = files(tmp_path, *[box((2, 1, 5))] * len(scores))
+    paths = dict(zip(scores, paths.values()))
+    numbers = {str(path): n for n, path in paths.items()}
+
+    def cameras(path, masks):
+        return [Camera(0.0, 0.0, 0.0, scores[numbers[str(path)]][int(m[0, 0])]) for m in masks]
+
+    monkeypatch.setattr(views, "_PROCESSES", 1)
+    monkeypatch.setattr(views, "_quick", lambda path, matrix, masks: [
+        (camera, ()) for camera in cameras(path, masks)])
+    monkeypatch.setattr(
+        views, "_camera", lambda path, matrix, mask, starts=None: cameras(path, [mask])[0])
+    monkeypatch.setattr(views, "_side_fits", lambda *args: {})
+    masks = {i: np.full((4, 4), i - 1) for i in (1, 2, 3)}
+    assert views.choose(paths, masks).shape == chosen

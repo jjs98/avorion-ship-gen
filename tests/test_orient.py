@@ -89,6 +89,15 @@ def test_an_unsure_bow_gives_a_note():
     assert orient.align(box((2, 1, 5))).notes == [orient.BOW_NOTE]
 
 
+@pytest.mark.parametrize("value,drawn,turned_around", [
+    (1.0, False, True), (1.0, True, False), (2.0, True, True)])
+def test_a_drawn_ship_is_only_turned_around_if_that_is_sure(monkeypatch, value, drawn,
+                                                            turned_around):
+    monkeypatch.setattr(orient, "bow", lambda mesh: value)
+    result = orient.align(box((2, 1, 5)), drawn=drawn)
+    assert (result.matrix[2][2] < 0) == turned_around
+
+
 def test_the_quarter_turn_has_no_mirror_plane():
     found = orient.align(arrow(), turn=True)
     assert found.mirror is None and found.mesh.extents[0] > found.mesh.extents[2]

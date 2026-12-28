@@ -30,14 +30,14 @@ from avogen.app.process import AiLock as _AiLock
 from avogen.app.process import Process as _Process
 from avogen.app.process import old_folders
 from avogen.blockshapes import SHAPES_FILE
-from avogen.build import orient, views
+from avogen.build import orient, views, visual_hull
 from avogen.build import colors as coloring
 from avogen.build.hull import BuildError, BuildResult, HullOptions, build_ship
 from avogen.interior.layout import build_interior
 from avogen.interior.options import CLASSES, EXTRAS, MATERIALS, OPTIONAL
 from avogen.interior.targets import AGILITY_WORDS, build_with_targets
 from avogen.interior.values import Values
-from avogen.shape.cutout import MAX_IMAGES, numbered
+from avogen.shape.cutout import COMBINED, MAX_IMAGES, numbered
 from avogen.shape.setup import REPO_DIR
 from avogen.shipfile import Block, Ship
 
@@ -94,8 +94,9 @@ class BuildOptions(BaseModel):
     align: Literal["auto", "off"] = "auto"
     style: Literal["plates", "cells"] = "plates"
     layers: Literal["auto", "vertical", "sideways", "lengthwise"] = "auto"
-    # number of the image whose 3D shape is built, 0: the one that fits all images best
-    shape: int = Field(0, ge=0, le=MAX_IMAGES)
+    # number of the image whose 3D shape is built, COMBINED: the one made from all images,
+    # 0: the one that fits all images best
+    shape: int = Field(0, ge=0, le=COMBINED)
     # "auto": a standing shape of a lying ship is laid down (not with align "off"); "flat":
     # laid down in any case; "upright": as the AI made it
     lay: Literal["auto", "flat", "upright"] = "auto"
@@ -447,10 +448,10 @@ class JobStore:
         """
         with self._lock:
             cache = self._cache
+        choice = self._choose(job)  # it may add the shape made from all images
         shapes = tuple(
-            n for n in range(1, MAX_IMAGES + 1)
+            n for n in range(1, COMBINED + 1)
             if (job.folder / numbered("mesh.glb", n)).is_file()) or (1,)
-        choice = self._choose(job)
         best = choice.shape if choice else shapes[0]
         chosen = options.shape or best
         images = sum(
@@ -553,6 +554,10 @@ class JobStore:
             with self._lock:
                 step, job.step = job.step, _COMPARING
             try:
+                combined = visual_hull.shape(masks)
+                if combined is not None:
+                    meshes[COMBINED] = job.folder / numbered("mesh.glb", COMBINED)
+                    combined.export(meshes[COMBINED])
                 job.choice = views.choose(meshes, masks, lambda: job.cancel)
                 job.cameras = {(*key, False): found for key, found in job.choice.cameras.items()}
             except views.Stopped as error:
@@ -605,7 +610,7 @@ class JobStore:
             mesh.apply_transform(stood)
             # an empty or broken shape is refused by the build, in plain words
             if options.align == "auto" and solid:
-                aligned = orient.align(mesh, options.turn)
+                aligned = orient.align(mesh, options.turn, number == COMBINED)
                 mesh, mirror, turn = aligned.mesh, aligned.mirror, aligned.matrix
                 notes += aligned.notes
             elif options.turn:
@@ -773,7 +778,8 @@ def run_ship(
     name = store.export(job_id, ships_dir, images[0].stem[:80].strip(" ."))
     result = store.result(job_id)
     if result.images > 1:
-        print(f"Form aus Bild {result.shape}")
+        print("Form aus allen Ansichten" if result.shape == COMBINED
+              else f"Form aus Bild {result.shape}")
     if result.values:
         print(_summary(result.values))
     if targets and not interior:

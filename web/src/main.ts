@@ -351,6 +351,9 @@ function showPreviews({ files }: GeneratorState): void {
 
 let shapesShown = "";
 
+// the number after those of the images is the shape made from all of them (MAX_IMAGES + 1)
+const shapeName = (number?: number) => (number === 7 ? "Alle Ansichten" : `Bild ${number}`);
+
 function showShapes({ ship, settings }: GeneratorState): void {
   const shapes = ship?.shapes ?? [];
   element("shape-field").hidden = shapes.length < 2;
@@ -358,8 +361,8 @@ function showShapes({ ship, settings }: GeneratorState): void {
   if (key !== shapesShown) {
     shapesShown = key;
     shape.replaceChildren(
-      new Option(`Automatisch (Bild ${ship?.best})`, "0"),
-      ...shapes.map((n) => new Option(`Bild ${n}`, String(n))));
+      new Option(`Automatisch (${shapeName(ship?.best)})`, "0"),
+      ...shapes.map((n) => new Option(shapeName(n), String(n))));
   }
   shape.value = String(settings.shape);
 }
@@ -371,7 +374,8 @@ function summary({ ship, settings }: GeneratorState): string {
   const mirrored = settings.symmetry === "auto"
     ? (ship.symmetric ? `Symmetrie erkannt${alone}` : "keine Symmetrie erkannt")
     : (ship.symmetric ? "gespiegelt" : "nicht gespiegelt");
-  const from = (ship.images ?? 1) > 1 ? `Form aus Bild ${ship.shape}, ` : "";
+  const source = ship.shape === 7 ? "allen Ansichten" : `Bild ${ship.shape}`;
+  const from = (ship.images ?? 1) > 1 ? `Form aus ${source}, ` : "";
   return `${from}${number.format(ship.blocks.length)} Blöcke, Länge ${number.format(ship.size[2])}, ${mirrored}`;
 }
 

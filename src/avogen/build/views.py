@@ -16,6 +16,7 @@ from avogen.build import sides
 from avogen.build.camera import (
     Camera, find_camera, front_view, quick_cameras, refine_camera, view_axes,
 )
+from avogen.shape.cutout import COMBINED
 
 # an image from above gives a standing shape: (x, y, z) -> (x, z, -y), the viewer's side is up
 LAY_FLAT = np.array([[1, 0, 0, 0], [0, 0, 1, 0], [0, -1, 0, 0], [0, 0, 0, 1]], float)
@@ -33,6 +34,10 @@ _PROCESSES = 10
 _FINALISTS, _CLOSE = 2, 0.03
 # standing and lying fit alike within this much
 _ALIKE = 0.005
+# the shape made from all outlines fits them by construction, but has less detail: it has to
+# fit this much better than every other shape. Measured: 0.22 better on a ship whose other
+# shapes are all wrong, 0.01 better on one with a good shape
+_COMBINED_BETTER = 0.05
 
 
 def can_lie(extents) -> bool:
@@ -174,7 +179,7 @@ def cameras(tasks: list[tuple]) -> list[Camera]:
 class Choice:
     """The shape of a job with several images; shapes and images by image number."""
 
-    shape: int  # the one whose outlines overlap all images best
+    shape: int  # the one whose outlines fit all images best
     # whether a shape has to be laid flat; those that may be are decided when first needed
     laid: dict[int, bool]
     cameras: dict[tuple[int, bool], dict[int, Camera]]  # searched already: (shape, laid)
@@ -186,6 +191,8 @@ class Choice:
 def choose(meshes: dict[int, Path], masks: dict[int, np.ndarray], stop=None) -> Choice:
     """Compare every shape, standing and also laid flat if it may be a lying ship, with all
     images: roughly first, then the leading ones with the cameras that also give the colours.
+    The shape made from all images (COMBINED) is always among those, and has to be clearly
+    better than the others.
     """
     images = sorted(masks)
     extents = {n: trimesh.load(path, force="mesh").extents for n, path in meshes.items()}
@@ -208,11 +215,13 @@ def choose(meshes: dict[int, Path], masks: dict[int, np.ndarray], stop=None) -> 
             dict(zip(images, found)) for found in submit(_quick, [
                 (meshes[n], LAY_FLAT if laid else np.eye(4), [masks[i] for i in images])
                 for n, laid in variants], stop)())))
-        quick = {v: float(np.mean([c.score for c, _ in rough_found[v].values()])) for v in variants}
+        quick = {v: _score([c for c, _ in rough_found[v].values()]) for v in variants}
         starts = {v: {i: views for i, (_, views) in rough_found[v].items()} for v in variants}
         rough = {n: max(quick[v] for v in variants if v[0] == n) for n in meshes}
-        leading = sorted(sorted(meshes), key=lambda n: -rough[n])[:_FINALISTS]
-        leading = [n for n in leading if rough[n] >= max(rough.values()) - _CLOSE]
+        single = [n for n in sorted(meshes) if n != COMBINED]
+        leading = sorted(single, key=lambda n: -rough[n])[:_FINALISTS]
+        leading = [n for n in leading if rough[n] >= rough[leading[0]] - _CLOSE]
+        leading += [COMBINED] * (COMBINED in meshes)
         finalists = [v for v in variants if v[0] in leading]
         # the full search, as colours react to the smallest differences of a camera
         found = by_variant(finalists, submit(_camera, tasks(finalists), stop)())
@@ -220,13 +229,23 @@ def choose(meshes: dict[int, Path], masks: dict[int, np.ndarray], stop=None) -> 
         for n in leading:
             if n not in laid:
                 laid[n] = lies(found[n, False], found[n, True], meshes[n], masks.get(n))
-        best = max(sorted(leading), key=lambda n: _fit(found[n, laid[n]]))
+        scores = {n: _score(found[n, laid[n]].values()) for n in leading}
+        if COMBINED in scores and len(scores) > 1:
+            scores[COMBINED] -= _COMBINED_BETTER
+        best = max(sorted(leading), key=scores.get)
         # while the processes are there
         pose = best, laid[best]
         fits = _side_fits(
             meshes[best], LAY_FLAT if laid[best] else np.eye(4), extents[best],
             [masks[i] for i in images], [found[pose][i] for i in images], submit, stop)
     return Choice(best, laid, found, starts, {pose: fits})
+
+
+def _score(cameras) -> float:
+    """How well a shape fits all images: the mean overlap, weighted evenly with the worst
+    one, as a shape that contradicts one image is wrong however well it fits the others."""
+    overlaps = [camera.score for camera in cameras]
+    return float(np.mean(overlaps) + min(overlaps)) / 2
 
 
 def _fit(cameras: dict[int, Camera]) -> float:

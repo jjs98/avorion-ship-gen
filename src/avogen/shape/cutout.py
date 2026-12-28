@@ -10,6 +10,8 @@ from avogen.shape.setup import MODELS_DIR
 MIN_SHARE = 0.01
 # images of the same ship that one job takes
 MAX_IMAGES = 6
+# number of the shape made from all images together
+COMBINED = MAX_IMAGES + 1
 
 
 def numbered(name: str, number: int) -> str:
