@@ -413,7 +413,8 @@ class JobStore:
                 step, job.step = job.step, _COMPARING
             job.compared[align] = views.compare(meshes, masks, stand=align == "auto")
             with self._lock:
-                job.step = step
+                if job.step == _COMPARING:  # not cancelled meanwhile
+                    job.step = step
         return job.compared[align]
 
     def _shape(self, job: Job, options: BuildOptions, number: int, compared: dict) -> tuple:

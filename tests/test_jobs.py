@@ -6,7 +6,9 @@ import subprocess
 import sys
 import threading
 import time
+from dataclasses import replace
 
+import numpy as np
 import pytest
 import trimesh
 from fastapi.testclient import TestClient
@@ -717,6 +719,19 @@ def two_shapes(tmp_path_factory):
     return folder / "mesh.glb", images
 
 
+@pytest.fixture
+def known_cameras(monkeypatch):
+    """No camera search, for tests of the way through the app: shape 2 fits best."""
+    camera = jobs.views.Camera(35, 35, 0.2, 0.9)
+
+    def compare(meshes, masks, stand):
+        return {
+            n: (np.eye(4), {i: replace(camera, score=0.7 + 0.1 * n) for i in masks})
+            for n in meshes}
+
+    monkeypatch.setattr(jobs.views, "compare", compare)
+
+
 def several(api, images):
     job = api.store.create(images)
     assert finish(api, job, 60)["state"] == "done"
@@ -742,7 +757,7 @@ def test_the_best_of_the_shapes_is_built_and_each_can_be_picked(make, two_shapes
     assert missing.status_code == 422 and "Bild 3" in missing.json()["detail"]
 
 
-def test_an_image_without_a_shape_is_a_note(make, two_shapes):
+def test_an_image_without_a_shape_is_a_note(make, two_shapes, known_cameras):
     mesh, images = two_shapes
     api = make("partial", mesh=mesh)
     result = api.store.result(several(api, images))
@@ -759,7 +774,7 @@ def test_a_bad_image_among_several_is_named(make):
     assert not api.store.busy()
 
 
-def test_several_images_are_uploaded_as_form_data(make, two_shapes):
+def test_several_images_are_uploaded_as_form_data(make, two_shapes, known_cameras):
     mesh, images = two_shapes
     api = make(mesh=mesh)
     response = api.post("/api/jobs", files=[
@@ -799,7 +814,7 @@ def test_form_data_without_images_is_refused(make):
         assert response.status_code == 422 and isinstance(response.json()["detail"], str)
 
 
-def test_ship_task_takes_several_images(make, two_shapes, tmp_path, capsys):
+def test_ship_task_takes_several_images(make, two_shapes, known_cameras, tmp_path, capsys):
     mesh, images = two_shapes
     api = make(mesh=mesh)
     paths = []
@@ -809,3 +824,25 @@ def test_ship_task_takes_several_images(make, two_shapes, tmp_path, capsys):
     jobs.run_ship(api.store, paths, tmp_path / "out")
     assert (tmp_path / "out" / "Falke 1.xml").is_file()
     assert "Form aus Bild 2" in capsys.readouterr().out
+
+
+def test_cancel_while_the_shapes_are_compared(make, two_shapes, known_cameras, monkeypatch):
+    mesh, images = two_shapes
+    api = make(mesh=mesh)
+    started, go = threading.Event(), threading.Event()
+    compare = jobs.views.compare
+
+    def slow(*args, **kwargs):
+        started.set()
+        assert go.wait(20)
+        return compare(*args, **kwargs)
+
+    monkeypatch.setattr(jobs.views, "compare", slow)
+    job = api.store.create(images)
+    assert started.wait(20)
+    assert api.get(f"/api/jobs/{job}").json()["step"] == "Formen vergleichen"
+    api.delete(f"/api/jobs/{job}")
+    go.set()
+    with api.store._build_lock:  # the build is over
+        pass
+    assert_stays_cancelled(api, job)
