@@ -20,6 +20,8 @@ _WIDE, _NARROW = 0.04, 0.02
 _PLANE, _BETTER = 0.4, 0.05
 # planes this close to the best one are equally good: then the length lies along z
 _TIE = 0.03
+# turns below this many degrees must be clearly better than the best unturned plane
+_SMALL_TURN = 3.5
 # an offset of the plane this small (share of the size) is the middle of the bounds
 _MIDDLE = 0.004
 # the bow value of a shape that looks the same from both ends is about zero
@@ -40,7 +42,8 @@ class Alignment:
 
 
 def align(mesh: trimesh.Trimesh, turn: bool = False) -> Alignment:
-    """Mirror plane to x = const, then `turn` (length and width swapped), then the bow to +z."""
+    """Mirror plane to x = const, then `turn` (length and width swapped), then the bow to +z.
+    After a turn only a plane across the first one can be the mirror plane."""
     given = mesh
     yaw, mirror = _mirror_plane(mesh)
     if yaw:
@@ -57,7 +60,9 @@ def align(mesh: trimesh.Trimesh, turn: bool = False) -> Alignment:
     if turn:
         mesh = mesh.copy()
         mesh.apply_transform(QUARTER_TURN)
-        mirror = None  # the plane now lies across the ship
+        # the old plane lies across the ship now; one of a ship that is also the same
+        # front and back lies along it
+        mirror = _unturned_plane(mesh)
 
     value = bow(mesh)
     if value > _NO_BOW:
@@ -173,13 +178,20 @@ def _mirror_plane(mesh) -> tuple[float, float | None]:
         # "without turning" means mirrored at the middle of the bounds
         if not longer and quality < mirror(0.0, 0.0, _POINTS, _NARROW) + _BETTER:
             quality, yaw, offset = unturned
-    if abs(yaw) < 1:
+    if abs(yaw) < 1 or (abs(yaw) < _SMALL_TURN and quality < unturned[0] + _BETTER):
         quality, yaw, offset = unturned
     if quality < _PLANE:
         return 0.0, None
     angle = math.radians(yaw)
     centre = mirror.centre[0] * math.cos(angle) - mirror.centre[2] * math.sin(angle)
     return yaw, float(centre + offset)
+
+
+def _unturned_plane(mesh) -> float | None:
+    """x of the best mirror plane x = const, None if there is none."""
+    mirror = _Mirror(mesh)
+    quality, _, offset = mirror.unturned()
+    return float(mirror.centre[0] + offset) if quality >= _PLANE else None
 
 
 def _within_half_turn(plane: tuple) -> tuple:

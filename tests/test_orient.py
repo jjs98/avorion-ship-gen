@@ -3,8 +3,11 @@
 import numpy as np
 import pytest
 import trimesh
+from PIL import Image
 
-from avogen.build import orient
+from avogen.build import colors as coloring
+from avogen.build import occupancy, orient
+from avogen.build.camera import Camera
 from avogen.build.hull import HullOptions, build_ship, check_ship
 
 
@@ -102,3 +105,63 @@ def test_symmetry_mirrors_at_the_found_plane():
     low = min(b.lower[0] for b in result.ship.blocks)
     high = max(b.upper[0] for b in result.ship.blocks)
     assert -low == pytest.approx(high) and high == pytest.approx(1.3 * 5, rel=0.1)
+
+
+def marked():
+    """The arrow with a part on its +x side, seen with the bow at +z."""
+    return join(arrow(), box((0.5, 0.4, 0.8), (1.0, 0.8, 0.5)))
+
+
+def side_of_the_part(mesh):
+    vertices = mesh.vertices
+    part = vertices[(np.abs(vertices[:, 1] - 1.0) < 0.05) & (vertices[:, 2] > 0)]
+    return np.sign(part[:, 0].mean())
+
+
+@pytest.mark.parametrize("degrees", [40, 180, -150])
+def test_turning_never_mirrors_the_ship(degrees):
+    # 180 and -150 go through the reversal of bow and stern
+    found = orient.align(turned(marked(), degrees))
+    assert widths(found.mesh, 2.5, 10) < widths(found.mesh, -10, -2) / 2
+    assert side_of_the_part(found.mesh) == 1
+
+
+@pytest.mark.parametrize("degrees", [40, 180])
+def test_colour_stays_on_its_side_after_turning(degrees):
+    found = orient.align(turned(marked(), degrees))
+    points, faces = trimesh.sample.sample_surface(found.mesh, 30_000, seed=0)
+    points, normals = np.asarray(points), np.asarray(found.mesh.face_normals)[faces]
+    painted = (points[:, 0] > 0.7) & (points[:, 1] > 0.55) & (points[:, 2] > -0.2) & (points[:, 2] < 1.2)
+    image = coloring.ImageColors(
+        points, normals, painted.astype(int), [(170, 170, 170), (60, 60, 60)],
+        Camera(0.0, 0.0, 0.0, 1.0), (), ())
+    ship = build_ship(found.mesh, Image.new("RGBA", (8, 8)), HullOptions(
+        symmetry="off", mirror=found.mirror, resolution=96), image).ship
+    dark = [b for b in ship.blocks if b.color == "ff3c3c3c"]
+    # the plane was found, so the unseen side would be coloured too: only the part is painted
+    assert dark and all(b.lower[0] + b.upper[0] > 0 for b in dark)
+
+
+@pytest.mark.parametrize("gain,yaw", [(0.02, 0.0), (0.1, 2.0)])
+def test_a_small_turn_needs_a_clearly_better_plane(monkeypatch, gain, yaw):
+    mesh = join(arrow(), box((0.5, 0.4, 0.8), (1.4, 0.3, 0.5)))
+    unturned = orient._Mirror(mesh).unturned()
+    monkeypatch.setattr(
+        orient._Mirror, "fine", lambda self, *_: (unturned[0] + gain, 2.0, unturned[2]))
+    assert orient.align(mesh).yaw == yaw
+
+
+def test_the_quarter_turn_keeps_a_plane_across():
+    mesh = join(box((2, 1, 6)), box((0.3, 0.6, 0.6), (1.15, 0, 0)))
+    found = orient.align(mesh, turn=True)
+    # the ship is the same front and back: that plane lies along it after the turn
+    assert found.mirror == pytest.approx(found.mesh.bounds[:, 0].mean(), abs=0.05)
+
+
+def test_a_far_mirror_plane_does_not_widen_the_raster():
+    triangles = np.asarray(box((2, 1, 5)).triangles)
+    plain = occupancy.rasterise(triangles, 64, "off", 0.8)
+    near = occupancy.rasterise(triangles, 64, "off", 0.8, 0.2)
+    far = occupancy.rasterise(triangles, 64, "off", 0.8, 3.0)
+    assert near.mirrored and not far.mirrored
+    assert far.inside.shape == plain.inside.shape

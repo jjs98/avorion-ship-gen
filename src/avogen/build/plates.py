@@ -8,6 +8,7 @@ A symmetric ship is computed on its upper x half and mirrored.
 """
 
 import math
+from concurrent.futures import ThreadPoolExecutor
 from functools import cache
 
 import numpy as np
@@ -83,7 +84,9 @@ def build(mesh, image_rgba: Image.Image | None, options, analysis=None):
     # the plate axis is chosen by the shape alone; colours then only split the plates.
     # To save time, the axes are compared with at most _COMPARE blocks.
     compare = min(wanted, _COMPARE) if len(axes) > 1 else wanted
-    shapes = [r for r in (model.fit(axis, compare, 0) for axis in axes) if r is not None]
+    # in threads: numpy does most of the work, and each axis has its own data
+    with ThreadPoolExecutor(len(axes)) as pool:
+        shapes = [r for r in pool.map(lambda axis: model.fit(axis, compare, 0), axes) if r]
     top = max((r.score for r in shapes), default=0)
     best = next((r for r in shapes if r.score >= top - _AXIS_TIE), None)
     if best is not None:
@@ -164,7 +167,7 @@ class _Model:
         if not raster.inside.any():
             raise hull.BuildError("Die Form hat kein Volumen (leer, flach oder zu dünn).")
         self.raster = raster
-        self.mirrored = options.mirror is not None
+        self.mirrored = raster.mirrored
         self.symmetric = raster.symmetric
         self.size = options.resolution
         points = triangles.reshape(-1, 3)
@@ -185,7 +188,7 @@ class _Model:
         self._lattices: dict = {}
         self._paints: dict = {}
         self._errors: dict = {}
-        self._stack = None, None  # of the last axis and pitch: it is large
+        self._stacks: dict = {}  # per axis, of the last pitch: it is large
 
     def paint(self, image) -> None:
         """Positions (raster steps from the start), normals and colours of the seen surface
@@ -227,15 +230,15 @@ class _Model:
     def layers(self, axis: int, pitch: int):
         """Pixel images of all lattice layers across the axis, summed up, and the cost
         of every possible plate."""
-        if self._stack[0] != (axis, pitch):
-            self._stack = None, None  # free the old one first
+        if self._stacks.get(axis, (None,))[0] != pitch:
+            self._stacks.pop(axis, None)  # free the old one first
             counts, sizes = self.lattice(pitch)
             stack = np.moveaxis(
                 _resample(self.solid, axis, counts[axis], sizes[axis]), axis, 0)
             total = np.zeros((len(stack) + 1, *stack.shape[1:]), np.float32)
             np.cumsum(stack, 0, out=total[1:])
-            self._stack = (axis, pitch), total
-        total = self._stack[1]
+            self._stacks[axis] = pitch, total
+        total = self._stacks[axis][1]
         if (axis, pitch) not in self._errors:
             stack = np.diff(total, axis=0)
             filled = (stack[:, ::2, ::2] >= 0.5 - 1e-3).reshape(len(stack), -1)

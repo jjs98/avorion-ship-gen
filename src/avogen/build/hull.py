@@ -121,7 +121,7 @@ class _Fitter:
         points = triangles.reshape(-1, 3)
         # the middle of the raster: that of the bounds, in x the mirror plane
         self.centre = raster.origin + np.array(raster.inside.shape) * raster.step / 2
-        self.mirrored = options.mirror is not None
+        self.mirrored = raster.mirrored
         self.ship_scale = options.length / float(np.ptp(points[:, 2]))
         # cells are about two thirds of the largest spacing wide
         box = ndimage.find_objects((raster.inside > 0).view(np.int8))[0]

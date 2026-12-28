@@ -1,5 +1,6 @@
 """Which points of a fine raster are inside a mesh (winding numbers along three axes)."""
 
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 
 import numpy as np
@@ -20,6 +21,7 @@ class Raster:
     origin: np.ndarray
     step: float
     symmetric: bool
+    mirrored: bool = False  # centred on the given mirror plane
 
 
 def rasterise(
@@ -30,11 +32,14 @@ def rasterise(
 
     With symmetry "auto" the raster is mirrored if the mesh overlaps its mirror image
     (in x) by at least `threshold`. `mirror` is the x of the mirror plane; without it the
-    plane lies in the middle of the bounds.
+    plane lies in the middle of the bounds. A plane more than a quarter of the width off the
+    middle is ignored, as the raster would grow up to double in x.
     """
     low = triangles.reshape(-1, 3).min(0)
     high = triangles.reshape(-1, 3).max(0)
     step = float((high - low).max()) / resolution
+    if mirror is not None and abs(mirror - (low[0] + high[0]) / 2) > (high[0] - low[0]) / 4:
+        mirror = None
     if mirror is not None:
         half = max(mirror - low[0], high[0] - mirror)
         low[0], high[0] = mirror - half, mirror + half
@@ -44,8 +49,9 @@ def rasterise(
     points = (triangles - origin) / step - 0.5 + _JITTER
 
     votes = np.zeros(tuple(shape), np.int8)
-    for axis in range(3):
-        votes += _winding_along(points, axis, shape)
+    with ThreadPoolExecutor(3) as pool:
+        for winding in pool.map(lambda axis: _winding_along(points, axis, shape), range(3)):
+            votes += winding
     inside = (votes >= 2).view(np.int8)
 
     symmetric = symmetry == "on"
@@ -54,7 +60,7 @@ def rasterise(
         union = np.count_nonzero(inside | mirrored)
         symmetric = union > 0 and np.count_nonzero(inside & mirrored) / union >= threshold
     doubled = inside + (inside[::-1] if symmetric else inside)
-    return Raster(doubled, origin, step, bool(symmetric))
+    return Raster(doubled, origin, step, bool(symmetric), mirror is not None)
 
 
 def _winding_along(points: np.ndarray, axis: int, shape: np.ndarray) -> np.ndarray:
