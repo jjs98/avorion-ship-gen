@@ -15,7 +15,7 @@ import uvicorn
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.concurrency import run_in_threadpool
 from fastapi.exceptions import RequestValidationError
-from fastapi.responses import HTMLResponse, JSONResponse
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 from starlette.middleware.trustedhost import TrustedHostMiddleware
@@ -25,6 +25,7 @@ from avogen.app.export import ExportError
 from avogen.app.jobs import (
     MAX_TOTAL, MAX_UPLOAD, TOO_LARGE_TOGETHER, BuildOptions, JobError, JobStore, check_count,
 )
+from avogen.app.textures import Textures
 from avogen.build.hull import BuildResult
 from avogen.shipfile import Block, ShipFormatError, read_ship
 
@@ -48,8 +49,10 @@ class ExportRequest(BaseModel):
 
 def create_app(
     ships_dir: Path, static_dir: Path | None = None, jobs: JobStore | None = None,
+    textures: Textures | None = None,
 ) -> FastAPI:
     jobs = jobs or JobStore()
+    textures = textures or Textures()
 
     @asynccontextmanager
     async def lifespan(app):
@@ -156,6 +159,17 @@ def create_app(
     @app.get("/api/catalog")
     def get_catalog() -> dict:
         return catalog
+
+    @app.get("/api/textures")
+    def texture_list() -> dict:
+        return textures.listing()
+
+    @app.get("/api/textures/{name}")
+    def texture(name: str) -> FileResponse:
+        path = textures.file(name)
+        if path is None:
+            raise HTTPException(404, "Diese Textur gibt es nicht.")
+        return FileResponse(path, media_type="image/png")
 
     if static_dir is not None and (static_dir / "index.html").is_file():
         # Windows may map .js to text/plain, which browsers reject for modules.
