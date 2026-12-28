@@ -1,44 +1,52 @@
-"""Small colour fields as thin boxes on top of the flat faces of the plate blocks.
+"""Colour fields as thin boxes on top of the flat faces of the plate blocks.
 
 Works on the pieces of plates.py: boxes and wedges on the lattice. A field lies on the faces of
-boxes in one plane, one cell away from where the free face ends, and is thinner than a lattice
-unit. So it never reaches over an edge, into a wall or into a field around an inner corner.
+boxes in one plane and is thinner than a lattice unit. Of two fields that would meet, as around
+an inner corner, only the more important one is placed.
 """
 
 import numpy as np
 from scipy import ndimage
 
+from avogen.build.colors import _lab
+
 # of the surface samples around a face cell, after smoothing: fewer and the cell is unseen
 _SEEN = 0.1
 # rare colours would lose every vote against the surface around them
-_ACCENT_WEIGHT = 3.0
-# share of the cells around that must have the same colour
-_CALM = 0.4
-# side of the square with the smallest area of a field, as shares of the longest side
-_BASE_AREA, _ACCENT_AREA = 0.019, 0.011
-_MIN_SIDE = 2  # lattice units
+_ACCENT_WEIGHT = 2.0
+# accents are more important than their area says
+_ACCENT_RANK = 5.0
+# smoothing of the votes over the cells of a face
+_BLUR = 0.5
+# shortest side of a field in cells without fine detail; accents may be thinner
+_SIDE = 2
 # lattice units between a sample and the face it belongs to, nearest first
 _OFFSETS = (0, 1, -1, 2, -2, 3, -3)
 
 
 def place(
-    pieces: list, views: list, colours: int, accents, symmetric: bool,
-    units: tuple, thickness: tuple, size: float, limit: int, blockers: list = (),
+    pieces: list, views: list, palette: list, accents, symmetric: bool, units: tuple,
+    thickness: tuple, fine: bool, limit: int, blockers: list = (),
 ) -> list:
-    """At most `limit` fields as pieces (lower, upper, None, colour); the lower and upper
-    bounds across the face are no whole numbers.
+    """At most `limit` fields as pieces (lower, upper, None, colour), the most important first;
+    the lower and upper bounds across the face are no whole numbers.
 
     views are (points in lattice units, normals, palette labels) of the surface; a view only
-    counts for the faces that the ones before it do not show. units are the sizes of a lattice
-    unit per axis, thickness the thickness of a field in lattice units, size the longest side
-    of the ship in the measure of units. blockers are further pieces in the way of fields, but
-    without fields of their own.
+    counts for the faces that the ones before it do not show. palette holds the colours, units
+    are the sizes of a lattice unit per axis, thickness the thickness of a field in lattice
+    units. blockers are further pieces in the way of fields, but without fields of their own.
+
+    On a symmetric ship equal marks of both sides give equal fields, and each side keeps what
+    only it shows.
     """
-    if limit <= 0 or colours < 2:
+    if limit <= 0 or len(palette) < 2:
         return []
     everything = [*pieces, *blockers]
     low = np.floor(np.min([p[0] for p in everything], 0)).astype(int) - 3
     high = np.ceil(np.max([p[1] for p in everything], 0)).astype(int) + 3
+    if symmetric:  # so that flipping the arrays in x is the mirror image
+        high[0] = max(high[0], -low[0])
+        low[0] = -high[0]
     # host: colour of the box in a cell, -1 none; blocked: anything at all is there
     host = np.full(high - low, -1, np.int8)
     blocked = np.zeros(host.shape, bool)
@@ -47,87 +55,129 @@ def place(
         blocked[region] = True
         if not wedge:
             host[region] = colour
-
     for lower, upper, _, _ in blockers:  # fields have bounds between the cells
         blocked[tuple(
             slice(a, b) for a, b in zip(np.floor(lower).astype(int) - low,
                                         np.ceil(upper).astype(int) - low))] = True
 
-    fields = []  # (not an accent, -area, order, pieces)
-    for axis in range(3):
+    lab = _lab(np.array(palette, float))
+    apart = np.linalg.norm(lab[:, None] - lab, axis=-1)
+    fields = []  # (-importance, order, pieces)
+    sides = [(axis, side) for axis in range(3) for side in (1, -1)]
+    owners, takens, exposed = {}, {}, {}
+    for axis, side in sides:
+        owners[axis] = np.moveaxis(host, axis, 0)
+        takens[axis] = np.moveaxis(blocked, axis, 0)
+        # two free cells in front, so that fields facing each other never meet
+        exposed[axis, side] = ((owners[axis] >= 0) & ~np.roll(takens[axis], -side, 0)
+                               & ~np.roll(takens[axis], -2 * side, 0))
+    votes = {
+        key: _votes(views, len(palette), accents, faces, low, *key)
+        for key, faces in exposed.items()}
+
+    for axis, side in sides:
+        faces = exposed[axis, side]
+        if not faces.any():
+            continue
         u, v = (k for k in range(3) if k != axis)
         cell = units[u] * units[v]
-        smallest = {True: (size * _ACCENT_AREA) ** 2 / cell, False: (size * _BASE_AREA) ** 2 / cell}
-        owner = np.moveaxis(host, axis, 0)
-        taken = np.moveaxis(blocked, axis, 0)
-        for side in (1, -1):
-            # two free cells in front, so that fields facing each other never meet
-            exposed = (owner >= 0) & ~np.roll(taken, -side, 0) & ~np.roll(taken, -2 * side, 0)
-            if not exposed.any():
-                continue
-            colour_of = _colours(views, colours, accents, exposed, low, axis, side)
-            inner = ndimage.binary_erosion(exposed, np.ones((1, 3, 3), bool))
-            for colour in accents:
-                # few samples hit a small mark: give it a field of a visible size. Only into
-                # cells without another colour, or two fields would share them
-                grown = ndimage.binary_dilation(colour_of == colour, np.ones((1, 3, 3), bool))
-                colour_of[grown & (colour_of <= 0)] = colour
-            for colour in range(1, colours):
-                like = colour_of == colour
-                wanted = like & inner & (owner != colour)
-                if not wanted.any():
+        own = votes[axis, side]
+        label = _labels(own, faces)
+        mirrored = np.zeros(faces.shape, bool)
+        if symmetric:
+            # the votes of the mirrored faces, at the places of these
+            other = _mirrored(votes, axis, side)
+            theirs = _labels(other, faces)
+            differ = (label >= 0) & (theirs >= 0) & (label != theirs)
+            differ = ndimage.binary_opening(differ, np.ones((1, 2, 2), bool))
+            shared = _labels(own + other, faces)
+            label = np.where(differ, label, shared)
+            # the same for the mirrored faces, to see where both sides get the same field
+            if axis == 0:
+                opposite = exposed[axis, -side]
+                their = _labels(votes[axis, -side], opposite)
+                both = _labels(votes[axis, -side] + _mirrored(votes, axis, -side), opposite)
+                mirrored = faces & (label == np.where(differ[::-1], their, both)[::-1])
+            else:
+                mirrored = faces & (label == label[:, ::-1])
+        usable = faces & (label >= 0) & (label != owners[axis])
+        for index in np.flatnonzero(usable.any((1, 2))):
+            plane = int(index + low[axis]) + (side > 0)
+            for colour in np.unique(label[index][usable[index]]):
+                mask = usable[index] & (label[index] == colour)
+                # no teeth along a border between plates, which runs between these cells
+                host_of = faces[index] & (owners[axis][index] == colour)
+                mask &= ~ndimage.binary_dilation(host_of, np.ones((3, 3), bool))
+                if not mask.any():
                     continue
-                wanted &= ndimage.uniform_filter(like.astype(np.float32), (1, 3, 3)) > _CALM
-                for index in np.flatnonzero(wanted.any((1, 2))):
-                    plane = int(index + low[axis]) + (side > 0)
-                    mask = wanted[index].copy()
-                    half = False  # only the upper x half of a face across the middle
-                    if symmetric:
-                        # the other half is the mirror image, added below
-                        if axis == 0:
-                            if plane <= 0:
-                                continue
-                        else:
-                            half = True  # u is x
-                            mask[:-low[0]] = False
-                    least = smallest[colour in accents]
-                    for first, second in _rectangles(mask, least / (2 if half else 1)):
+                accent = colour in accents
+                shortest = 1 if fine or accent else _SIDE
+                # (cells, whether the field has a mirror image)
+                groups = [(mask & ~mirrored[index], False)]
+                pair = mask & mirrored[index]
+                if axis == 0:
+                    if plane > 0:
+                        groups.append((pair, True))
+                else:
+                    pair[:-low[0]] = False  # u is x: only the upper half
+                    groups.append((pair, True))
+                for cells, twin in groups:
+                    for first, second in _rectangles(cells, shortest):
                         a = [first[0] + int(low[u]), second[0] + int(low[v])]
                         b = [first[1] + int(low[u]), second[1] + int(low[v])]
-                        mirrored = symmetric and axis == 0
-                        if half and a[0] == 0:
-                            a[0] = -b[0]  # across the middle: one field
-                        elif half:
-                            mirrored = True
+                        double = twin
+                        if twin and axis != 0 and a[0] == 0:
+                            a[0], double = -b[0], False  # across the middle: one field
                         area = (b[0] - a[0]) * (b[1] - a[1])
-                        if area < least:
-                            continue
                         lower, upper = [0, 0, 0], [0, 0, 0]
                         lower[u], lower[v] = a
                         upper[u], upper[v] = b
-                        ends = sorted((plane, plane + side * thickness[axis]))
-                        lower[axis], upper[axis] = ends
-                        added = [(tuple(lower), tuple(upper), None, colour)]
-                        if mirrored:
+                        lower[axis], upper[axis] = sorted((plane, plane + side * thickness[axis]))
+                        added = [(tuple(lower), tuple(upper), None, int(colour))]
+                        if double:
                             added.append((
-                                (-upper[0], *lower[1:]), (-lower[0], *upper[1:]), None, colour))
-                        fields.append(
-                            (colour not in accents, -area * cell, len(fields), added))
+                                (-upper[0], *lower[1:]), (-lower[0], *upper[1:]), None,
+                                int(colour)))
+                        under = np.bincount(
+                            owners[axis][index][first[0]:first[1], second[0]:second[1]].ravel(),
+                            minlength=1).argmax()
+                        rank = area * cell * apart[colour, under] * (_ACCENT_RANK if accent else 1)
+                        fields.append((-float(rank), len(fields), added))
 
     result = []
+    lows, highs = np.empty((limit, 3)), np.empty((limit, 3))
     for *_, added in sorted(fields):
-        if len(result) + len(added) <= limit:
-            result += added
+        count = len(result)
+        if count + len(added) > limit:
+            continue
+        if any((np.minimum(highs[:count], piece[1]) - np.maximum(lows[:count], piece[0])
+                > 1e-9).all(1).any() for piece in added):
+            continue
+        for number, piece in enumerate(added, count):
+            lows[number], highs[number] = piece[:2]
+        result += added
     return result
 
 
-def _colours(views, colours: int, accents, exposed, low, axis: int, side: int) -> np.ndarray:
-    """Colour of every exposed face cell from the samples that face this way, -1 unseen.
+def _mirrored(votes, axis: int, side: int) -> np.ndarray:
+    """The votes of the faces that are the mirror images in x of these, at the places of these."""
+    return votes[0, -side][:, ::-1] if axis == 0 else votes[axis, side][:, :, ::-1]
 
-    Arrays have the face axis first.
-    """
+
+def _labels(votes: np.ndarray, faces: np.ndarray) -> np.ndarray:
+    """The colour with the most votes of every face cell, -1 unseen."""
+    found = votes[:, faces]  # few of all cells: much faster
+    label = np.full(faces.shape, -1)
+    label[faces] = np.where(found.sum(0) > _SEEN, found.argmax(0), -1)
+    return label
+
+
+def _votes(views, colours: int, accents, exposed, low, axis: int, side: int) -> np.ndarray:
+    """Votes (colour, face axis, u, v) of the samples that face this way for the exposed face
+    cells."""
     u, v = (k for k in range(3) if k != axis)
-    result = np.full(exposed.shape, -1)
+    result = np.zeros((colours, *exposed.shape), np.float32)
+    done = np.zeros(exposed.shape, bool)
     for points, normals, labels in views:
         facing = normals[:, axis] * side > 0.55
         at = points[facing] - low
@@ -142,37 +192,39 @@ def _colours(views, colours: int, accents, exposed, low, axis: int, side: int) -
             found = (behind < 0) & exposed[index, cells[0], cells[1]]
             behind[found] = index[found]
         hit = behind >= 0
-        votes = np.zeros((colours, *exposed.shape), np.float32)
-        np.add.at(votes, (kind[hit], behind[hit], cells[0][hit], cells[1][hit]), 1)
-        for k in range(colours):
-            votes[k] = ndimage.gaussian_filter(votes[k], (0, 0.8, 0.8))
-        seen = votes.sum(0) > _SEEN
+        counts = np.bincount(
+            np.ravel_multi_index(
+                (kind[hit], behind[hit], cells[0][hit], cells[1][hit]), result.shape),
+            minlength=result.size).astype(np.float32).reshape(result.shape)
+        for k in np.flatnonzero(counts.any((1, 2, 3))):
+            counts[k] = ndimage.gaussian_filter(counts[k], (0, _BLUR, _BLUR))
         for k in accents:
-            votes[k] *= _ACCENT_WEIGHT
-        result = np.where((result < 0) & seen, votes.argmax(0), result)
+            counts[k] *= _ACCENT_WEIGHT
+        counts = np.where(done, 0, counts)
+        done |= counts.sum(0) > _SEEN
+        result += counts
     return result
 
 
-def _rectangles(mask: np.ndarray, least: float):
-    """Largest rectangles first, as ((u0, u1), (v0, v1)), one cell apart from each other."""
-    mask = mask.copy()
-    while True:
-        rows, columns = np.flatnonzero(mask.any(1)), np.flatnonzero(mask.any(0))
-        if not len(rows):
-            return
-        u0, v0 = int(rows[0]), int(columns[0])
-        area, first, second = _largest(mask[u0:rows[-1] + 1, v0:columns[-1] + 1])
-        if area < max(least, _MIN_SIDE ** 2):
-            return
-        first = (first[0] + u0, first[1] + u0)
-        second = (second[0] + v0, second[1] + v0)
-        mask[max(first[0] - 1, 0):first[1] + 1, max(second[0] - 1, 0):second[1] + 1] = False
-        yield first, second
+def _rectangles(mask: np.ndarray, side: int):
+    """Rectangles ((u0, u1), (v0, v1)) of set cells with sides of at least side, without
+    overlap, largest first within every connected region."""
+    parts, _ = ndimage.label(mask)
+    for number, box in enumerate(ndimage.find_objects(parts), 1):
+        left = parts[box] == number
+        while left.any():
+            area, first, second = _largest(left, side)
+            if not area:
+                break
+            left[first[0]:first[1], second[0]:second[1]] = False
+            yield (
+                (first[0] + box[0].start, first[1] + box[0].start),
+                (second[0] + box[1].start, second[1] + box[1].start))
 
 
-def _largest(mask: np.ndarray) -> tuple:
+def _largest(mask: np.ndarray, side: int) -> tuple:
     """(area, (u0, u1), (v0, v1)) of the largest rectangle of set cells with sides of at
-    least _MIN_SIDE."""
+    least side."""
     best = 0, (0, 0), (0, 0)
     heights = [0] * mask.shape[1]
     for u, row in enumerate(mask.tolist()):
@@ -183,7 +235,7 @@ def _largest(mask: np.ndarray) -> tuple:
             while stack and stack[-1][1] >= height:
                 start, tall = stack.pop()
                 width = column - start
-                if tall * width > best[0] and min(tall, width) >= _MIN_SIDE:
+                if tall * width > best[0] and min(tall, width) >= side:
                     best = tall * width, (u + 1 - tall, u + 1), (start, column)
             if height:
                 stack.append((start, height))

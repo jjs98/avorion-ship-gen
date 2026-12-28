@@ -200,7 +200,7 @@ def test_fields_fill_a_nearly_full_ship_only_up_to_the_limit(monkeypatch):
         p, (1.2, 0.5, -3), (-1.2, 0.5, -1), (1.2, 0.5, 1), (-1.2, 0.5, 3), size=0.4))
     bare = len(build_ship(mesh, None, HullOptions(resolution=96, symmetry="off")).ship.blocks)
     monkeypatch.setattr(hull, "MAX_BLOCKS", bare + 2)
-    monkeypatch.setattr(plates, "_FIELDS", 1.0)  # ask for far more fields than fit
+    monkeypatch.setattr(plates, "_FIELD_BASE", 1000)  # ask for far more fields than fit
     ship = build(mesh, image, resolution=96, detail=MAX_BLOCKS).ship
     assert len(ship.blocks) <= bare + 2 and fields(ship)
 

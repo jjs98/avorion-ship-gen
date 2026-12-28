@@ -1,0 +1,163 @@
+"""The setting "paint": colour fields on the plates, more tones, stable block counts."""
+
+from dataclasses import replace
+
+import numpy as np
+import pytest
+import trimesh
+from scipy.spatial import ConvexHull
+
+from avogen.app import jobs
+from avogen.blockshapes import block_vertices
+from avogen.build import colors as coloring
+from avogen.build.camera import Camera
+from avogen.build.hull import MAX_COLORS, HullOptions, build_ship, check_ship
+from test_colors import GREY as PAINT_GREY, RED as PAINT_RED, render
+from test_fields import DARK, GREY, RED, box, build, fields, spots, surface
+
+YELLOW = (200, 170, 40)
+
+
+def disc(points, x, z, radius):
+    return np.hypot(points[:, 0] - x, points[:, 2] - z) < radius
+
+
+def colours_from_above(ship, points):
+    """The colour of the highest block at every (x, z), "" where there is none."""
+    where = np.array(points)
+    height, found = np.full(len(where), -np.inf), np.full(len(where), "", dtype=object)
+    for block in ship.blocks:
+        planes = ConvexHull(np.array(block_vertices(block))).equations
+        low, high = np.full(len(where), block.lower[1]), np.full(len(where), block.upper[1])
+        for x, y, z, offset in planes:
+            rest = where @ (x, z) + offset
+            if abs(y) < 1e-9:
+                high = np.where(rest > 1e-6, -np.inf, high)
+            elif y > 0:
+                high = np.minimum(high, -rest / y)
+            else:
+                low = np.maximum(low, -rest / y)
+        here = (high > low + 1e-6) & (high > height)
+        height[here], found[here] = high[here], block.color
+    return found.tolist()
+
+
+def checkered(mesh):
+    return surface(mesh, lambda p, n: (
+        (np.floor(np.abs(p[:, 0]) * 2.5) % 2 == 0) & (np.floor(p[:, 2] * 2.5) % 2 == 0)).astype(int))
+
+
+@pytest.fixture(scope="module")
+def modes():
+    mesh = box((6, 1, 12))
+    image = checkered(mesh)
+    return {
+        paint: build(mesh, image, detail=300, symmetry="on", paint=paint).ship
+        for paint in ("off", "normal", "fine")}
+
+
+def test_paint_adds_fields_on_top_of_the_same_hull(modes):
+    off, normal, fine = (modes[k] for k in ("off", "normal", "fine"))
+    assert not fields(off)
+    assert 0 < len(fields(normal)) <= round(0.4 * max(len(off.blocks), 60))
+    assert len(fields(normal)) < len(fields(fine)) <= max(len(off.blocks), 60)
+
+    def hull(ship):
+        thin = {id(b) for b in fields(ship)}
+        return sorted((b.lower, b.upper, b.color) for b in ship.blocks if id(b) not in thin)
+
+    assert hull(off) == hull(normal) == hull(fine)
+
+
+def test_normal_is_the_default():
+    assert HullOptions().paint == "normal" and jobs.BuildOptions().paint == "normal"
+    with pytest.raises(ValueError):
+        jobs.BuildOptions(paint="much")
+
+
+def test_each_side_of_a_symmetric_ship_follows_its_images():
+    mesh = box((4, 1, 10))
+    image = surface(mesh, lambda p, n: spots(p, (1.2, 0.5, 2), size=0.4))
+    ship = build(mesh, image, symmetry="on").ship
+    [field] = fields(ship)
+    assert field.lower[0] > 0
+
+
+def test_fields_reach_the_edge_of_a_face():
+    mesh = box((4, 1, 10))
+    image = surface(mesh, lambda p, n: ((n[:, 1] > 0.5) & (p[:, 0] > 1.2)).astype(int))
+    ship = build(mesh, image).ship
+    found = fields(ship)
+    edge = max(b.upper[0] for b in ship.blocks if b not in found)
+    assert found and max(b.upper[0] for b in found) == pytest.approx(edge)
+
+
+def test_a_round_mark_keeps_its_shape():
+    mesh = box((6, 1, 10))
+    image = surface(mesh, lambda p, n: ((n[:, 1] > 0.5) & disc(p, 0.5, 1, 1.2)).astype(int))
+    ship = build(mesh, image, paint="fine").ship
+
+    points = [(x, z) for x in np.linspace(-6, 6, 49) for z in np.linspace(-4, 10, 57)]
+    # 3 ship units per mesh unit
+    inside = [np.hypot(x - 1.5, z - 3) < 3.6 for x, z in points]
+    dark = [c == "ff3c3c3c" for c in colours_from_above(ship, points)]
+    assert np.mean(np.equal(dark, inside)) > 0.95
+
+
+def test_a_ship_may_have_eight_colours():
+    assert MAX_COLORS == 8
+
+
+def test_grey_steps_become_tones_for_the_fields(monkeypatch):
+    shades = (190, 140, 105, 40)
+    mesh = trimesh.util.concatenate([box((3, 1, 2), (0, 0, 2 * k)) for k in range(4)])
+    colours = np.concatenate([np.tile((v, v, v), (12, 1)) for v in shades])
+    camera = Camera(30.0, 45.0, 0.0, 0.98)
+    monkeypatch.setattr(coloring, "find_camera", lambda *_: camera)
+    picture = render(mesh, colours, camera.yaw, camera.pitch, 0.0, size=(900, 700), shading=False)
+    image = coloring.analyse_image(mesh, picture)
+    colours_of = [*image.palette, *image.tones]
+    found = sorted({colours_of[k][0] for k in np.unique(image.detail)})
+    assert len(found) == 4
+    assert np.abs(np.array(found) - sorted(shades)).max() < 20
+    assert len(colours_of) <= MAX_COLORS
+
+
+def test_a_tiny_change_of_the_camera_changes_little(monkeypatch):
+    mesh = trimesh.util.concatenate([box((3, 1, 8)), box((1.5, 0.5, 2), (0, 0.75, -1))])
+    top = np.array([0, 1.0, 0])
+    colours = np.tile(PAINT_GREY, (len(mesh.faces), 1))
+    marks = [(box((1.2, 0.01, 2.4), (0.7, 0.5, 2)), PAINT_RED),
+             (box((3.02, 1.02, 1.5), (0, 0, -3.3)), (60, 60, 65))]
+    joined = trimesh.util.concatenate([mesh, *(m for m, _ in marks)])
+    colours = np.concatenate([colours, *(np.tile(c, (len(m.faces), 1)) for m, c in marks)])
+    picture = render(joined, colours, 35, 40, 0.0, size=(900, 700))
+    ships = []
+    for yaw in (35.0, 35.5):
+        monkeypatch.setattr(coloring, "find_camera", lambda *_: Camera(yaw, 40.0, 0.0, 0.98))
+        result = build_ship(joined, picture, HullOptions(resolution=128, detail=300))
+        assert check_ship(result.ship) == []
+        ships.append(result.ship)
+
+    first, second = ships
+    assert len(second.blocks) == pytest.approx(len(first.blocks), rel=0.05)
+    points = [(x, z) for x in np.linspace(-5, 5, 23) for z in np.linspace(-14, 14, 61)]
+    assert np.mean(np.equal(
+        colours_from_above(first, points), colours_from_above(second, points))) > 0.95
+
+
+def test_the_command_takes_the_paint(monkeypatch, tmp_path):
+    seen = {}
+    monkeypatch.setattr(jobs, "run_ship", lambda store, images, out, lay, paint: seen.update(
+        lay=lay, paint=paint, images=len(images)))
+    image = tmp_path / "a.png"
+    image.write_bytes(b"x")
+    for word, paint in (("aus", "off"), ("normal", "normal"), ("fein", "fine")):
+        jobs.main(["--farben", word, str(image)])
+        assert seen == dict(lay="auto", paint=paint, images=1)
+    jobs.main([str(image), "--lage", "ki", "--farben", "fein"])
+    assert seen == dict(lay="upright", paint="fine", images=1)
+    jobs.main([str(image)])
+    assert seen["paint"] == "normal"
+    with pytest.raises(SystemExit):
+        jobs.main(["--farben", "bunt", str(image)])

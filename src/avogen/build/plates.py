@@ -34,15 +34,21 @@ _PITCH, _MIN_PITCH = 0.0075, 0.0055  # lattice unit
 _EPS, _MIN_EPS = 0.007, 0.0065
 _LEDGE = 0.011  # smaller differences to the plate below are dropped
 _HOLE = 0.018  # square of this side: smaller holes and parts of a plate are dropped
-_PATCH = 0.16  # square of this side: smaller colour patches are dropped (glowing: a quarter)
+# square of this side: smaller colour patches are dropped (glowing: a quarter); the fields show
+# them, and borders between plates of two colours cost many blocks
+_PATCH = 0.2
 # cost of one more plate, as a share of its area times one lattice layer
 _PLATE_COST = 0.2
 # share of a plate's thickness below which a pixel is clearly outside
 _UNDECIDED = 0.15
 # the search ends when the block count is this close to the wanted one
 _CLOSE = 0.15
-# colour fields: thickness as a share of the length, and their share of the wanted blocks
-_FIELD, _FIELDS = 0.0051, 0.08
+# colour fields: thickness as a share of the length, and their number by setting as a share of
+# the blocks of the hull
+_FIELD = 0.0051
+_FIELDS = {"off": 0.0, "normal": 0.4, "fine": 1.0}
+# a hull of few blocks counts as this many for its fields
+_FIELD_BASE = 60
 # colour patches that add more than this are made coarser
 _TOO_MANY = 1.2
 # share of the volume below which a part far from the rest is dropped
@@ -73,17 +79,12 @@ def build(mesh, image_rgba: Image.Image | None, options, analysis=None):
     model = _Model(mesh, options)
     image = None
     if image_rgba is not None:
-        image = analysis or coloring.analyse_image(mesh, image_rgba, hull.MAX_COLORS)
+        image = analysis or coloring.analyse_image(mesh, image_rgba)
         model.paint(image)
     wanted = min(max(options.detail, 1), round(hull.MAX_BLOCKS * 0.95))
     axes = list(AXES.values()) if options.layers == "auto" else [AXES[options.layers]]
 
     notes = list(image.notes) if image else []
-    # colour fields are blocks too: the hull leaves room for them
-    fields = 0
-    if image and len(image.palette) > 1:
-        fields = round(_FIELDS * wanted)
-        total, wanted = wanted, wanted - fields // 2
     # the plate axis is chosen by the shape alone; colours then only split the plates.
     # To save time, the axes are compared with at most _COMPARE blocks.
     compare = min(wanted, _COMPARE) if len(axes) > 1 else wanted
@@ -94,26 +95,23 @@ def build(mesh, image_rgba: Image.Image | None, options, analysis=None):
     best = next((r for r in shapes if r.score >= top - _AXIS_TIE), None)
     for axis in [a for a in model._stacks if best is None or a != best.axis]:
         del model._stacks[axis]  # large, and only the chosen axis is built on
-    if best is not None:
-        coloured = None
-        uncoloured = False
-        if image and len(image.palette) > 1:
-            coloured, plain = _coloured(model, best, compare, wanted)
-            if coloured is None:
-                uncoloured = True
-                best = plain or best
-        elif compare != wanted:
-            best = model.fit(best.axis, wanted, 0) or best
-        best = coloured or best
+    if best is not None and compare != wanted:
+        best = model.fit(best.axis, wanted, 0) or best
     if best is None:
         raise hull.BuildError(
             f"Die Form braucht mehr als {hull.MAX_BLOCKS} Blöcke oder ist zu dünn für Blöcke.")
+    painted = image is not None and len(image.palette) > 1
+    coloured = _coloured(model, best, wanted) if painted else None
+    best = coloured or best
+    uncoloured = painted and coloured is None
     pieces = best.pieces
-    if fields:
-        # the plates of a coloured result show the large areas already
-        patches = best.patches if coloured is not None else 0
-        room = min(fields, int(1.2 * total) - len(pieces), hull.MAX_BLOCKS - len(pieces))
-        added = model.fields(pieces, best.pitch, options.length, room, patches, best.layout)
+    room = min(
+        round(_FIELDS[options.paint] * max(len(pieces), min(wanted, _FIELD_BASE))),
+        hull.MAX_BLOCKS - len(pieces))
+    # tones alone colour a ship of one paint
+    if image is not None and len(image.palette) + len(image.tones) > 1 and room > 0:
+        added = model.fields(
+            pieces, best.pitch, options.length, room, options.paint == "fine", best.layout)
         pieces = pieces + added
         uncoloured = uncoloured and not added
     if uncoloured:
@@ -125,29 +123,23 @@ def build(mesh, image_rgba: Image.Image | None, options, analysis=None):
     return result
 
 
-def _coloured(model, best, compare: int, wanted: int):
-    """(coloured result, None), or (None, the result without colours) if colour borders need
-    too many blocks, even with coarse patches."""
-    plain = best if compare == wanted else None
-    limit = None
-    # the search starts where the shape alone would have about the wanted count
-    start = best.scale * (len(best.pieces) / wanted) ** (1 / _EXPONENT)
-    start = min(max(start, _SCALES[0]), _SCALES[1])
+def _coloured(model, plain, wanted: int):
+    """The plates of the shape with borders between colours, or None if that needs too many
+    blocks even with coarse patches.
+
+    The coarseness stays that of the shape: a search for the block count would jump between
+    ships of another look at the smallest change of a colour.
+    """
+    limit = min(_TOO_MANY * max(wanted, len(plain.pieces)), hull.MAX_BLOCKS)
     for patches in (1, _COARSE):
-        result = model.fit(best.axis, wanted, patches, start)
-        if result is None:
-            continue
-        if patches > 1 and len({piece[3] for piece in result.pieces}) < 2:
-            continue  # nothing but the main colour is left
-        if len(result.pieces) > _TOO_MANY * wanted:
-            # some shapes need more blocks than wanted without any colour
-            if limit is None:
-                plain = plain or model.fit(best.axis, wanted, 0)
-                limit = _TOO_MANY * max(wanted, len(plain.pieces) if plain else 0)
-            if len(result.pieces) > limit:
-                continue
-        return result, None
-    return None, plain or model.fit(best.axis, wanted, 0)
+        pieces, layout = model.pieces(plain.axis, plain.scale, patches)
+        if patches > 1 and len({piece[3] for piece in pieces}) < 2:
+            break  # nothing but the main colour is left
+        if 0 < len(pieces) <= limit:
+            return _Result(
+                plain.axis, pieces, plain.scale, plain.pitch,
+                model.overlap(pieces, plain.pitch), wanted, layout)
+    return None
 
 
 def _count_parts(layout: tuple | None) -> int:
@@ -166,10 +158,9 @@ def _count_parts(layout: tuple | None) -> int:
 
 
 class _Result:
-    def __init__(self, axis, pieces, scale, pitch, iou, wanted, patches, layout):
+    def __init__(self, axis, pieces, scale, pitch, iou, wanted, layout):
         self.layout = layout  # see _Model.pieces
         self.axis, self.pieces, self.pitch, self.iou = axis, pieces, pitch, iou
-        self.patches = patches  # of the colours that split the plates, 0 without any
         self.scale = scale
         count = len(pieces)
         # overlap at equal block counts
@@ -219,7 +210,8 @@ class _Model:
         self.part_samples: dict = {}
         self._part_cells: dict = {}
         self._part_stacks: dict = {}
-        self.samples = self.unseen = None
+        self.samples = self.unseen = self.field_samples = None
+        self.palette: list = []  # paints and tones
         self.accents = ()
         self.fine = False
         self.glowing = ()
@@ -238,7 +230,12 @@ class _Model:
         points = image.points - image.normals * extent * 2 / self.size
         points = (points - self.raster.origin) / self.raster.step
         normals = np.array(image.normals, float)
+        labels = image.labels
+        detail = labels if image.detail is None else image.detail
+        colours = len(image.palette)  # of the plates; the fields may use tones too
+        self.palette = [*image.palette, *image.tones]
         hull_points = np.ones(len(points), bool)
+        folded, turned = points, normals
         if self.symmetric:
             middle = self.start[0]
             sides = []
@@ -251,19 +248,21 @@ class _Model:
                 own = ((points[:, 0] >= middle) == (side > 0)) & near[index]
                 sides.append((side, own))
                 hull_points &= ~own
-            normals[points[:, 0] < middle, 0] *= -1
-            points[:, 0] = middle + np.abs(points[:, 0] - middle)
+            turned = normals.copy()
+            turned[points[:, 0] < middle, 0] *= -1
+            folded = points.copy()
+            folded[:, 0] = middle + np.abs(points[:, 0] - middle)
         elif self.mirrored:
             other = points * (-1, 1, 1) + (self.raster.inside.shape[0], 0, 0)
             self.unseen = other - self.start, normals * (-1, 1, 1)
-        points = points - self.start
+        points, folded = points - self.start, folded - self.start
         if self.parts:
             self.part_samples = {
-                side: (points[own], normals[own], image.labels[own], len(image.palette))
+                side: (folded[own], turned[own], labels[own], colours, detail[own])
                 for side, own in sides}
-        self.samples = (
-            points[hull_points], normals[hull_points], image.labels[hull_points],
-            len(image.palette))
+        self.samples = folded[hull_points], turned[hull_points], labels[hull_points], colours
+        # for the fields every side as it is: they may differ on a symmetric ship
+        self.field_samples = points[hull_points], normals[hull_points], detail[hull_points]
         self.glowing = image.glow
         self.accents = image.accents
 
@@ -350,7 +349,7 @@ class _Model:
             return None
         pieces, scale, pitch, layout = min(runs, key=lambda r: r[:2])[2:]
         return _Result(
-            axis, pieces, scale, pitch, self.overlap(pieces, pitch), wanted, patches, layout)
+            axis, pieces, scale, pitch, self.overlap(pieces, pitch), wanted, layout)
 
     def pitch(self, scale: float) -> int:
         return max(1, math.ceil(self.size * _MIN_PITCH),
@@ -536,7 +535,7 @@ class _Model:
         whole, so that they stay calm however the plates cut through them."""
         key = pitch, patches, side
         if key not in self._paints:
-            points, _, labels, colours = self.part_samples[side] if side else self.samples
+            points, _, labels, colours = (self.part_samples[side] if side else self.samples)[:4]
             counts, sizes = self.lattice(pitch)
             # accents only become fields on top
             labels = np.where(np.isin(labels, self.accents), 0, labels)
@@ -569,8 +568,8 @@ class _Model:
                 for k in range(colours)])
             cells = np.where(surface, near.argmax(0), 0)
 
-            # a part is small, and so are its patches
-            area = (self.size * _PATCH / pitch) ** 2 * patches / (4 if side else 1)
+            # parts as well: their fields show what is smaller
+            area = (self.size * _PATCH / pitch) ** 2 * patches
             for k in range(1, colours):
                 parts, _ = ndimage.label(cells == k, np.ones((3, 3, 3)))
                 members = np.bincount(parts.ravel())
@@ -580,14 +579,14 @@ class _Model:
         return self._paints[key]
 
     def fields(
-        self, pieces: list, pitch: int, length: float, limit: int, patches: float,
+        self, pieces: list, pitch: int, length: float, limit: int, fine: bool,
         layout: tuple | None = None,
     ) -> list:
-        """Colour fields on top of the pieces, see decals.py. patches as for the plates."""
+        """At most limit colour fields on top of the pieces, see decals.py."""
         if not self.samples:
             return []
         if layout is None:
-            return self._fields(pieces, pitch, length, limit, patches, 0, ())
+            return self._fields(pieces, pitch, length, limit, fine, 0, ())
         hull_blocks, sides = layout
         result = []
         # the parts first: they are small, and the hull would use up the room
@@ -596,39 +595,30 @@ class _Model:
             if hosts:
                 others = [p for p in pieces if p not in own] + result
                 result += self._fields(
-                    hosts, pitch, length, limit - len(result), patches, side, others)
+                    hosts, pitch, length, limit - len(result), fine, side, others)
         others = [p for p in pieces if p not in hull_blocks] + result
         result += self._fields(
             [p for p in pieces if p in hull_blocks], pitch, length, limit - len(result),
-            patches, 0, others + _reflect(others))
+            fine, 0, others + _reflect(others))
         return result
 
-    def _fields(self, pieces, pitch, length, limit, patches, side, blockers) -> list:
-        points, normals, labels, colours = self.part_samples[side] if side else self.samples
+    def _fields(self, pieces, pitch, length, limit, fine, side, blockers) -> list:
         sizes = np.array(self.lattice(pitch)[1])
-        views = [(points, normals)]
-        if self.unseen:
-            views.append(self.unseen)
-        kinds = [labels] * len(views)
-        if patches:
-            # what is in a patch that splits the plates (or right at its border) needs no field
-            cells = self.paints(pitch, patches, side)[0]
-            for k in range(1, colours):
-                patch = ndimage.binary_dilation(cells == k, np.ones((5, 5, 5), bool))
-                for n, (positions, _) in enumerate(views):
-                    index = tuple(np.clip(
-                        (positions / sizes).astype(int), 0, np.array(cells.shape) - 1).T)
-                    kinds[n] = np.where((kinds[n] == k) & patch[index], 0, kinds[n])
-        views = [(p / sizes, n, kind) for (p, n), kind in zip(views, kinds)]
+        if side:
+            points, normals, _, _, labels = self.part_samples[side]
+            views = [(points, normals, labels)]
+        else:
+            points, normals, labels = self.field_samples
+            views = [(points, normals, labels)]
+            if self.unseen:
+                views.append((*self.unseen, labels))
+        views = [(p / sizes, n, kind) for p, n, kind in views]
         if side < 0:
             views = [(p * (-1, 1, 1), n * (-1, 1, 1), kind) for p, n, kind in views]
         thickness = np.minimum(_FIELD * length / (self.unit * sizes), 0.9)
-        longest = max(stop - start for start, stop in zip(self.start, self.stop))
-        longest *= 2 if self.symmetric else 1
         return decals.place(
-            pieces, views, colours, self.accents, self.symmetric and not side, tuple(sizes),
-            tuple(thickness.tolist()), max(longest, self.stop[2] - self.start[2]), limit,
-            blockers)
+            pieces, views, self.palette, self.accents, self.symmetric and not side,
+            tuple(sizes), tuple(thickness.tolist()), fine, limit, blockers)
 
     def colors(self, cells, surface, mask, unit, upright: bool):
         """Colour of every pixel of a plate; cells and surface are the plate's lattice layers."""
@@ -788,7 +778,8 @@ class _Model:
             for a in range(3)]
         used = sorted({0} | {p[3] for p in pieces})
         if image:
-            palette = ["ff%02x%02x%02x" % image.palette[k] for k in used]
+            colours = [*image.palette, *image.tones]
+            palette = ["ff%02x%02x%02x" % colours[k] for k in used]
             glowing = {used.index(k) for k in image.glow if k in used}
         else:
             palette, glowing = [hull.DEFAULT_COLOR], set()

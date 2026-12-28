@@ -19,7 +19,9 @@ from avogen.build.camera import Camera
 from avogen.shipfile import Block, Ship
 
 MAX_BLOCKS = 2000
-MAX_COLORS = 5
+MAX_COLORS = coloring.MAX_COLORS  # of a ship
+# paints of the plates and cells; colour fields may add tones
+_PAINTS = 5
 # share of the mirrored volume from which a mesh counts as symmetric
 SYMMETRY_THRESHOLD = 0.8
 # parts below this share of the volume are dropped
@@ -66,6 +68,8 @@ class HullOptions:
     # x of the mirror plane in mesh coordinates as orient.align found it; unseen sides then
     # take the colours of the mirrored place
     mirror: float | None = None
+    # colour fields on the plates: none, some or many (see decals.py)
+    paint: Literal["off", "normal", "fine"] = "normal"
 
 
 @dataclass
@@ -379,7 +383,7 @@ def build_ship(
         ship = cells_to_ship(cells, None, [DEFAULT_COLOR], options)
         return BuildResult(ship, cells.iou, cells.symmetric, [], None, parts=cells.parts)
 
-    image = analysis or coloring.analyse_image(mesh, image_rgba, MAX_COLORS)
+    image = analysis or coloring.analyse_image(mesh, image_rgba, _PAINTS)
     wanted = min(max(options.detail, 1), round(MAX_BLOCKS * 0.95))
     request = wanted
     best = None  # (distance to the wanted count, cells, colour result)

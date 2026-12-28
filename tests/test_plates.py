@@ -179,7 +179,7 @@ def test_a_slanted_colour_border_runs_across_a_plate():
         points, mesh.face_normals[faces], labels, [(200, 200, 200), (200, 0, 0)],
         Camera(0.0, 0.0, 0.0, 1.0), (), ())
     ship = build(mesh, Image.new("RGBA", (8, 8)), analysis, layers="vertical",
-                 resolution=192).ship
+                 resolution=192, paint="off").ship
     assert len({b.color for b in ship.blocks}) == 2 and len(ship.blocks) <= 10
     wedges = [b for b in ship.blocks if shape_of(b.type) == "Edge"]
     assert len({b.color for b in wedges}) == 2
@@ -318,7 +318,10 @@ def test_colours_are_mirrored_on_a_symmetric_ship():
         mesh, [(200, 200, 200), (200, 0, 0)], lambda p: ((p[:, 0] > 0.8) & (p[:, 2] > 0)).astype(int))
     result = build(mesh, Image.new("RGBA", (8, 8)), analysis, symmetry="on", layers="vertical")
     assert len({b.color for b in result.ship.blocks}) == 2
-    assert mirrored_corners(result.ship, 1) == mirrored_corners(result.ship, -1)
+    # the plates: fields follow each side of the images
+    plates_only = build(mesh, Image.new("RGBA", (8, 8)), analysis, symmetry="on",
+                        layers="vertical", paint="off").ship
+    assert mirrored_corners(plates_only, 1) == mirrored_corners(plates_only, -1)
 
 
 def test_colours_that_need_too_many_blocks_give_one_colour_and_a_note():

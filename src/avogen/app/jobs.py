@@ -84,6 +84,8 @@ class BuildOptions(BaseModel):
     # "auto": a standing shape of a lying ship is laid down (not with align "off"); "flat":
     # laid down in any case; "upright": as the AI made it
     lay: Literal["auto", "flat", "upright"] = "auto"
+    # colour fields on the plates: none, some or many
+    paint: Literal["off", "normal", "fine"] = "normal"
 
 
 @dataclass
@@ -100,6 +102,7 @@ class Job:
     result: BuildResult | None = None
     dropped: bool = False  # deleted by the user: nothing is cached for it any more
     lay: str = "auto"  # of the first build
+    paint: str = "normal"
     # of several images: compared once, and every camera of a pose searched once, by
     # (shape, laid flat, turned over)
     choice: "views.Choice | None" = None
@@ -119,7 +122,7 @@ class _Cache:
     notes: list[str]  # of the shapes and the alignment
     image: Image.Image  # the first one
     analysis: "coloring.ImageColors | None"  # of several images, else that of the result
-    options: tuple  # (detail, symmetry, glow, style, layers) of the result
+    options: tuple  # (detail, symmetry, glow, style, layers, paint) of the result
     result: BuildResult  # unflipped, at the default length
 
 
@@ -272,7 +275,9 @@ class JobStore:
                 raise JobError(409, "Für diesen Auftrag gibt es noch kein Schiff.")
             return job.result
 
-    def create(self, data: bytes | Sequence[bytes], lay: str = "auto") -> str:
+    def create(
+        self, data: bytes | Sequence[bytes], lay: str = "auto", paint: str = "normal"
+    ) -> str:
         """Check the image, or the images of one ship, and start a job."""
         uploads = [data] if isinstance(data, (bytes, bytearray)) else list(data)
         check_count(len(uploads))
@@ -296,7 +301,7 @@ class JobStore:
                 _log.exception("Sperrdatei %s", self.lock_file)
                 raise JobError(500, "Der Auftrag konnte nicht starten.") from error
             job_id = secrets.token_hex(8)
-            job = self._jobs[job_id] = Job(job_id, self.folder / job_id, lay=lay)
+            job = self._jobs[job_id] = Job(job_id, self.folder / job_id, lay=lay, paint=paint)
         try:
             pictures = []
             for n, upload in enumerate(uploads, 1):
@@ -414,14 +419,15 @@ class JobStore:
             analysis = cache.analysis
         # the plate axis means nothing to the cells
         layers = options.layers if options.style == "plates" else "auto"
-        key = (options.detail, options.symmetry, options.glow, options.style, layers)
+        paint = options.paint if options.style == "plates" else "normal"
+        key = (options.detail, options.symmetry, options.glow, options.style, layers, paint)
         if cache and cache.options == key:
             result = cache.result
         else:
             result = build_ship(mesh, image, HullOptions(
                 detail=options.detail, symmetry=options.symmetry, glow=options.glow,
                 style=options.style, layers=layers, mirror=mirror,
-                resolution=self.resolution),
+                resolution=self.resolution, paint=paint),
                 analysis or (cache.result.analysis if cache else None))
             result = replace(result, notes=result.notes + notes, shape=chosen, shapes=shapes,
                 best=best, images=max(images, 1))
@@ -609,7 +615,7 @@ class JobStore:
                 if job.cancel:
                     return
                 self._forget_older(job)
-                result = self._build(job, BuildOptions(lay=job.lay))
+                result = self._build(job, BuildOptions(lay=job.lay, paint=job.paint))
             with self._lock:
                 if not job.cancel:
                     job.result, job.state, job.step = result, "done", "Fertig"
@@ -806,13 +812,14 @@ _windows = _Windows() if os.name == "nt" else None
 
 
 def run_ship(
-    store: JobStore, images: Path | Sequence[Path], ships_dir: Path, lay: str = "auto"
+    store: JobStore, images: Path | Sequence[Path], ships_dir: Path, lay: str = "auto",
+    paint: str = "normal",
 ) -> None:
     """Turn the images of one ship into <ships_dir>/<name of the first image>.xml."""
     images = [images] if isinstance(images, Path) else list(images)
     check_count(len(images))
     started = time.monotonic()
-    job_id = store.create([image.read_bytes() for image in images], lay)
+    job_id = store.create([image.read_bytes() for image in images], lay, paint)
     step = None
     while (status := store.status(job_id))["state"] == "running":
         if status["step"] != step:
@@ -834,21 +841,29 @@ def run_ship(
 
 def main(argv: list[str]) -> None:
     usage = (
-        "Aufruf: mise run ship -- [--lage auto|liegend|ki] <Bild> "
+        "Aufruf: mise run ship -- [--lage auto|liegend|ki] [--farben aus|normal|fein] <Bild> "
         f"[weitere Bilder desselben Schiffs, höchstens {MAX_IMAGES}]")
-    argv, lay = list(argv), "auto"
-    if "--lage" in argv:
-        at = argv.index("--lage")
-        lay = {"auto": "auto", "liegend": "flat", "ki": "upright"}.get("".join(argv[at + 1:at + 2]))
+    argv = list(argv)
+
+    def option(name: str, words: dict) -> str | None:
+        """The value of "name word", the first word without it, None for an unknown one."""
+        if name not in argv:
+            return next(iter(words.values()))
+        at = argv.index(name)
+        value = words.get("".join(argv[at + 1:at + 2]))
         del argv[at:at + 2]
-    if lay is None or not 1 <= len(argv) <= MAX_IMAGES:
+        return value
+
+    lay = option("--lage", {"auto": "auto", "liegend": "flat", "ki": "upright"})
+    paint = option("--farben", {"normal": "normal", "aus": "off", "fein": "fine"})
+    if lay is None or paint is None or not 1 <= len(argv) <= MAX_IMAGES:
         sys.exit(usage)
     for name in argv:
         if not Path(name).is_file():
             sys.exit(f"Die Bilddatei „{name}“ wurde nicht gefunden.")
     store = JobStore()
     try:
-        run_ship(store, [Path(name) for name in argv], SHIPS_DIR, lay)
+        run_ship(store, [Path(name) for name in argv], SHIPS_DIR, lay, paint)
     except (JobError, ExportError, OSError) as error:
         sys.exit(str(error))
     except KeyboardInterrupt:

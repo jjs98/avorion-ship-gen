@@ -669,7 +669,7 @@ def test_style_and_plate_axis_build_again(make):
     plates = post({})
     for body in ({"style": "cells"}, {"layers": "lengthwise"}):
         assert post(body) != plates
-        assert api.store._cache.options[3:] == (body.get("style", "plates"),
+        assert api.store._cache.options[3:5] == (body.get("style", "plates"),
                                                 body.get("layers", "auto"))
     assert api.post(f"/api/jobs/{job}/build", json={"style": "smooth"}).status_code == 422
 
@@ -995,7 +995,7 @@ def test_a_new_job_drops_what_older_jobs_have_computed(make, two_shapes):
 def test_the_command_line_takes_the_lay(tmp_path, monkeypatch, word, lay):
     (tmp_path / "a.png").write_bytes(b"x")
     seen = []
-    monkeypatch.setattr(jobs, "run_ship", lambda store, images, ships, lay="auto":
+    monkeypatch.setattr(jobs, "run_ship", lambda store, images, ships, lay="auto", paint="normal":
                         seen.append((images, lay)))
     jobs.main(["--lage", word, str(tmp_path / "a.png")])
     assert seen == [([tmp_path / "a.png"], lay)]

@@ -258,8 +258,8 @@ def chain(count, color=lambda i: WHITE):
 
 
 def test_check_ship_limits_colours_and_blocks():
-    assert check_ship(chain(5, lambda i: f"ff00000{i}")) == []
-    assert any("Farben" in e for e in check_ship(chain(6, lambda i: f"ff00000{i}")))
+    assert check_ship(chain(8, lambda i: f"ff00000{i}")) == []
+    assert any("Farben" in e for e in check_ship(chain(9, lambda i: f"ff00000{i}")))
     assert any("Zu viele" in e for e in check_ship(chain(MAX_BLOCKS + 1)))
 
 

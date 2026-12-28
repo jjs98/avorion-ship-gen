@@ -28,6 +28,8 @@ _SPECK = 0.005
 # colours on less than this share of the surface are dropped
 _MIN_AREA_SHARE = 0.003
 _SAMPLES = 60_000
+# fewer samples in a patch of the image say nothing about its paint
+_PATCH_SAMPLES = 10 * _SAMPLES // 60_000
 # points of the depth buffer that decides which samples the camera sees
 _DEPTH_SAMPLES = 300_000
 # log brightness that a sample may differ from the light model before it is doubted
@@ -50,9 +52,17 @@ _LAB_WEIGHT = np.array([0.35, 1.0, 1.0])
 _GAIN = (0.5, 2.0)
 # rarer colours are taken for outliers, such as pixels of a neighbouring face at an edge
 _MIN_COLOUR_SHARE = 0.015
+# colour fields may use further tones of the paints: at most this many colours in all, tones this
+# far apart (CIELAB) on this share of the surface
+MAX_COLORS = 8
+_TONE_APART, _TONE_SHARE = 11.0, 0.015
+_TONE_WEIGHT = np.array([1.0, 1.0, 1.0])
+# for the fields, a sample this colourful (CIELAB) with about the hue of an accent belongs to it:
+# the paint of small marks is mixed with its surroundings
+_FIELD_CHROMA = 16.0
 _FALLBACK_RGB = (184, 168, 156)  # as hull.DEFAULT_COLOR
-# the main colour is this percentile of its samples, so that it is not darker than in the image
-_BRIGHTNESS = 65
+# the main colour is this percentile of its samples
+_BRIGHTNESS = 50
 # accents: hues at least this far (CIELAB a, b) from every base colour, within this many degrees
 # of each other, on this share of the seen surface; their colour is that of the most colourful
 # pixels of the image
@@ -108,6 +118,9 @@ class ImageColors:
     notes: tuple[str, ...]
     glow: tuple[int, ...]
     accents: tuple[int, ...] = ()  # palette indices of rare colours that are kept however small
+    # for the colour fields: an index per point into palette + tones
+    detail: np.ndarray | None = None
+    tones: tuple[tuple[int, int, int], ...] = ()  # further steps of the paints
 
 
 def color_cells(
@@ -273,7 +286,66 @@ def _from_samples(
     labels, palette, accents = _accents(soft, lit, labels, palette, pixels, max_colors)
     labels, palette, accents = _distinct(labels, palette, accents)
     glow = _glowing(labels, palette)
-    return ImageColors(points, normals, labels, palette, camera, notes, glow, accents)
+    detail, tones = _tones(lit, labels, palette, accents)
+    return ImageColors(
+        points, normals, labels, palette, camera, notes, glow, accents, detail, tuple(tones))
+
+
+def _tones(lit: np.ndarray, labels: np.ndarray, palette: list, accents: tuple):
+    """(labels, colours to add): the paints in steps, such as light, middle and dark grey.
+
+    Samples of accents keep their label. The others take the nearest of the paints and of the
+    tones that are far from all of them.
+    """
+    plain = np.flatnonzero(~np.isin(labels, accents))
+    paints = [k for k in range(len(palette)) if k not in accents]
+    if not len(plain) or not paints:
+        return labels, []
+    values = _lab(lit[plain]) * _TONE_WEIGHT
+    centres = _lab(np.array([palette[k] for k in paints], float)) * _TONE_WEIGHT
+
+    def distances(centres):
+        return np.stack([((values - c) ** 2).sum(-1) for c in centres], -1)
+
+    fixed = len(centres)
+    while len(centres) - fixed < MAX_COLORS - len(palette):
+        distance = distances(centres).min(-1)
+        far = distance > _TONE_APART**2
+        if far.mean() < _TONE_SHARE:
+            break
+        # the middle of the far samples of the side that has most of them
+        darker = values[far, 0] < centres[0, 0]
+        side = values[far][darker if darker.mean() >= 0.5 else ~darker]
+        centres = np.r_[centres, np.median(side, 0)[None]]
+        for _ in range(8):
+            nearest = distances(centres).argmin(-1)
+            for k in range(fixed, len(centres)):
+                if (nearest == k).any():
+                    centres[k] = np.median(values[nearest == k], 0)
+    nearest = distances(centres).argmin(-1)
+    tones, numbers = [], list(paints)
+    for k in range(fixed, len(centres)):
+        members = nearest == k
+        apart = np.linalg.norm(centres[k] - centres[:k], axis=1).min()
+        if members.mean() >= _TONE_SHARE and apart >= _TONE_APART / 2:
+            numbers.append(len(palette) + len(tones))
+            tones.append(tuple(int(v) for v in np.round(np.median(lit[plain[members]], axis=0))))
+        else:
+            numbers.append(-1)
+    if -1 in numbers:
+        kept = [n for n, number in enumerate(numbers) if number >= 0]
+        nearest = np.array(kept)[distances(centres[kept]).argmin(-1)]
+    detail = labels.copy()
+    detail[plain] = np.array(numbers)[nearest]
+    if accents:
+        lab = _lab(lit[plain])
+        marks = _lab(np.array([palette[k] for k in accents], float))
+        hue = np.degrees(np.arctan2(lab[:, 2], lab[:, 1]))
+        away = np.abs((hue[:, None] - np.degrees(np.arctan2(marks[:, 2], marks[:, 1])) + 180)
+                      % 360 - 180)
+        mark = (np.hypot(lab[:, 1], lab[:, 2]) > _FIELD_CHROMA) & (away.min(1) <= _ACCENT_HUE)
+        detail[plain[mark]] = np.array(accents)[away[mark].argmin(1)]
+    return detail, tones
 
 
 def ship_mask(image_rgba: Image.Image) -> np.ndarray | None:
@@ -523,7 +595,7 @@ def _join_patches(raw, rgb, patch, labels, directions):
     # pixel colour of every patch, joined towards the more frequent colours
     order = np.argsort(patch, kind="stable")
     ids, starts = np.unique(patch[order], return_index=True)
-    groups = [g for i, g in zip(ids, np.split(order, starts[1:])) if i and len(g) >= 10]
+    groups = [g for i, g in zip(ids, np.split(order, starts[1:])) if i and len(g) >= _PATCH_SAMPLES]
     if groups:
         shade = np.array([np.median(raw[g], axis=0) for g in groups])
         colour = np.array([np.bincount(labels[g]).argmax() for g in groups])
