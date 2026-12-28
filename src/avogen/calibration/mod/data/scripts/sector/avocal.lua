@@ -34,7 +34,7 @@ local function create()
             ship.invincible = true
             -- without a crew the ship only reaches a fraction of its speed
             ship.crew = ship.idealCrew
-            list[#list + 1] = {id = entry.id, entity = ship, details = entry.details, drained = entry.drained}
+            list[#list + 1] = {id = entry.id, entity = ship, details = entry.details, drained = entry.drained, inspect = entry.inspect}
         end)
     end
     for _, entry in ipairs(input.ships or {}) do add(ships, entry) end
@@ -201,7 +201,117 @@ local function readDrained()
     end
 end
 
+-- A ship marked "inspect" reports the blocks the game made of its plan, then flies for a while
+-- and reports what is left of it.
+local chunk = 100
 local waiting = false
+
+local function colour(value)
+    local function byte(part) return math.floor(part * 255 + 0.5) end
+    return string.format("%02x%02x%02x%02x", byte(value.a), byte(value.r), byte(value.g), byte(value.b))
+end
+
+-- the code 0..5 of a direction: -x, +x, -y, +y, -z, +z
+local function code(direction)
+    for axis, value in ipairs({direction.x, direction.y, direction.z}) do
+        if value > 0.5 then return axis * 2 - 1 end
+        if value < -0.5 then return axis * 2 - 2 end
+    end
+end
+
+local function blockRow(plan, index)
+    local block = plan:getBlock(index)
+    local box, orientation = block.box, block.orientation
+    local readable, secondary = pcall(function() return colour(block.secondaryColor) end)
+    local parent = block.parent
+    if parent == nil or parent < 0 or parent > 2000000000 then parent = -1 end
+    return {index, parent, block.blockIndex, block.material.value, colour(block.color),
+            readable and secondary or "", box.lower.x, box.lower.y, box.lower.z,
+            box.upper.x, box.upper.y, box.upper.z, code(orientation.look), code(orientation.up)}
+end
+
+local function triple(v) return {v.x, v.y, v.z} end
+
+local function frame(m) return {right = triple(m.right), up = triple(m.up), look = triple(m.look)} end
+
+local function inspect()
+    local first = true
+    for _, ship in ipairs(ships) do
+        if ship.inspect then
+            records.try(ship.id, function()
+                local e = ship.entity
+                if first then
+                    first = false
+                    records.emit("frames", {
+                        identity = frame(Matrix()),
+                        entity = {right = triple(e.right), up = triple(e.up), look = triple(e.look)},
+                        look_up = frame(MatrixLookUp(vec3(0, 0, 1), vec3(0, 1, 0))),
+                    })
+                end
+                local plan = Plan(e.id):get()
+                local rows = {}
+                for _, index in ipairs({plan:getBlockIndices()}) do
+                    rows[#rows + 1] = blockRow(plan, index)
+                    if #rows == chunk then
+                        records.emit("blocks", {id = ship.id, blocks = rows})
+                        rows = {}
+                    end
+                end
+                if #rows > 0 then records.emit("blocks", {id = ship.id, blocks = rows}) end
+
+                -- reassignParents builds the tree anew from the blocks that touch
+                local copy = Plan(e.id):get()
+                local before = copy.numBlocks
+                copy:reassignParents(ship.id)
+                local orphans, changed = 0, 0
+                for _, index in ipairs({copy:getBlockIndices()}) do
+                    if index ~= copy.rootIndex then
+                        local block, old = copy:getBlock(index), plan:getBlock(index)
+                        local parent = block.parent
+                        if parent == nil or not copy:exists(parent) then
+                            orphans = orphans + 1
+                        elseif parent ~= old.parent then
+                            changed = changed + 1
+                        end
+                    end
+                end
+                records.emit("reassigned", {id = ship.id, before = before, after = copy.numBlocks,
+                                            orphans = orphans, changed = changed})
+
+                -- start positions in the coordinates of the plan, the ship may be turned
+                local starts = {}
+                local inverse = e.position:getInverse()
+                for _ = 1, 12 do
+                    local readable, position = pcall(function()
+                        return inverse:transformCoord(Hangar(e.id):getRandomStartPosition().translation)
+                    end)
+                    if readable then starts[#starts + 1] = triple(position) end
+                end
+                local readable, count = pcall(function() return TorpedoLauncher(e.id).numShafts end)
+                local fields = {id = ship.id, hangar_starts = starts, num_shafts = readable and count or nil}
+                records.emit("ship", fields)
+
+                ShipAI(e.id):setFly(e.translationf + vec3(0, 0, 100000), 0)
+                waiting = true
+            end)
+        end
+    end
+end
+
+local function readFlown()
+    local wreckage = #{Sector():getEntitiesByType(EntityType.Wreckage)}
+    for _, ship in ipairs(ships) do
+        if ship.inspect then
+            records.try(ship.id, function()
+                if not valid(ship.entity) then error("ship was removed before it could be read") end
+                local e = ship.entity
+                records.emit("flown", {id = ship.id, blocks = Plan(e.id).numBlocks, wreckage = wreckage,
+                                       speed = length(Velocity(e.id).velocityf),
+                                       moved = length(e.translationf - ship.start)})
+            end)
+        end
+    end
+end
 
 function AvoCalSector.getUpdateInterval()
     return 0
@@ -216,11 +326,16 @@ function AvoCalSector.update()
         if updates == read then
             measure()
             waiting = drain()
+            for _, ship in ipairs(ships) do
+                if ship.inspect and valid(ship.entity) then ship.start = ship.entity.translationf end
+            end
+            inspect()
             finished = not waiting
         elseif updates > read then
             boost()
             if updates == read + drainedUpdates then
                 readDrained()
+                readFlown()
                 finished = true
             end
         end

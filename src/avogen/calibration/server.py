@@ -30,12 +30,18 @@ class CalibrationError(RuntimeError):
     """The calibration server run failed."""
 
 
+LOOSE = "Error while reassigning parents"
+
+
 def parse_records(log: str) -> list[dict]:
     """Return the JSON records of all log lines containing the marker."""
     records = []
     for line in log.splitlines():
         _, found, payload = line.partition(MARKER)
         if not found:
+            # the game only prints that blocks of a plan hang loose, it raises nothing
+            if LOOSE in line:
+                records.append({"kind": "log", "message": line})
             continue
         try:
             records.append(json.loads(payload))
