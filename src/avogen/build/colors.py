@@ -40,6 +40,7 @@ _FLAT, _LEVEL = 12, 32
 _PATCH_SHARE, _UNIFORM_SHARE = 0.6, 0.75
 # patches whose pixels differ by no more than this have the same shade of the same paint
 _SAME_PIXEL = 2
+_FACE_SHARE = 0.25
 # samples seen by the camera that are needed to take colours from them
 _MIN_VISIBLE = 50
 # colours closer than this (CIELAB, lightness weighted down) are one colour
@@ -55,6 +56,9 @@ _BRIGHTNESS = 65
 # pixels of the image
 _ACCENT_CHROMA, _ACCENT_HUE, _ACCENT_SHARE, _ACCENT_SAMPLES = 12.0, 30.0, 0.001, 8
 _STRONGEST = 90  # percentile
+_ACCENT_SPOT, _ACCENT_SPOT_SHARE = 4, 1e-4  # pixels that hang together
+# accents look pale on a ship: their distance from grey grows by this, at the same brightness
+_ACCENT_BOOST = 1.5
 # a colour glows if it is rare, this bright and saturated, this much more colourful
 # (saturation * value) than the dull colours and this much brighter than the main colour
 _GLOW_VALUE, _GLOW_SATURATION, _GLOW_SHARE = 0.85, 0.5, 0.2
@@ -147,8 +151,11 @@ def analyse_image(mesh, image_rgba: Image.Image, max_colors: int = 5) -> ImageCo
         rgb, lit, patch[visible], _palette(lit, max_colors)[0], _directions(normals))
     palette[0] = tuple(
         int(v) for v in np.round(np.percentile(lit[labels == 0], _BRIGHTNESS, axis=0)))
+    # no pixels near the outline: a fringe of the background is no paint
+    core = ndimage.binary_erosion(mask, iterations=max(2, max(mask.shape) // 200))
     labels, palette, accents = _accents(
-        soft[visible], lit, labels, palette, image[mask], max_colors)
+        soft[visible], lit, labels, palette, image, core, max_colors)
+    labels, palette, accents = _distinct(labels, palette, accents)
     glow = _glowing(labels, palette)
     return ImageColors(points, normals, labels, palette, camera, notes, glow, accents)
 
@@ -383,7 +390,8 @@ def _join_patches(raw, rgb, patch, labels, directions):
     dark grey. They take the colour of the clear majority of their patch; where the pixels are
     all the same, of any majority, as they cannot be two paints. A patch may be wrong
     as a whole: it joins the more frequent colour (labels are ordered by frequency) that has a
-    patch of the very same pixels on faces of the same direction.
+    patch of the very same pixels on faces of the same direction (a patch faces every
+    direction that a good part of its samples has).
     """
     count = labels.max() + 1
     votes = np.bincount(patch * count + labels, minlength=(patch.max() + 1) * count)
@@ -398,12 +406,14 @@ def _join_patches(raw, rgb, patch, labels, directions):
     if groups:
         shade = np.array([np.median(raw[g], axis=0) for g in groups])
         colour = np.array([np.bincount(labels[g]).argmax() for g in groups])
-        face = np.array([np.bincount(directions[g]).argmax() for g in groups])
+        # where mesh and image do not match, one face of the image lies on several of the mesh
+        parts = np.array([np.bincount(directions[g], minlength=6) / len(g) for g in groups])
+        faces = (parts >= _FACE_SHARE) | (parts == parts.max(1, keepdims=True))
         joined = colour.copy()
         # from the rarest of the frequent colours up, so that the most frequent one wins
         for k in range(count - 2, -1, -1):
             for direction in range(6):
-                here = face == direction
+                here = faces[:, direction]
                 # few distinct shades, however many patches there are
                 shades = np.unique(np.round(shade[here & (colour == k)]), axis=0)
                 if len(shades):
@@ -434,10 +444,11 @@ def _join_patches(raw, rgb, patch, labels, directions):
     return labels, palette
 
 
-def _accents(rgb, lit, labels, palette, pixels, max_colors: int):
+def _accents(rgb, lit, labels, palette, image, core, max_colors: int):
     """Add the hues that no base colour has, such as small red or yellow marks.
 
-    rgb are smoothed image colours at the samples, pixels all colours of the ship. If there is no
+    rgb are smoothed image colours at the samples; core are the pixels of the image that are
+    clearly part of the ship. An accent needs a spot of its hue there. If there is no
     room, the rarest base colours are dropped, but two of them stay.
     """
     lab = _lab(rgb)
@@ -457,6 +468,8 @@ def _accents(rgb, lit, labels, palette, pixels, max_colors: int):
         return np.abs((hues - centre + 180) % 360 - 180) <= _ACCENT_HUE
 
     hues = hue_of(lab)
+    pixels = image[core]
+    spot_size = max(_ACCENT_SPOT, core.sum() * _ACCENT_SPOT_SHARE)
     strong = _lab(pixels)
     strong_hues, odd = hue_of(strong), apart(strong)
     left = apart(lab)
@@ -470,13 +483,19 @@ def _accents(rgb, lit, labels, palette, pixels, max_colors: int):
         if group.sum() < need:
             break
         left &= ~group
-        alike = strong[odd & within(strong_hues, centre)]
-        colours = pixels[odd & within(strong_hues, centre)]
-        if not len(alike):
+        alike = odd & within(strong_hues, centre)
+        where = np.zeros(core.shape, bool)
+        where[core] = alike
+        spots, _ = ndimage.label(where, np.ones((3, 3)))
+        sizes = np.bincount(spots.ravel())
+        sizes[0] = 0
+        alike = sizes[spots[core]] >= spot_size
+        if not alike.any():
             continue
+        alike, colours = strong[alike], pixels[alike]
         chroma = np.hypot(alike[:, 1], alike[:, 2])
         colour = np.median(colours[chroma >= np.percentile(chroma, _STRONGEST)], axis=0)
-        found.append((group, tuple(int(v) for v in np.round(colour))))
+        found.append((group, _saturated(colour)))
     if not found:
         return labels, palette, ()
 
@@ -494,6 +513,27 @@ def _accents(rgb, lit, labels, palette, pixels, max_colors: int):
         labels[group] = len(palette) + number
     accents = tuple(range(len(palette), len(palette) + len(found)))
     return labels, palette + [colour for _, colour in found], accents
+
+
+def _saturated(colour: np.ndarray) -> tuple[int, int, int]:
+    grey = colour @ (0.299, 0.587, 0.114)
+    boosted = np.clip(grey + _ACCENT_BOOST * (colour - grey), 0, 255)
+    return tuple(int(v) for v in np.round(boosted))
+
+
+def _distinct(labels, palette, accents):
+    """Join colours that ended up closer than _SAME_COLOUR into the earlier one."""
+    lab = _lab(np.array(palette, float)) * _LAB_WEIGHT
+    kept: list[int] = []
+    target = np.arange(len(palette))
+    for k in range(len(palette)):
+        same = [n for n, j in enumerate(kept) if np.linalg.norm(lab[k] - lab[j]) < _SAME_COLOUR]
+        target[k] = same[0] if same else len(kept)
+        if not same:
+            kept.append(k)
+    return (
+        target[labels], [palette[k] for k in kept],
+        tuple(n for n, k in enumerate(kept) if k in accents))
 
 
 def _glowing(labels: np.ndarray, palette) -> tuple[int, ...]:

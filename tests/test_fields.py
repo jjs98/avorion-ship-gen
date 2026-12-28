@@ -6,8 +6,11 @@ import numpy as np
 import pytest
 import trimesh
 from PIL import Image
+from scipy import ndimage
 
 from avogen.build import colors as coloring
+from avogen.blockshapes import shape_of
+from avogen.build import hull, plates
 from avogen.build.camera import Camera
 from avogen.build.hull import MAX_BLOCKS, HullOptions, build_ship, check_ship
 
@@ -153,6 +156,64 @@ def test_a_tiny_red_mark_is_an_accent_colour(monkeypatch):
     assert image.accents == (1,) and len(image.palette) == 2
     red, green, blue = image.palette[1]
     assert red > 100 and red > 3 * max(green, blue)
+
+
+def test_a_shade_joins_its_paint_although_its_patch_lies_mostly_on_another_face():
+    # two patches of one dark pixel shade: the first was relit as the light paint, the second
+    # not; most of it lies on a face that the first only touches with a part
+    patch = np.repeat([1, 2, 3], [1000, 100, 100])
+    labels = np.repeat([0, 0, 1], [1000, 100, 100])
+    raw = np.tile(np.repeat([200.0, 66.0, 66.0], [1000, 100, 100])[:, None], 3)
+    directions = np.concatenate([
+        np.full(1000, 1), np.repeat([0, 5], [40, 60]), np.repeat([0, 5], [65, 35])])
+    lit = np.where(labels[:, None] == 0, 190.0, 90.0) * np.ones(3)
+    found, palette = coloring._join_patches(raw, lit, patch, labels, directions)
+    assert len(palette) == 1 and not found.any()
+
+
+def test_a_green_fringe_of_the_background_is_no_accent(monkeypatch):
+    mesh = box((2, 1, 5))
+    camera = Camera(30.0, 45.0, 0.0, 0.98)
+    monkeypatch.setattr(coloring, "find_camera", lambda *_: camera)
+    from test_colors import render
+
+    picture = np.array(render(
+        mesh, np.tile(GREY, (len(mesh.faces), 1)), camera.yaw, camera.pitch, 0.0, size=(900, 700)))
+    mask = picture[..., 3] > 127
+    picture[mask & ~ndimage.binary_erosion(mask, iterations=3), :3] = (40, 200, 60)
+    image = coloring.analyse_image(mesh, Image.fromarray(picture, "RGBA"))
+    assert image.accents == ()
+
+
+def test_colours_that_are_the_same_at_the_end_become_one():
+    labels, palette, accents = coloring._distinct(
+        np.array([0, 1, 2, 3, 2]),
+        [(200, 200, 200), (60, 60, 60), (198, 199, 201), (200, 30, 30)], (3,))
+    assert palette == [(200, 200, 200), (60, 60, 60), (200, 30, 30)]
+    assert labels.tolist() == [0, 1, 0, 2, 0] and accents == (2,)
+
+
+def test_fields_fill_a_nearly_full_ship_only_up_to_the_limit(monkeypatch):
+    mesh = trimesh.util.concatenate(
+        [box((4, 1, 10))] + [box((0.6, 0.6, 1.2), (0, 0.8, z)) for z in (-3, 0, 3)])
+    image = surface(mesh, lambda p, n: spots(
+        p, (1.2, 0.5, -3), (-1.2, 0.5, -1), (1.2, 0.5, 1), (-1.2, 0.5, 3), size=0.4))
+    bare = len(build_ship(mesh, None, HullOptions(resolution=96, symmetry="off")).ship.blocks)
+    monkeypatch.setattr(hull, "MAX_BLOCKS", bare + 2)
+    monkeypatch.setattr(plates, "_FIELDS", 1.0)  # ask for far more fields than fit
+    ship = build(mesh, image, resolution=96, detail=MAX_BLOCKS).ship
+    assert len(ship.blocks) <= bare + 2 and fields(ship)
+
+
+def test_fields_beside_wedges_and_bars_do_not_overlap():
+    wedge = trimesh.convex.convex_hull([(x, y, z) for x, z in [(-3, 0), (3, 0), (0, 8)]
+                                        for y in (0, 1)])
+    beam = trimesh.creation.cylinder(radius=0.05, segment=[(0, 0.5, 1), (4, 1.5, -3)])
+    mesh = trimesh.util.concatenate([wedge, beam, box((1.5, 1, 2), (4, 1.5, -3))])
+    image = surface(mesh, lambda p, n: (
+        (np.floor(p[:, 0] * 1.4) % 2 == 0) & (np.floor(p[:, 2] * 1.4) % 2 == 0)).astype(int))
+    ship = build(mesh, image).ship  # check_ship inside
+    assert fields(ship) and any(shape_of(b.type) == "Edge" for b in ship.blocks)
 
 
 def test_a_grey_ship_gets_no_accent(monkeypatch):

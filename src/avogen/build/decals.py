@@ -62,6 +62,9 @@ def place(
             inner = ndimage.binary_erosion(exposed, np.ones((1, 3, 3), bool))
             for colour in range(1, colours):
                 like = colour_of == colour
+                if colour in accents:
+                    # few samples hit a small mark: give it a field of a visible size
+                    like = ndimage.binary_dilation(like, np.ones((1, 3, 3), bool))
                 wanted = like & inner & (owner != colour)
                 if not wanted.any():
                     continue
@@ -69,23 +72,23 @@ def place(
                 for index in np.flatnonzero(wanted.any((1, 2))):
                     plane = int(index + low[axis]) + (side > 0)
                     mask = wanted[index].copy()
-                    half = None
+                    half = False  # only the upper x half of a face across the middle
                     if symmetric:
                         # the other half is the mirror image, added below
                         if axis == 0:
                             if plane <= 0:
                                 continue
                         else:
-                            half = 0 if u == 0 else 1
-                            np.moveaxis(mask, half, 0)[:-low[0]] = False
+                            half = True  # u is x
+                            mask[:-low[0]] = False
                     least = smallest[colour in accents]
-                    for first, second in _rectangles(mask, least / (2 if half is not None else 1)):
+                    for first, second in _rectangles(mask, least / (2 if half else 1)):
                         a = [first[0] + int(low[u]), second[0] + int(low[v])]
                         b = [first[1] + int(low[u]), second[1] + int(low[v])]
                         mirrored = symmetric and axis == 0
-                        if half is not None and a[half] == 0:
-                            a[half] = -b[half]  # across the middle: one field
-                        elif half is not None:
+                        if half and a[0] == 0:
+                            a[0] = -b[0]  # across the middle: one field
+                        elif half:
                             mirrored = True
                         area = (b[0] - a[0]) * (b[1] - a[1])
                         if area < least:
