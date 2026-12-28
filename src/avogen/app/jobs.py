@@ -15,20 +15,24 @@ import threading
 import time
 import warnings
 from collections.abc import Sequence
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, field, fields, replace
 from pathlib import Path
 from typing import Literal
 
 import numpy as np
 import trimesh
 from PIL import Image, ImageOps
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from avogen.app.export import ExportError, save_ship
+from avogen.app.interior import WORDS, InteriorSettings
 from avogen.blockshapes import SHAPES_FILE
 from avogen.build import orient, views
 from avogen.build import colors as coloring
 from avogen.build.hull import BuildError, BuildResult, HullOptions, build_ship
+from avogen.interior.layout import build_interior
+from avogen.interior.options import CLASSES, EXTRAS, MATERIALS, OPTIONAL
+from avogen.interior.values import Values
 from avogen.shape.cutout import MAX_IMAGES, numbered
 from avogen.shape.setup import REPO_DIR
 from avogen.shipfile import Block, Ship
@@ -38,6 +42,8 @@ SHIPS_DIR = REPO_DIR / ".work" / "ships"
 KEEP_JOBS = 20
 MAX_UPLOAD = 20 * 1024 * 1024
 MAX_TOTAL = 60 * 1024 * 1024  # of all images of a job
+# blocks of hull and colour fields if an interior has to fit in as well
+HULL_WITH_INTERIOR = 1100
 MAX_PIXELS = 40_000_000
 AI_TIMEOUT = 600  # seconds for one step; it normally takes less than one minute
 IMAGE_FORMATS = ("PNG", "JPEG", "WEBP", "BMP")
@@ -51,6 +57,9 @@ _AI_BUSY = (
 )
 TOO_LARGE_TOGETHER = f"Die Bilder sind zusammen größer als {MAX_TOTAL // 1024 // 1024} MB."
 _STANDING_NOTE = "Falls das Schiff steht statt zu liegen: Lage auf „Hingelegt“ stellen."
+_HULL_LIMITED = (
+    f"Damit das Innenleben hineinpasst, hat die Hülle höchstens {HULL_WITH_INTERIOR} Blöcke. "
+    "Farbfelder oder Details können deshalb fehlen.")
 _log = logging.getLogger(__name__)
 
 
@@ -86,6 +95,17 @@ class BuildOptions(BaseModel):
     lay: Literal["auto", "flat", "upright"] = "auto"
     # colour fields on the plates: none, some or many
     paint: Literal["off", "normal", "fine"] = "normal"
+    # None, as older pages send it: only the hull
+    interior: InteriorSettings | None = None
+
+
+@dataclass
+class ShipResult(BuildResult):
+    """BuildResult with what the interior adds."""
+
+    values: Values | None = None  # None without an interior
+    placed: dict | None = None  # volume per component
+    interior_notes: list = field(default_factory=list)  # also part of notes
 
 
 @dataclass
@@ -103,6 +123,7 @@ class Job:
     dropped: bool = False  # deleted by the user: nothing is cached for it any more
     lay: str = "auto"  # of the first build
     paint: str = "normal"
+    interior: InteriorSettings | None = None
     # of several images: compared once, and every camera of a pose searched once, by
     # (shape, laid flat, turned over)
     choice: "views.Choice | None" = None
@@ -122,8 +143,10 @@ class _Cache:
     notes: list[str]  # of the shapes and the alignment
     image: Image.Image  # the first one
     analysis: "coloring.ImageColors | None"  # of several images, else that of the result
-    options: tuple  # (detail, symmetry, glow, style, layers, paint) of the result
-    result: BuildResult  # unflipped, at the default length
+    options: tuple  # (detail, symmetry, glow, style, layers, paint) of the hulls
+    # by block limit (None or HULL_WITH_INTERIOR), unflipped, at the default length
+    hulls: dict
+    interior: tuple | None = None  # (everything it depends on, ShipResult) of the last one
 
 
 def read_image(data: bytes) -> Image.Image:
@@ -276,7 +299,8 @@ class JobStore:
             return job.result
 
     def create(
-        self, data: bytes | Sequence[bytes], lay: str = "auto", paint: str = "normal"
+        self, data: bytes | Sequence[bytes], lay: str = "auto", paint: str = "normal",
+        interior: InteriorSettings | None = None,
     ) -> str:
         """Check the image, or the images of one ship, and start a job."""
         uploads = [data] if isinstance(data, (bytes, bytearray)) else list(data)
@@ -301,7 +325,8 @@ class JobStore:
                 _log.exception("Sperrdatei %s", self.lock_file)
                 raise JobError(500, "Der Auftrag konnte nicht starten.") from error
             job_id = secrets.token_hex(8)
-            job = self._jobs[job_id] = Job(job_id, self.folder / job_id, lay=lay, paint=paint)
+            job = self._jobs[job_id] = Job(
+                job_id, self.folder / job_id, lay=lay, paint=paint, interior=interior)
         try:
             pictures = []
             for n, upload in enumerate(uploads, 1):
@@ -376,7 +401,7 @@ class JobStore:
         with self._build_lock:
             check_newest()
             try:
-                result = self._build(job, options)
+                result = self._build(job, options, check_newest)
             except BuildError as error:
                 check_newest()
                 raise JobError(422, str(error)) from error
@@ -392,11 +417,12 @@ class JobStore:
     def export(self, job_id: str, folder: Path, name: str) -> str:
         return save_ship(self.result(job_id).ship, folder, name)
 
-    def _build(self, job: Job, options: BuildOptions) -> BuildResult:
+    def _build(self, job: Job, options: BuildOptions, check=lambda: None) -> ShipResult:
         """One ship of a job; only called with the build lock held.
 
-        The ship is always built at the default length and then scaled and flipped, so that
-        the cached one gives the same answer as a full build.
+        The hull is always built at the default length and then scaled and flipped, so that
+        the cached one gives the same answer as a full build. The interior goes into the
+        finished hull; check raises if the result is not wanted any more.
         """
         with self._lock:
             cache = self._cache
@@ -421,22 +447,57 @@ class JobStore:
         layers = options.layers if options.style == "plates" else "auto"
         paint = options.paint if options.style == "plates" else "normal"
         key = (options.detail, options.symmetry, options.glow, options.style, layers, paint)
-        if cache and cache.options == key:
-            result = cache.result
-        else:
-            result = build_ship(mesh, image, HullOptions(
+        hulls = dict(cache.hulls) if cache and cache.options == key else {}
+        interior = options.interior if options.interior and options.interior.enabled else None
+        limit = HULL_WITH_INTERIOR if interior else None
+        result = hulls.get(limit)
+        if result is None:
+            earlier = analysis or (next(iter(cache.hulls.values())).analysis if cache else None)
+            hull = HullOptions(
                 detail=options.detail, symmetry=options.symmetry, glow=options.glow,
                 style=options.style, layers=layers, mirror=mirror,
-                resolution=self.resolution, paint=paint),
-                analysis or (cache.result.analysis if cache else None))
+                resolution=self.resolution, paint=paint, max_blocks=limit)
+            try:
+                result = build_ship(mesh, image, hull, earlier)
+            except BuildError:
+                if limit is None:
+                    raise
+                # a shape that needs more: the interior then says what does not fit
+                result = build_ship(mesh, image, replace(hull, max_blocks=None), earlier)
             result = replace(result, notes=result.notes + notes, shape=chosen, shapes=shapes,
                 best=best, images=max(images, 1))
-            with self._lock:
-                if job.id == self._newest and not job.dropped:
-                    self._cache = _Cache(
-                        job.id, shape, mesh, mirror, notes, image, analysis, key, result)
-        ship = stretch(result.ship, options.length)
-        return replace(result, ship=flip(ship, options.flip_front, options.flip_up))
+            hulls[limit] = result
+        finished = None
+        inner_key = (
+            key, options.length, options.flip_front, options.flip_up,
+            interior and interior.model_dump_json())
+        if interior and cache and cache.options == key and cache.interior:
+            finished = cache.interior if cache.interior[0] == inner_key else None
+        with self._lock:
+            if job.id == self._newest and not job.dropped:
+                self._cache = _Cache(
+                    job.id, shape, mesh, mirror, notes, image, analysis, key, hulls,
+                    finished or (cache.interior if cache and cache.options == key else None))
+        if finished:
+            return finished[1]
+        ship = flip(stretch(result.ship, options.length), options.flip_front, options.flip_up)
+        hull_values = {f.name: getattr(result, f.name) for f in fields(BuildResult)}
+        if not interior:
+            return ShipResult(**hull_values | {"ship": ship})
+        check()
+        inside = build_interior(ship, interior.options())
+        added = list(inside.notes)
+        if (options.detail > HULL_WITH_INTERIOR * 0.95
+                or len(result.ship.blocks) > HULL_WITH_INTERIOR - 20):
+            added.insert(0, _HULL_LIMITED)
+        answer = ShipResult(
+            **hull_values | {"ship": inside.ship, "notes": result.notes + added},
+            values=inside.values if inside.placed else None,
+            placed=inside.placed or None, interior_notes=added)
+        with self._lock:
+            if self._cache and self._cache.job == job.id:
+                self._cache = replace(self._cache, interior=(inner_key, answer))
+        return answer
 
     def _choose(self, job: Job) -> "views.Choice | None":
         """The comparison of the shapes of a job with several images, made once; else None.
@@ -615,7 +676,8 @@ class JobStore:
                 if job.cancel:
                     return
                 self._forget_older(job)
-                result = self._build(job, BuildOptions(lay=job.lay, paint=job.paint))
+                result = self._build(job, BuildOptions(
+                    lay=job.lay, paint=job.paint, interior=job.interior))
             with self._lock:
                 if not job.cancel:
                     job.result, job.state, job.step = result, "done", "Fertig"
@@ -813,13 +875,13 @@ _windows = _Windows() if os.name == "nt" else None
 
 def run_ship(
     store: JobStore, images: Path | Sequence[Path], ships_dir: Path, lay: str = "auto",
-    paint: str = "normal",
+    paint: str = "normal", interior: InteriorSettings | None = None,
 ) -> None:
     """Turn the images of one ship into <ships_dir>/<name of the first image>.xml."""
     images = [images] if isinstance(images, Path) else list(images)
     check_count(len(images))
     started = time.monotonic()
-    job_id = store.create([image.read_bytes() for image in images], lay, paint)
+    job_id = store.create([image.read_bytes() for image in images], lay, paint, interior)
     step = None
     while (status := store.status(job_id))["state"] == "running":
         if status["step"] != step:
@@ -833,17 +895,91 @@ def run_ship(
     result = store.result(job_id)
     if result.images > 1:
         print(f"Form aus Bild {result.shape}")
+    if result.values:
+        print(_summary(result.values))
     for note in result.notes:
         print(f"Hinweis: {note}")
     print(f"{time.monotonic() - started:6.1f} s  {len(result.ship.blocks)} Blöcke: "
           f"{ships_dir / f'{name}.xml'}")
 
 
+def _summary(values: Values) -> str:
+    """The most important values on two lines."""
+    return (
+        f"Tempo {values.max_velocity:.0f} m/s, Beschleunigung {values.acceleration:.0f} m/s², "
+        f"Gieren {values.yaw:.2f} rad/s, Slots {values.sockets}\n"
+        f"Strom {values.energy_yield / 1e9:.2f} GW (Verbrauch {values.energy_use / 1e9:.2f} GW), "
+        f"Crew {values.crew_needed} von {values.crew_places} Plätzen, "
+        f"Kosten {values.money:.0f} Credits und {values.resources:.0f} Material")
+
+
+_USAGE = f"""Aufruf: mise run ship -- [Schalter] <Bild> [weitere Bilder desselben Schiffs, höchstens {MAX_IMAGES}]
+  --lage auto|liegend|ki       wie das Schiff liegt
+  --farben aus|normal|fein     Farbdetails
+  --innen an|aus               Innenleben (Vorgabe: an)
+  --klasse kampfschiff|jaeger|frachter|miner
+  --material eisen|titan|naonit|trinium|xanion|ogonit|avorion   (Vorgabe: titan)
+  --panzerung keine|wenig|mittel|viel   (ohne: nach Klasse)
+  --mit Teil,...               zusätzlich einbauen
+  --ohne Teil,...              weglassen
+Teile: {", ".join(WORDS)}
+Umlaute als ae, oe, ue. --help zeigt diese Hilfe."""
+
+
+def _interior(argv: list[str]) -> InteriorSettings | None:
+    """Take the interior switches out of argv; ValueError for a word that is not known."""
+    def values(name: str) -> list[str]:
+        found = []
+        while name in argv:
+            at = argv.index(name)
+            if at + 1 == len(argv):
+                raise ValueError(name)
+            found.append(argv[at + 1].lower())
+            del argv[at:at + 2]
+        return found
+
+    def one(name: str, words: dict, default):
+        found = values(name)
+        if not found:
+            return default
+        if found[-1] not in words:
+            raise ValueError(found[-1])
+        return words[found[-1]]
+
+    enabled = one("--innen", {"an": True, "aus": False}, True)
+    classes = {spec.label.lower(): key for key, spec in CLASSES.items()}
+    classes |= {"jaeger": "fighter", "jäger": "fighter"}
+    settings = {
+        "ship_class": one("--klasse", classes, "warship"),
+        "material": one("--material", {name.lower(): n for n, name in enumerate(MATERIALS)}, 1),
+        "armor": one(
+            "--panzerung", {"keine": "none", "wenig": "low", "mittel": "medium", "viel": "high"},
+            None),
+        "select": {}, "extras": [],
+    }
+    for name, on in (("--mit", True), ("--ohne", False)):
+        for word in ",".join(values(name)).split(","):
+            if not word:
+                continue
+            part = WORDS.get(word.replace("ä", "ae"))
+            if part in OPTIONAL:
+                settings["select"][part] = on
+            elif part in EXTRAS:
+                if on:
+                    settings["extras"].append(part)
+            else:
+                raise ValueError(word)
+    try:
+        return InteriorSettings(**settings) if enabled else None
+    except ValidationError as error:
+        raise ValueError(str(error)) from error
+
+
 def main(argv: list[str]) -> None:
-    usage = (
-        "Aufruf: mise run ship -- [--lage auto|liegend|ki] [--farben aus|normal|fein] <Bild> "
-        f"[weitere Bilder desselben Schiffs, höchstens {MAX_IMAGES}]")
     argv = list(argv)
+    if {"--help", "-h"} & set(argv):
+        print(_USAGE)
+        return
 
     def option(name: str, words: dict) -> str | None:
         """The value of "name word", the first word without it, None for an unknown one."""
@@ -856,14 +992,18 @@ def main(argv: list[str]) -> None:
 
     lay = option("--lage", {"auto": "auto", "liegend": "flat", "ki": "upright"})
     paint = option("--farben", {"normal": "normal", "aus": "off", "fein": "fine"})
+    try:
+        interior = _interior(argv)
+    except ValueError:
+        sys.exit(_USAGE)
     if lay is None or paint is None or not 1 <= len(argv) <= MAX_IMAGES:
-        sys.exit(usage)
+        sys.exit(_USAGE)
     for name in argv:
         if not Path(name).is_file():
             sys.exit(f"Die Bilddatei „{name}“ wurde nicht gefunden.")
     store = JobStore()
     try:
-        run_ship(store, [Path(name) for name in argv], SHIPS_DIR, lay, paint)
+        run_ship(store, [Path(name) for name in argv], SHIPS_DIR, lay, paint, interior)
     except (JobError, ExportError, OSError) as error:
         sys.exit(str(error))
     except KeyboardInterrupt:

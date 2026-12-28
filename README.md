@@ -6,8 +6,9 @@ Ziel: aus einem Bild oder einer Beschreibung ein flugfähiges Avorion-Schiff erz
 
 - **Geht:** gespeicherte Schiffe im Browser ansehen.
 - **Geht:** Blockwerte, Kosten, Slots und Blockformen im Spiel messen.
-- **Geht:** aus einem oder mehreren Bildern ein farbiges Blockschiff erzeugen und nach Avorion exportieren (nur die Hülle, noch ohne Antrieb).
-- **Geplant:** Innenleben, Vorgaben und Klassen; Text zu Bild.
+- **Geht:** aus einem oder mehreren Bildern ein farbiges Blockschiff erzeugen und nach Avorion exportieren.
+- **Geht:** Panzerung und Innenleben (Antrieb, Strom, Crew, Schild, Fracht und mehr) nach Klasse und Auswahl; noch nicht im Spiel geprüft.
+- **Geplant:** Vorgaben für Kosten, Slots und Tempo; Text zu Bild.
 
 Vorhandene Schiffe werden nie verändert oder überschrieben.
 
@@ -53,6 +54,18 @@ mise run setup-ai   # nur zum Erzeugen
 - **Grenzen:** Dünne Teile wie Antennen gehen oft verloren (glatte Platten lassen Rippen und Spitzen absichtlich weg). Bei glatten Platten werden sanfte Schrägen quer zur Platte zu Stufen, und einfache Formen erreichen den gewählten Detailgrad nicht (mehr Blöcke bringen dort nichts). Eine Farbe, die so dunkel ist wie die Schattenseite, kann verschwinden. Die im Bild unsichtbare Seite ist geraten (mit Spiegelebene: von der Gegenseite übernommen, die Unterseite bleibt meist in der Hauptfarbe). Höchstens fünf Farben; große Flächen färben die Platten, kleine werden dünne aufgesetzte Blöcke (nur bei **Glatte Platten**, nicht auf Schrägen und schmalen Teilen). Vorn und hinten werden nicht immer richtig erkannt (etwa 9 von 10); dann **Bug/Heck tauschen**.
 
 Ohne Oberfläche: `mise run ship -- [--lage auto|liegend|ki] [--farben aus|normal|fein] <Bild> [weitere Bilder]` (`--lage` entspricht der Einstellung **Lage**; `--farben` setzt dünne Farbfelder auf die Platten: `aus` keine, `normal` höchstens 40 % zusätzliche Blöcke, `fein` höchstens 100 %, zusammen nie mehr als 2000); die Datei heißt wie das erste Bild, die Pfade relativ zum Projektordner oder absolut angeben.
+
+## Innenleben
+
+Nach dem Erzeugen steht im Reiter **Erzeugen** der Abschnitt **Innenleben** (Vorgabe: an). Er füllt die fertige Hülle mit Panzerung und Funktionsblöcken, ohne neuen KI-Lauf; die Form bleibt gleich.
+
+- **Klasse** (Jäger „Fighter“, Frachter, Kampfschiff, Miner), **Material** (Vorgabe Titan) und **Panzerung** (Keine, Wenig, Mittel, Viel oder nach Klasse).
+- **Komponenten:** Was immer dabei ist, bekommt eine Menge (weniger, normal, mehr). Wählbare Teile und Extras wie Akademie oder Klonkapseln haben zusätzlich einen Haken. Klasse und Material setzen die Haken; eigene Änderungen bleiben, bis **Vorgaben der Klasse** gedrückt wird. Gibt es ein Teil im gewählten Material nicht, steht am Eintrag, welches genommen wird.
+- **Werte** (rechts): Tempo, Drehen, Slots, Strom, Crew, Schild, Fracht, Kosten und Hinweise. Sie sind aus Messungen berechnet, nicht im Spiel geprüft.
+- Mit Innenleben hat die Hülle samt Farbfeldern höchstens 1100 Blöcke, damit alles in die 2000 Blöcke eines Schiffs passt.
+- Die Ansicht **Innenleben** zeigt die Blöcke. Der Export speichert das Schiff mit Innenleben.
+
+Ohne Oberfläche baut `mise run ship` ebenfalls ein Innenleben: `--innen aus` schaltet es ab, `--klasse`, `--material`, `--panzerung`, `--mit` und `--ohne` stellen es ein. `mise run ship -- --help` listet alles auf.
 
 ## Schiffe ansehen
 

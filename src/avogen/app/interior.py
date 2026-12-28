@@ -1,0 +1,110 @@
+"""The interior as the app sees it: settings, the choices for the page, the values to show."""
+
+import math
+from dataclasses import asdict
+from typing import Literal
+
+from pydantic import BaseModel, ConfigDict, Field
+
+from avogen.interior.options import (
+    ALWAYS, ARMOR, CLASSES, EXTRAS, LABELS, MATERIALS, OPTIONAL, InteriorOptions, buildable,
+)
+from avogen.interior.values import Values, load_data, usable_material
+
+ARMOR_LABELS = {"none": "Keine", "low": "Wenig", "medium": "Mittel", "high": "Viel"}
+HELP = {
+    "Engine": "Schiebt das Schiff nach vorn.",
+    "Generator": "Erzeugt den Strom.",
+    "Quarters": "Schlafplätze für die Crew.",
+    "Thruster": "Bewegen und drehen das Schiff und helfen beim Bremsen.",
+    "Gyro": "Dreht das Schiff schneller.",
+    "EnergyContainer": "Hält Strom für Spitzen bereit.",
+    "InertiaDampener": "Lässt das Schiff schneller anhalten.",
+    "CargoBay": "Lädt Handelswaren.",
+    "ShieldGenerator": "Legt einen Schutzschild um das Schiff.",
+    "IntegrityGenerator": "Schützt Blöcke in seiner Nähe davor, abzubrechen.",
+    "ComputerCore": "Mehr Steckplätze für Systeme.",
+    "HyperspaceCore": "Weitere Sprünge zwischen den Sektoren.",
+    "Torpedoes": "Lager und Abschussschacht für Torpedos.",
+    "Hangar": "Platz für Jäger.",
+    "Academy": "Bildet Crew zu Spezialisten aus.",
+    "CloningPod": "Züchtet neue Crewmitglieder.",
+    "Transporter": "Schickt Waren ohne Andocken hinüber (mit passendem System).",
+    "Assembly": "Werkstatt, die Jäger herstellt.",
+    "TurretBase": "Sockel, auf denen Geschütze stehen.",
+}
+# names of the parts that the command line takes
+WORDS = {
+    "frachtraum": "CargoBay", "schild": "ShieldGenerator", "integritaetsfeld": "IntegrityGenerator",
+    "computerkern": "ComputerCore", "hyperraumkern": "HyperspaceCore", "torpedos": "Torpedoes",
+    "hangar": "Hangar", "akademie": "Academy", "klonkapseln": "CloningPod",
+    "transporter": "Transporter", "montageblock": "Assembly", "turmbasen": "TurretBase",
+}
+
+Amount = Literal["less", "normal", "more"]
+Component = Literal[(*ALWAYS, *OPTIONAL, *EXTRAS)]
+
+
+class InteriorSettings(BaseModel):
+    """InteriorOptions as a request sends them."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    enabled: bool = True
+    ship_class: Literal[tuple(CLASSES)] = "warship"
+    material: int = Field(1, ge=0, le=len(MATERIALS) - 1, strict=True)
+    armor: Literal[tuple(ARMOR)] | None = None
+    amounts: dict[Component, Amount] = Field(default_factory=dict)
+    select: dict[Literal[OPTIONAL], bool] = Field(default_factory=dict)
+    extras: list[Literal[EXTRAS]] = Field(default_factory=list)
+
+    def options(self) -> InteriorOptions:
+        return InteriorOptions(**{**self.model_dump(), "extras": frozenset(self.extras)})
+
+
+def _materials(name: str) -> list[int]:
+    components = load_data()["components"]
+    if name == "Torpedoes":
+        return sorted(set(components["TorpedoStorage"]["materials"])
+                      & set(components["TorpedoLauncher"]["materials"]))
+    return components[name]["materials"]
+
+
+def _built(name: str) -> list[int]:
+    """Per wanted material the one the component is made of."""
+    return [usable_material(_materials(name), m) for m in range(len(MATERIALS))]
+
+
+def choices() -> dict:
+    """What the page offers; materials and presets come from the measurements."""
+    groups = (("always", ALWAYS), ("optional", OPTIONAL), ("extra", EXTRAS))
+    return {
+        "materials": list(MATERIALS),
+        "armor": [{"id": level, "label": ARMOR_LABELS[level]} for level in ARMOR],
+        "armor_built": _built("Armor"),
+        "classes": [
+            {"id": key, "label": spec.label, "armor": spec.armor,
+             "preset": [[n for n in spec.preset if buildable(n, m)] for m in range(len(MATERIALS))]}
+            for key, spec in CLASSES.items()],
+        "components": [
+            {"id": name, "name": LABELS[name], "group": group, "help": HELP[name],
+             "built": _built(name)}
+            for group, names in groups for name in names],
+        "defaults": InteriorSettings().model_dump(),
+    }
+
+
+def values_json(values: Values, placed: dict) -> dict:
+    """The values for the page, with the places of academy and cloning pods."""
+    found = asdict(values)
+    for name, key in (("Academy", "academy_places"), ("CloningPod", "cloning_places")):
+        unit = load_data()["components"][name]["volume_per_unit"]
+        found[key] = math.floor(placed.get(name, 0) / unit + 1e-9)
+    # the model names components as the data file does
+    found["estimated"] = [_german(text) for text in values.estimated]
+    return found
+
+
+def _german(text: str) -> str:
+    name, found, rest = text.partition(" ")
+    return f"{LABELS[name[:-1]]}: {rest}" if found and name[:-1] in LABELS else text

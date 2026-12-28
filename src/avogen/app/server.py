@@ -22,11 +22,12 @@ from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from avogen.app.catalog import build_catalog
 from avogen.app.export import ExportError
+from avogen.app.interior import InteriorSettings, choices, values_json
 from avogen.app.jobs import (
-    MAX_TOTAL, MAX_UPLOAD, TOO_LARGE_TOGETHER, BuildOptions, JobError, JobStore, check_count,
+    MAX_TOTAL, MAX_UPLOAD, TOO_LARGE_TOGETHER, BuildOptions, JobError, JobStore, ShipResult,
+    check_count,
 )
 from avogen.app.textures import Textures
-from avogen.build.hull import BuildResult
 from avogen.shipfile import Block, ShipFormatError, read_ship
 
 PORT = 8770
@@ -89,7 +90,7 @@ def create_app(
 
     @app.exception_handler(RequestValidationError)
     async def invalid(request: Request, error: RequestValidationError):
-        fields = sorted({str(e["loc"][1]) for e in error.errors()
+        fields = sorted({_field(e["loc"]) for e in error.errors()
                          if len(e["loc"]) > 1 and isinstance(e["loc"][1], str)})
         detail = f"Ungültige Werte: {', '.join(fields)}." if fields else "Ungültige Anfrage."
         return JSONResponse({"detail": detail}, 422)
@@ -109,7 +110,9 @@ def create_app(
         else:
             data = await _read_body(
                 request, MAX_UPLOAD, f"Das Bild ist größer als {MAX_UPLOAD // 1024 // 1024} MB.")
-        return {"id": await run_in_threadpool(jobs.create, data)}
+        # a query, which older servers ignore: the first ship gets the default interior
+        interior = InteriorSettings() if request.query_params.get("innen") == "an" else None
+        return {"id": await run_in_threadpool(jobs.create, data, interior=interior)}
 
     # plain functions run in a thread pool, so building does not block the server
     @app.get("/api/jobs/{job_id}")
@@ -155,6 +158,10 @@ def create_app(
         except OSError as error:
             raise HTTPException(422, f"Die Schiffsdatei „{name}“ kann nicht gelesen werden.") from error
         return _ship_json(name, blocks)
+
+    @app.get("/api/interior/options")
+    def interior_options() -> dict:
+        return choices()
 
     @app.get("/api/catalog")
     def get_catalog() -> dict:
@@ -230,11 +237,20 @@ def _ship_json(name: str, blocks: list[Block]) -> dict:
     return {"name": name, "size": _size(blocks), "blocks": [_block_json(b) for b in blocks]}
 
 
-def _result_json(result: BuildResult) -> dict:
+def _field(location: tuple) -> str:
+    """The name of a refused value."""
+    if location[1] != "interior":
+        return str(location[1])
+    return f"Innenleben ({location[2]})" if len(location) > 2 else "Innenleben"
+
+
+def _result_json(result: ShipResult) -> dict:
     return _ship_json("Neues Schiff", result.ship.blocks) | {
         "iou": result.iou, "notes": result.notes, "symmetric": result.symmetric,
         "shape": result.shape, "best": result.best, "shapes": list(result.shapes),
-        "images": result.images, "one_sided": result.parts}
+        "images": result.images, "one_sided": result.parts,
+        "values": result.values and values_json(result.values, result.placed),
+        "placed": result.placed, "interior_notes": result.interior_notes}
 
 
 def _size(blocks: list[Block]) -> list[float]:

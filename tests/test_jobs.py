@@ -161,7 +161,7 @@ def test_from_upload_to_ship_and_export(make):
     ship = api.get(f"/api/jobs/{job}/ship").json()
     assert set(ship) == {
         "name", "size", "blocks", "iou", "notes", "symmetric", "shape", "best", "shapes", "images",
-        "one_sided"}
+        "one_sided", "values", "placed", "interior_notes"}
     assert ship["blocks"] and ship["size"][2] == pytest.approx(30, rel=1e-6)
     assert 0 < ship["iou"] <= 1 and isinstance(ship["notes"], list)
 
@@ -944,7 +944,7 @@ def spy_on_computations(monkeypatch, record):
             (jobs.views, "find_camera"), (jobs.views, "quick_cameras"),
             (jobs.views, "refine_camera"), (jobs.views, "stand_up"),
             (jobs.views.coloring, "analyse_images"), (jobs.orient, "align"),
-            (jobs, "build_ship")):
+            (jobs, "build_ship"), (jobs, "build_interior")):
         def spy(*args, _real=getattr(module, name), _name=name, **kwargs):
             record(_name)
             return _real(*args, **kwargs)
@@ -959,11 +959,11 @@ def test_the_server_computes_only_with_the_build_lock(make, two_shapes, monkeypa
     calls = []
     spy_on_computations(monkeypatch, lambda name: calls.append((name, lock._is_owned())))
     job = several(api, images)
-    for options in ({"shape": 1}, {"shape": 1, "lay": "flat"}, {"turn": True}):
+    for options in ({"shape": 1}, {"shape": 1, "lay": "flat"}, {"turn": True, "interior": {}}):
         assert api.post(f"/api/jobs/{job}/build", json=options).status_code == 200
     time.sleep(2)  # anything running beside the requests shows itself
-    assert {"find_camera", "quick_cameras", "analyse_images", "align", "build_ship"} <= {
-        name for name, _ in calls}
+    assert {"find_camera", "quick_cameras", "analyse_images", "align", "build_ship",
+            "build_interior"} <= {name for name, _ in calls}
     assert not [name for name, held in calls if not held]
 
 
@@ -995,7 +995,7 @@ def test_a_new_job_drops_what_older_jobs_have_computed(make, two_shapes):
 def test_the_command_line_takes_the_lay(tmp_path, monkeypatch, word, lay):
     (tmp_path / "a.png").write_bytes(b"x")
     seen = []
-    monkeypatch.setattr(jobs, "run_ship", lambda store, images, ships, lay="auto", paint="normal":
+    monkeypatch.setattr(jobs, "run_ship", lambda store, images, ships, lay="auto", *rest:
                         seen.append((images, lay)))
     jobs.main(["--lage", word, str(tmp_path / "a.png")])
     assert seen == [([tmp_path / "a.png"], lay)]
