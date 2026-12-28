@@ -75,7 +75,7 @@ _COLOR_NOTE = "Die Farbflächen brauchen zu viele Blöcke. Das Schiff ist einfar
 
 
 def build(mesh, image_rgba: Image.Image | None, options, analysis=None):
-    """hull.build_ship for the style "plates"."""
+    """hull._build_once for the style "plates"."""
     model = _Model(mesh, options)
     image = None
     if image_rgba is not None:
@@ -107,7 +107,7 @@ def build(mesh, image_rgba: Image.Image | None, options, analysis=None):
     pieces = best.pieces
     room = min(
         round(_FIELDS[options.paint] * max(len(pieces), min(wanted, _FIELD_BASE))),
-        hull.MAX_BLOCKS - len(pieces))
+        options.block_limit - len(pieces))
     # tones alone colour a ship of one paint
     if image is not None and len(image.palette) + len(image.tones) > 1 and room > 0:
         added = model.fields(

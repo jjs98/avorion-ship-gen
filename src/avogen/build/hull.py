@@ -57,6 +57,9 @@ _MAX_CELLS = 1_500_000
 @dataclass
 class HullOptions:
     detail: int = 800  # wanted number of blocks
+    # never more blocks than this, so that others have room: the least useful colour fields go
+    # first, then detail; None: only the limit of a ship
+    max_blocks: int | None = None
     symmetry: Literal["auto", "on", "off"] = "auto"
     length: float = 30.0  # length of the ship along z
     resolution: int = 512  # raster steps along the longest side
@@ -70,6 +73,11 @@ class HullOptions:
     mirror: float | None = None
     # colour fields on the plates: none, some or many (see decals.py)
     paint: Literal["off", "normal", "fine"] = "normal"
+
+
+    @property
+    def block_limit(self) -> int:
+        return MAX_BLOCKS if self.max_blocks is None else min(self.max_blocks, MAX_BLOCKS)
 
 
 @dataclass
@@ -364,6 +372,26 @@ def _count_parts(labels: np.ndarray, one_sided: np.ndarray | None) -> int:
 
 
 def build_ship(
+    mesh, image_rgba: Image.Image | None, options: HullOptions,
+    analysis: "coloring.ImageColors | None" = None,
+) -> BuildResult:
+    """_build_once, with less detail until the ship keeps options.max_blocks."""
+    if options.max_blocks is None:
+        return _build_once(mesh, image_rgba, options, analysis)
+    limit = options.block_limit
+    detail = max(1, min(options.detail, round(limit * 0.95)))
+    while True:
+        result = _build_once(mesh, image_rgba, replace(options, detail=detail), analysis)
+        count = len(result.ship.blocks)
+        if count <= limit:
+            return result
+        if detail == 1:
+            raise BuildError(f"Die Form braucht mehr als {limit} Blöcke.")
+        analysis = result.analysis
+        detail = max(1, min(detail - 1, int(detail * limit / count * 0.95)))
+
+
+def _build_once(
     mesh, image_rgba: Image.Image | None, options: HullOptions,
     analysis: "coloring.ImageColors | None" = None,
 ) -> BuildResult:
