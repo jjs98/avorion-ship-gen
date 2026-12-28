@@ -18,7 +18,7 @@ Vorhandene Schiffe werden nie verändert oder überschrieben.
 - [mise](https://mise.jdx.dev)
 - Avorion (ein anderer Spielordner als der voreingestellte: Umgebungsvariable `AVORION_DIR`)
 - Zum Erzeugen: NVIDIA-Grafikkarte, git und rund 15 GB Platz
-- Für Bilder aus einer Beschreibung: 16 GB Grafikspeicher und weitere rund 40 GB Platz
+- Für Bilder aus einer Beschreibung: rund 10 GB freier Grafikspeicher und weitere rund 40 GB Platz
 
 ## Einrichten
 

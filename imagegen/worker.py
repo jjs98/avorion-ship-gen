@@ -72,7 +72,10 @@ def run(folder: Path, model: Path, report) -> None:
     report(step="Bildmodell laden")
     pipe = ZImagePipeline.from_pretrained(
         model, text_encoder=None, tokenizer=None, torch_dtype=torch.bfloat16,
-        local_files_only=True).to("cuda")
+        local_files_only=True)
+    # weights in 8 bits, computed in 16: half the GPU memory, so that other programs fit beside it
+    pipe.transformer.enable_layerwise_casting(torch.float8_e4m3fn, torch.bfloat16)
+    pipe.to("cuda")
     pipe.set_progress_bar_config(disable=True)
     pipe.vae.enable_tiling()  # decoding would need the most memory
     for n, seed in enumerate(seeds, 1):
