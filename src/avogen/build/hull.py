@@ -108,6 +108,7 @@ class BuildResult:
     best: int = 1  # the shape that fits all images best
     images: int = 1  # of the job
     parts: int = 0  # one-sided parts of a symmetric ship
+    limited: bool = False  # max_blocks took colour fields or detail away
 
 
 class BuildError(RuntimeError):
@@ -379,11 +380,12 @@ def build_ship(
     if options.max_blocks is None:
         return _build_once(mesh, image_rgba, options, analysis)
     limit = options.block_limit
-    detail = max(1, min(options.detail, round(limit * 0.95)))
+    detail = max(1, options.detail)
     while True:
         result = _build_once(mesh, image_rgba, replace(options, detail=detail), analysis)
         count = len(result.ship.blocks)
         if count <= limit:
+            result.limited |= detail < options.detail
             return result
         if detail == 1:
             raise BuildError(f"Die Form braucht mehr als {limit} Blöcke.")

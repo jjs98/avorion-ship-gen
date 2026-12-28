@@ -15,6 +15,15 @@ def checked(mesh, image, **options):
         mesh, None if image is None else Image.new("RGBA", (8, 8)),
         HullOptions(**{"resolution": 128, "symmetry": "off", **options}), image)
     assert check_ship(result.ship) == []
+    # limited: exactly when max_blocks changed the ship
+    if "max_blocks" not in options:
+        assert not result.limited
+    else:
+        free = {key: value for key, value in options.items() if key != "max_blocks"}
+        other = build_ship(
+            mesh, None if image is None else Image.new("RGBA", (8, 8)),
+            HullOptions(**{"resolution": 128, "symmetry": "off", **free}), image).ship
+        assert result.limited == (other.blocks != result.ship.blocks)
     return result.ship
 
 
@@ -43,3 +52,12 @@ def test_less_detail_if_the_hull_alone_is_too_much(style):
     limit = len(free.blocks) // 2
     capped = checked(rugged(), None, detail=800, style=style, max_blocks=limit)
     assert limit * 0.5 < len(capped.blocks) <= limit
+
+
+@pytest.mark.parametrize("style", ["plates", "cells"])
+def test_a_generous_limit_changes_nothing(style):
+    checked(rugged(), None, detail=300, style=style, max_blocks=1900)
+
+
+def test_a_limit_below_the_detail_that_the_hull_never_reaches_changes_nothing():
+    checked(box((6, 1, 12)), None, detail=2000, max_blocks=1100)

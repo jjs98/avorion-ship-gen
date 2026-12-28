@@ -105,13 +105,16 @@ def build(mesh, image_rgba: Image.Image | None, options, analysis=None):
     best = coloured or best
     uncoloured = painted and coloured is None
     pieces = best.pieces
-    room = min(
-        round(_FIELDS[options.paint] * max(len(pieces), min(wanted, _FIELD_BASE))),
-        options.block_limit - len(pieces))
-    # tones alone colour a ship of one paint
-    if image is not None and len(image.palette) + len(image.tones) > 1 and room > 0:
-        added = model.fields(
-            pieces, best.pitch, options.length, room, options.paint == "fine", best.layout)
+    cap = round(_FIELDS[options.paint] * max(len(pieces), min(wanted, _FIELD_BASE)))
+    room = min(cap, options.block_limit - len(pieces))
+    limited = False
+    if image is not None and len(image.palette) + len(image.tones) > 1 and cap > 0:
+        def placed(most):
+            return model.fields(
+                pieces, best.pitch, options.length, most, options.paint == "fine", best.layout)
+
+        added = placed(room) if room > 0 else []
+        limited = room < cap and len(placed(cap)) > len(added)
         pieces = pieces + added
         uncoloured = uncoloured and not added
     if uncoloured:
@@ -119,7 +122,7 @@ def build(mesh, image_rgba: Image.Image | None, options, analysis=None):
     ship = model.ship(pieces, best.pitch, image, options)
     result = hull.BuildResult(
         ship, best.iou, model.symmetric, notes, image.camera if image else None, image,
-        parts=_count_parts(best.layout))
+        parts=_count_parts(best.layout), limited=limited)
     return result
 
 
