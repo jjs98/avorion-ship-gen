@@ -46,6 +46,8 @@ _MIN_VISIBLE = 50
 # colours closer than this (CIELAB, lightness weighted down) are one colour
 _SAME_COLOUR = 10.0
 _LAB_WEIGHT = np.array([0.35, 1.0, 1.0])
+# largest change of exposure per channel that brings an image to the tone of another
+_GAIN = (0.5, 2.0)
 # rarer colours are taken for outliers, such as pixels of a neighbouring face at an edge
 _MIN_COLOUR_SHARE = 0.015
 _FALLBACK_RGB = (184, 168, 156)  # as hull.DEFAULT_COLOR
@@ -135,26 +137,140 @@ def analyse_image(mesh, image_rgba: Image.Image, max_colors: int = 5) -> ImageCo
     if camera.rivals:
         notes += (_AMBIGUOUS_NOTE,)
 
+    points, normals = _sample(mesh)
+    view = _view(mesh, points, normals, image, mask, camera)
+    if len(view.index) < _MIN_VISIBLE:
+        return plain(np.median(image[mask], axis=0), camera, *notes, _NO_CAMERA_NOTE)
+    return _from_samples(
+        points[view.index], normals[view.index], view.rgb, view.lit, view.patch, view.soft,
+        [(image, _core(mask))], camera, notes, max_colors)
+
+
+def analyse_images(mesh, images, cameras, max_colors: int = 5) -> ImageColors:
+    """The colours of a ship from several images: (number, cut out image) pairs and the camera
+    of each on this mesh.
+
+    Images that do not fit the mesh are left out. The others are brought to the exposure of
+    the best one, and every surface point takes the colour of the image that sees it best.
+    """
+    cuts = [(n, *_cut_to_ship(picture), camera) for (n, picture), camera in zip(images, cameras)]
+    shown = [(n, image, mask, camera) for n, image, mask, problem, camera in cuts if not problem]
+    notes = tuple(
+        f"Bild {n} zeigt kein freigestelltes Schiff; seine Farben wurden nicht verwendet."
+        for n, _, _, problem, _ in cuts if problem)
+    if not shown:
+        colour = tuple(_FALLBACK_RGB)
+        none = np.empty((0, 3))
+        return ImageColors(
+            none, none, np.empty(0, int), [colour], Camera(0.0, 0.0, 0.0, 0.0), notes, ())
+
+    reference = max(shown, key=lambda s: s[3].score)
+    used = [s for s in shown if s[3].score >= _SURE_SCORE] or [reference]
+    notes += tuple(
+        f"Bild {s[0]} passt nicht zur Form; seine Farben wurden nicht verwendet."
+        for s in shown if all(s is not u for u in used))
+    _, image, mask, camera = reference
+    if any(any(cut_sides(s[2])) for s in used):
+        notes += (_CUT_NOTE,)
+
+    def plain(*more):
+        colour = tuple(int(v) for v in np.round(np.median(image[mask], axis=0)))
+        none = np.empty((0, 3))
+        return ImageColors(none, none, np.empty(0, int), [colour], camera, notes + more, ())
+
+    if camera.score < MIN_SCORE:
+        return plain(_NO_CAMERA_NOTE)
+    if camera.score < _SURE_SCORE:
+        notes += (_UNSURE_NOTE,)
+    if all(s[3].rivals for s in used):
+        notes += (_AMBIGUOUS_NOTE,)
+
+    points, normals = _sample(mesh)
+    # one after the other: the matrix products crash on Windows when run in threads
+    views = [_view(mesh, points, normals, s[1], s[2], s[3]) for s in used]
+    if sum(len(v.index) for v in views) < _MIN_VISIBLE:
+        return plain(_NO_CAMERA_NOTE)
+
+    # how well an image sees a point: from the front, with many pixels, and a good camera
+    weights = np.zeros((len(used), len(points)))
+    for weight, (_, _, pixels, where), view in zip(weights, used, views):
+        facing = normals[view.index] @ view_axes(where.yaw, where.pitch)[2]
+        box = outline_box(pixels)
+        size = max(box[2] - box[0], box[3] - box[1])
+        weight[view.index] = facing * size**0.5 * where.score**8
+    best = weights.argmax(0)
+
+    tones = [_main_tone(v.lit, max_colors) if len(v.index) else None for v in views]
+    main = tones[next(k for k, s in enumerate(used) if s is reference)]
+    parts, pixels, offset = [], [], 0
+    for k, ((_, picture, shape, _), view, tone) in enumerate(zip(used, views, tones)):
+        if not len(view.index):
+            continue
+        gain = np.ones(3) if main is None else np.clip((main + 8) / (tone + 8), *_GAIN)
+        here = (best[view.index] == k) & (weights[k][view.index] > 0)
+        # patch numbers of different images must not meet; 0 stays "no patch"
+        patch = np.where(view.patch > 0, view.patch + offset, 0)
+        offset += int(view.patch.max(initial=0))
+        parts.append((view.index[here], *(
+            np.clip(values[here] * gain, 0, 255) for values in (view.rgb, view.lit, view.soft)),
+            patch[here]))
+        pixels.append((np.clip(picture * gain, 0, 255), _core(shape)))
+    index, raw, lit, soft, patch = (np.concatenate(values) for values in zip(*parts))
+    # in the order of the points, however many images there are
+    order = np.argsort(index, kind="stable")
+    index, raw, lit, soft, patch = (v[order] for v in (index, raw, lit, soft, patch))
+    return _from_samples(
+        points[index], normals[index], raw, lit, patch, soft, pixels, camera, notes, max_colors)
+
+
+@dataclass
+class _View:
+    """What one image shows of the sampled points."""
+
+    index: np.ndarray  # of the points it sees
+    rgb: np.ndarray  # their pixels
+    lit: np.ndarray  # without the light
+    patch: np.ndarray
+    soft: np.ndarray  # pixels of the smoothed image
+
+
+def _sample(mesh):
     points, faces = trimesh.sample.sample_surface(mesh, _SAMPLES, seed=0)
-    points = np.asarray(points)
     normals = np.asarray(mesh.face_normals)[faces]
     if mesh.volume < 0:  # faces wound inside out
         normals = -normals
+    return np.asarray(points), normals
+
+
+def _view(mesh, points, normals, image, mask, camera) -> _View:
     smooth = ndimage.median_filter(image, (3, 3, 1))  # without noise and single pixels
     visible, rgb, near, patch, soft = _visible_colors(
         mesh, points, normals, image, smooth, mask, camera)
-    if visible.sum() < _MIN_VISIBLE:
-        return plain(np.median(image[mask], axis=0), camera, *notes, _NO_CAMERA_NOTE)
-    points, normals, rgb = points[visible], normals[visible], rgb[visible]
-    lit = _without_shading(rgb, normals, near[visible])
+    index = np.flatnonzero(visible)
+    rgb = rgb[index]
+    lit = _without_shading(rgb, normals[index], near[index]) if len(index) else rgb
+    return _View(index, rgb, lit, patch[index], soft[index])
+
+
+def _core(mask: np.ndarray) -> np.ndarray:
+    # no pixels near the outline: a fringe of the background is no paint
+    return ndimage.binary_erosion(mask, iterations=max(2, max(mask.shape) // 200))
+
+
+def _main_tone(lit: np.ndarray, max_colors: int) -> np.ndarray:
+    """The typical pixel of the most frequent paint."""
+    return np.median(lit[_palette(lit, max_colors)[0] == 0], axis=0)
+
+
+def _from_samples(
+    points, normals, rgb, lit, patch, soft, pixels, camera, notes, max_colors: int
+) -> ImageColors:
+    """Palette and labels of seen points; pixels are (image, core) of the images."""
     labels, palette = _join_patches(
-        rgb, lit, patch[visible], _palette(lit, max_colors)[0], _directions(normals))
+        rgb, lit, patch, _palette(lit, max_colors)[0], _directions(normals))
     palette[0] = tuple(
         int(v) for v in np.round(np.percentile(lit[labels == 0], _BRIGHTNESS, axis=0)))
-    # no pixels near the outline: a fringe of the background is no paint
-    core = ndimage.binary_erosion(mask, iterations=max(2, max(mask.shape) // 200))
-    labels, palette, accents = _accents(
-        soft[visible], lit, labels, palette, image, core, max_colors)
+    labels, palette, accents = _accents(soft, lit, labels, palette, pixels, max_colors)
     labels, palette, accents = _distinct(labels, palette, accents)
     glow = _glowing(labels, palette)
     return ImageColors(points, normals, labels, palette, camera, notes, glow, accents)
@@ -449,11 +565,11 @@ def _join_patches(raw, rgb, patch, labels, directions):
     return labels, palette
 
 
-def _accents(rgb, lit, labels, palette, image, core, max_colors: int):
+def _accents(rgb, lit, labels, palette, pixels, max_colors: int):
     """Add the hues that no base colour has, such as small red or yellow marks.
 
-    rgb are smoothed image colours at the samples; core are the pixels of the image that are
-    clearly part of the ship. An accent needs a spot of its hue there. If there is no
+    rgb are smoothed image colours at the samples; pixels are (image, core) pairs, core being
+    the pixels that are clearly part of the ship. An accent needs a spot of its hue there. If there is no
     room, the rarest base colours are dropped, but two of them stay.
     """
     lab = _lab(rgb)
@@ -473,9 +589,8 @@ def _accents(rgb, lit, labels, palette, image, core, max_colors: int):
         return np.abs((hues - centre + 180) % 360 - 180) <= _ACCENT_HUE
 
     hues = hue_of(lab)
-    pixels = image[core]
-    spot_size = max(_ACCENT_SPOT, core.sum() * _ACCENT_SPOT_SHARE)
-    strong = _lab(pixels)
+    colours_of = [image[core] for image, core in pixels]
+    strong = _lab(np.concatenate(colours_of))
     strong_hues, odd = hue_of(strong), apart(strong)
     left = apart(lab)
     need = max(_ACCENT_SAMPLES, _ACCENT_SHARE * len(labels))
@@ -489,15 +604,12 @@ def _accents(rgb, lit, labels, palette, image, core, max_colors: int):
             break
         left &= ~group
         alike = odd & within(strong_hues, centre)
-        where = np.zeros(core.shape, bool)
-        where[core] = alike
-        spots, _ = ndimage.label(where, np.ones((3, 3)))
-        sizes = np.bincount(spots.ravel())
-        sizes[0] = 0
-        alike = sizes[spots[core]] >= spot_size
+        alike = np.concatenate([
+            _spots(part, core) for part, (_, core) in zip(
+                np.split(alike, np.cumsum([len(c) for c in colours_of])[:-1]), pixels)])
         if not alike.any():
             continue
-        alike, colours = strong[alike], pixels[alike]
+        alike, colours = strong[alike], np.concatenate(colours_of)[alike]
         chroma = np.hypot(alike[:, 1], alike[:, 2])
         colour = np.median(colours[chroma >= np.percentile(chroma, _STRONGEST)], axis=0)
         found.append((group, _saturated(colour)))
@@ -518,6 +630,16 @@ def _accents(rgb, lit, labels, palette, image, core, max_colors: int):
         labels[group] = len(palette) + number
     accents = tuple(range(len(palette), len(palette) + len(found)))
     return labels, palette + [colour for _, colour in found], accents
+
+
+def _spots(alike: np.ndarray, core: np.ndarray) -> np.ndarray:
+    """Of the alike pixels of the core, those that hang together."""
+    where = np.zeros(core.shape, bool)
+    where[core] = alike
+    spots, _ = ndimage.label(where, np.ones((3, 3)))
+    sizes = np.bincount(spots.ravel())
+    sizes[0] = 0
+    return sizes[spots[core]] >= max(_ACCENT_SPOT, core.sum() * _ACCENT_SPOT_SHARE)
 
 
 def _saturated(colour: np.ndarray) -> tuple[int, int, int]:

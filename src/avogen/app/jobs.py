@@ -28,7 +28,7 @@ from avogen.app.export import ExportError, save_ship
 from avogen.blockshapes import SHAPES_FILE
 from avogen.build import orient, views
 from avogen.build import colors as coloring
-from avogen.build.hull import BuildError, BuildResult, HullOptions, build_ship
+from avogen.build.hull import MAX_COLORS, BuildError, BuildResult, HullOptions, build_ship
 from avogen.shape.cutout import MAX_IMAGES, numbered
 from avogen.shape.setup import REPO_DIR
 from avogen.shipfile import Block, Ship
@@ -441,7 +441,8 @@ class JobStore:
             matrix = views.TURNED_OVER @ turn @ stood
             mirror = None if mirror is None else -mirror
             cameras = views.cameras([(path, matrix, mask) for _, mask in found.values()])
-        return mesh, mirror, notes, pictures[0][1], None
+        analysis = coloring.analyse_images(mesh, pictures, cameras, MAX_COLORS)
+        return mesh, mirror, notes, pictures[0][1], analysis
 
     def _watch(self, job: Job) -> None:
         """Follow the worker of a job, then build the first ship."""
