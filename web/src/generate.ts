@@ -1,5 +1,7 @@
 // State of "create a ship from an image". No DOM here; main.ts draws it.
-import { ApiError, type BuildSettings, type GeneratedShip, type jobApi, type JobStatus } from "./api";
+import {
+  ApiError, type BuildSettings, type GeneratedShip, type InteriorSettings, type jobApi, type JobStatus,
+} from "./api";
 
 export type GeneratorApi = typeof jobApi;
 
@@ -102,10 +104,23 @@ export class Generator {
   private failures = 0;
   private restoring = false;
   private cancelRequested = false;
+  private interiorDefaults?: InteriorSettings;
   private pollTimer?: ReturnType<typeof setTimeout>;
   private buildTimer?: ReturnType<typeof setTimeout>;
 
   constructor(private api: GeneratorApi, private store: Store) {}
+
+  /** The server has an interior; its defaults are what the first ship of a job gets. */
+  offerInterior(defaults: InteriorSettings): void {
+    this.interiorDefaults = defaults;
+    if (!this.state.settings.interior) {
+      this.set({ settings: { ...this.state.settings, interior: defaults } });
+    }
+  }
+
+  private defaults(): BuildSettings {
+    return { ...DEFAULT_SETTINGS, ...(this.interiorDefaults && { interior: this.interiorDefaults }) };
+  }
 
   /** Adds images of the same ship; those that cannot be sent are left out with a reason. */
   pick(picked: File[]): void {
@@ -165,7 +180,7 @@ export class Generator {
     this.failures = 0;
     this.restoring = false;
     this.state = {
-      ...initial(), phase: "running", files: this.state.files, fileError: this.state.fileError,
+      ...initial(), settings: this.defaults(), phase: "running", files: this.state.files, fileError: this.state.fileError,
       fileName: files.length > 1 ? `${files[0].name} und ${files.length - 1} weitere` : files[0].name,
       images: files.length, exportName: exportName(files[0].name), step: "Bild prüfen",
       startedAt: this.state.startedAt,
@@ -258,7 +273,7 @@ export class Generator {
       images: Number(saved.images) || 1,
       exportName: String(saved.exportName),
       startedAt: Number(saved.startedAt),
-      settings: { ...DEFAULT_SETTINGS, ...saved.settings },
+      settings: { ...this.defaults(), ...saved.settings },
     });
     void this.poll(this.generation);
   }
@@ -335,7 +350,7 @@ export class Generator {
     this.dispose();
     this.job = undefined;
     this.state = {
-      ...initial(), files, fileError,
+      ...initial(), settings: this.defaults(), files, fileError,
       error: silent ? undefined : GONE,
     };
     this.store.save(null);

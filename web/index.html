@@ -97,6 +97,24 @@
         <p id="build-error" class="error" role="alert"></p>
         <button type="button" id="rebuild" hidden>Erneut bauen</button>
 
+        <details id="interior-box" hidden>
+          <summary><h2>Innenleben</h2> <span id="interior-state" class="note"></span></summary>
+          <label><input type="checkbox" id="interior-on"> Innenleben einbauen</label>
+          <fieldset id="interior-settings">
+            <label for="ship-class">Klasse</label>
+            <select id="ship-class"></select>
+            <label for="material">Material</label>
+            <select id="material"></select>
+            <label for="armor">Panzerung</label>
+            <select id="armor" aria-describedby="armor-hint"></select>
+            <p id="armor-hint" class="warn"></p>
+            <button type="button" id="class-defaults">Vorgaben der Klasse</button>
+            <fieldset><legend>Immer dabei</legend><ul id="parts-always" class="parts"></ul></fieldset>
+            <fieldset><legend>Wählbar</legend><ul id="parts-optional" class="parts"></ul></fieldset>
+            <fieldset><legend>Extras</legend><ul id="parts-extra" class="parts"></ul></fieldset>
+          </fieldset>
+        </details>
+
         <h2>Export</h2>
         <form id="export-form">
           <label for="export-name">Name</label>
@@ -106,7 +124,7 @@
         <p id="exported" role="status"></p>
         <p id="export-error" class="error" role="alert"></p>
       </section>
-      <p class="note">Nur Hülle: Antrieb und Innenleben fehlen noch.</p>
+      <p class="note" id="hull-only">Nur Hülle: Antrieb und Innenleben fehlen noch.</p>
     </div>
 
     <div class="panel" role="tabpanel" id="panel-library" aria-labelledby="tab-library" hidden>
@@ -156,6 +174,11 @@
     <section id="ship-info" hidden>
       <h2 id="ship-name"></h2>
       <dl id="ship-facts"></dl>
+    </section>
+    <section id="values-box" aria-labelledby="values-title" hidden>
+      <h2 id="values-title">Werte</h2>
+      <dl id="values"></dl>
+      <ul id="interior-notes" class="notes" aria-label="Hinweise zum Innenleben"></ul>
     </section>
     <section id="block-info" aria-live="polite" hidden>
       <h2>Block</h2>

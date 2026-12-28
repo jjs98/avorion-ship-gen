@@ -33,6 +33,42 @@ export interface BuildSettings {
   shape: number; // number of the image whose 3D shape is built, 0: the best one
   lay: "auto" | "flat" | "upright"; // pose of the shape
   paint: "off" | "normal" | "fine"; // colour details from extra blocks
+  interior?: InteriorSettings; // only if the server offers it
+}
+
+export interface InteriorSettings {
+  enabled: boolean;
+  ship_class: string;
+  material: number;
+  armor: string | null; // null: as the class has it
+  amounts: Record<string, "less" | "normal" | "more">;
+  select: Record<string, boolean>; // parts switched by the user
+  extras: string[];
+}
+
+export interface InteriorComponent {
+  id: string;
+  name: string;
+  group: "always" | "optional" | "extra";
+  help: string;
+  built: number[]; // per wanted material the one that is used
+}
+
+export interface InteriorChoices {
+  materials: string[];
+  armor: { id: string; label: string }[];
+  armor_built: number[];
+  classes: { id: string; label: string; armor: string; preset: string[][] }[];
+  components: InteriorComponent[];
+  defaults: InteriorSettings;
+}
+
+export interface InteriorValues {
+  mass: number; max_velocity: number; acceleration: number; brake: number;
+  yaw: number; pitch: number; roll: number; energy_yield: number; energy_use: number;
+  stored_energy: number; shield: number; cargo: number; hangar: number; torpedoes: number;
+  sockets: number; crew_needed: number; crew_places: number; academy_places: number;
+  cloning_places: number; money: number; resources: number; estimated: string[];
 }
 
 export interface GeneratedShip extends Ship {
@@ -44,6 +80,8 @@ export interface GeneratedShip extends Ship {
   shapes?: number[]; // images that have a shape
   images?: number; // of the job
   one_sided?: number; // parts of a symmetric ship that are on one side only
+  values?: InteriorValues | null;
+  interior_notes?: string[]; // those of the notes that are about the interior
 }
 
 const NO_SERVER = "Server nicht erreichbar. Läuft „mise run app“ noch?";
@@ -80,6 +118,7 @@ const postJson = <T>(url: string, body: unknown) => requestJson<T>(url, {
 export const getShips = () => requestJson<ShipList>("/api/ships");
 export const getTextures = () => requestJson<TextureInfo>("/api/textures");
 export const getCatalog = () => requestJson<Catalog>("/api/catalog");
+export const getInteriorOptions = () => requestJson<InteriorChoices>("/api/interior/options");
 export const getShip = (name: string, signal: AbortSignal) =>
   requestJson<Ship>(`/api/ships/${encodeURIComponent(name)}`, { signal });
 
@@ -93,7 +132,8 @@ export const jobApi = {
       body = new FormData();
       for (const image of images) body.append("images", image);
     }
-    return requestJson<{ id: string }>("/api/jobs", { method: "POST", body });
+    // the first ship gets the default interior; older servers ignore the query
+    return requestJson<{ id: string }>("/api/jobs?innen=an", { method: "POST", body });
   },
   status: (id: string) => requestJson<JobStatus>(job(id)),
   cancel: (id: string) => requestJson<JobStatus>(job(id), { method: "DELETE" }),

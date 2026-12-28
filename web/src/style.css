@@ -83,6 +83,16 @@ button.primary:not(:disabled) { border-color: var(--accent); background: var(--a
 .previews button { right: 2px; }
 #shape-field { display: flex; flex-direction: column; gap: 8px; }
 .error { color: #ff9a8f; }
+.warn { margin: 0; color: #ffc53d; font-size: 12px; overflow-wrap: anywhere; }
+.warn:empty { display: none; }
+summary { cursor: pointer; padding: 2px 0; }
+summary h2 { display: inline; }
+#interior-box[open] { display: flex; flex-direction: column; gap: 8px; }
+#interior-box legend { padding: 0; margin-bottom: 4px; font-weight: 600; }
+.parts li { display: grid; grid-template-columns: minmax(0, 1fr) 100px; align-items: center; gap: 2px 8px; min-height: 30px; }
+.parts li + li { margin-top: 4px; }
+.parts p { grid-column: 1 / -1; font-size: 12px; }
+#values-box .notes { margin-top: 10px; }
 .notes li { padding: 6px 8px; border-left: 3px solid #ffc53d; background: var(--bg); overflow-wrap: anywhere; }
 .notes li + li { margin-top: 4px; }
 .notes:empty { display: none; }

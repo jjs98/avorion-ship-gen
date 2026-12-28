@@ -1,10 +1,11 @@
 import "./style.css";
 import {
-  getCatalog, getShip, getShips, getTextures, jobApi, type Ship, type ShipList,
+  getCatalog, getInteriorOptions, getShip, getShips, getTextures, jobApi, type Ship, type ShipList,
 } from "./api";
 import {
   canBuild, canCancel, canExport, canStart, duration, Generator, MAX_IMAGES, type GeneratorState,
 } from "./generate";
+import { InteriorPanel } from "./interiorPanel";
 import { GROUPS, materialName, orientation, typeInfo, groupOf, type Catalog, type ShipBlock } from "./geometry";
 import { TextureSwitch, type SwitchState } from "./textureSwitch";
 import { Viewer, type Axis, type Direction, type Display, type Pose, type View } from "./viewer";
@@ -64,6 +65,7 @@ const store = {
   },
 };
 const generator = new Generator(jobApi, store);
+const interior = new InteriorPanel((settings) => generator.change({ interior: settings }));
 
 // writes only on a change, so that live regions do not repeat themselves
 function write(id: string, text: string): void {
@@ -209,6 +211,7 @@ function drawStage(): void {
   const ship = shownShip();
   const key = (tab === "create" ? state.shipJob : current) ?? "";
   write("rebuilding", tab === "create" && state.building && ship ? "Wird neu gebaut …" : "");
+  interior.showValues(tab === "create" ? state.ship : undefined);
 
   // a failure is shown by stageMessage
   if (ship && !catalog) loadCatalog().catch(() => {});
@@ -386,7 +389,9 @@ function drawPanel(): void {
   write("summary", summary(state));
   if (ship?.notes !== notesShown) {
     notesShown = ship?.notes;
-    element("notes").replaceChildren(...(notesShown ?? []).map((note) => {
+    // those about the interior stand below its values
+    const hull = (notesShown ?? []).filter((note) => !ship?.interior_notes?.includes(note));
+    element("notes").replaceChildren(...hull.map((note) => {
       const item = document.createElement("li");
       item.textContent = note;
       return item;
@@ -411,6 +416,7 @@ function drawPanel(): void {
   for (const [key, id] of Object.entries(flags)) {
     element<HTMLInputElement>(id).checked = settings[key as keyof typeof flags];
   }
+  interior.draw(settings.interior, canBuild(state));
   write("build-error", state.buildError ?? "");
   element("rebuild").hidden = !state.buildError;
 
@@ -572,8 +578,18 @@ element("clear").addEventListener("click", () => {
   element("choose").focus();
 });
 shape.addEventListener("change", () => generator.change({ shape: Number(shape.value) }));
+// a server from before the interior has no such address: the section stays away
+function loadInterior(): void {
+  getInteriorOptions().then((choices) => {
+    interior.offer(choices);
+    generator.offerInterior(choices.defaults);
+    drawPanel();
+  }, () => {});
+}
+
 element("generate").addEventListener("click", () => {
   retryCatalog();
+  loadInterior();
   void generator.start();
 });
 element("cancel").addEventListener("click", () => void generator.cancel());
@@ -632,5 +648,6 @@ display.cut = Number(cut.value) / Number(cut.max);
 generator.restore();
 drawPanel();
 drawStage();
+loadInterior();
 void loadList();
 void textureSwitch.load();
