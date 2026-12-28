@@ -99,3 +99,21 @@ def test_images_that_all_do_not_fit_give_one_colour():
     image.paste((200, 10, 10, 255), (10, 10, 90, 90))
     result = coloring.analyse_images(mesh, [(1, image), (2, image)], [Camera(0, 0, 0, 0.3)] * 2)
     assert len(result.palette) == 1 and not len(result.points)
+
+
+def test_a_frequent_paint_is_not_displaced_by_tiny_marks():
+    """An orange on a tenth of a dark ship outranks specks of three other hues."""
+    mesh, colors = painted(
+        (box((2.4, 0.6, 5)), (34, 33, 32)),
+        (box((1.4, 0.1, 1.6), (0.3, 0.33, 1.2)), (160, 74, 48)),
+        (box((1.2, 0.1, 1.2), (-0.4, 0.33, -1.2)), (95, 94, 92)),
+        (box((0.14, 0.1, 0.2), (-0.9, 0.33, 1.8)), (30, 60, 190)),
+        (box((0.14, 0.1, 0.2), (-0.9, 0.33, 1.0)), (190, 180, 40)),
+        (box((0.14, 0.1, 0.2), (-0.9, 0.33, 0.4)), (40, 170, 60)))
+    result = merged(mesh, [view(mesh, colors, **TOP)])
+    orange = where(result, (160, 74, 48))
+    assert 0.05 < orange.mean() < 0.3, result.palette
+    [k] = set(result.labels[orange])
+    assert k in result.accents
+    # its own colour, not that of its most colourful pixels made stronger
+    assert np.abs(np.array(result.palette[k]) - (160, 74, 48)).max() < 25

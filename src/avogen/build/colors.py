@@ -21,7 +21,7 @@ if TYPE_CHECKING:
     from avogen.build.hull import Cells
 
 # below this overlap of the outlines the camera is not trusted, below the second it is doubted
-MIN_SCORE, _SURE_SCORE = 0.6, 0.75
+MIN_SCORE, SURE_SCORE = 0.6, 0.75
 # longer side of the image that is analysed, and the smallest ship in it that counts
 _MAX_SIDE, _MIN_SIDE, _MIN_PIXELS = 1024, 16, 200
 # parts of the mask smaller than this share of the largest one are specks
@@ -74,6 +74,9 @@ _BRIGHTNESS = 50
 # pixels of the image
 _ACCENT_CHROMA, _ACCENT_HUE, _ACCENT_SHARE, _ACCENT_SAMPLES = 12.0, 30.0, 0.001, 8
 _STRONGEST = 90  # percentile
+# a paint with a hue of its own is an accent too up to this share; from the second share on its
+# marks are so large that their own typical colour is meant
+_ACCENT_MOST, _ACCENT_LARGE = 0.25, 0.02
 _ACCENT_SPOT, _ACCENT_SPOT_SHARE = 4, 1e-4  # pixels that hang together
 # accents look pale on a ship: their distance from grey grows by this, at the same brightness
 _ACCENT_BOOST = 1.5
@@ -154,7 +157,7 @@ def analyse_image(mesh, image_rgba: Image.Image, max_colors: int = 5) -> ImageCo
     notes = (_CUT_NOTE,) if any(cut_sides(mask)) else ()
     if camera.score < MIN_SCORE:
         return plain(np.median(image[mask], axis=0), camera, *notes, _NO_CAMERA_NOTE)
-    if camera.score < _SURE_SCORE:
+    if camera.score < SURE_SCORE:
         notes += (_UNSURE_NOTE,)
     if camera.rivals:
         notes += (_AMBIGUOUS_NOTE,)
@@ -189,7 +192,7 @@ def analyse_images(mesh, images, cameras, max_colors: int = 5) -> ImageColors:
             none, none, np.empty(0, int), [colour], Camera(0.0, 0.0, 0.0, 0.0), notes, ())
 
     reference = max(shown, key=lambda s: s[3].score)
-    used = [s for s in shown if s[3].score >= _SURE_SCORE] or [reference]
+    used = [s for s in shown if s[3].score >= SURE_SCORE] or [reference]
     notes += tuple(
         f"Bild {s[0]} passt nicht zur Form; seine Farben wurden nicht verwendet."
         for s in shown if all(s is not u for u in used))
@@ -204,7 +207,7 @@ def analyse_images(mesh, images, cameras, max_colors: int = 5) -> ImageColors:
 
     if camera.score < MIN_SCORE:
         return plain(_NO_CAMERA_NOTE)
-    if camera.score < _SURE_SCORE:
+    if camera.score < SURE_SCORE:
         notes += (_UNSURE_NOTE,)
     if all(s[3].rivals for s in used):
         notes += (_AMBIGUOUS_NOTE,)
@@ -723,10 +726,23 @@ def _accents(rgb, lit, labels, palette, pixels, max_colors: int):
 
     rgb are smoothed image colours at the samples; pixels are (image, core) pairs, core being
     the pixels that are clearly part of the ship. An accent needs a spot of its hue there. If there is no
-    room, the rarest base colours are dropped, but two of them stay.
+    room, the rarest base colours are dropped, but two of them stay. Base colours with a hue that
+    the main colour does not have are accents themselves unless they cover much of the ship or
+    glow.
     """
     lab = _lab(rgb)
     base = np.array([np.median(lab[labels == k, 1:], 0) for k in range(len(palette))])
+    share = np.bincount(labels, minlength=len(palette)) / len(labels)
+    away = np.abs((np.degrees(np.arctan2(base[:, 1], base[:, 0]) - np.arctan2(*base[0, ::-1]))
+                   + 180) % 360 - 180)
+    chroma = np.hypot(*base.T)
+    own = ((chroma > _ACCENT_CHROMA) & (share <= _ACCENT_MOST)
+           & ((chroma[0] <= _ACCENT_CHROMA) | (away > _ACCENT_HUE)))
+    own[[0, *_glowing(labels, palette)]] = False  # lights are kept however small as well
+    if own.any():
+        given = labels, palette
+        labels, palette = _without(lit, labels, palette, np.flatnonzero(~own))
+        base = base[~own]
 
     def apart(values):
         """Far from every base colour, and no shade of one that has a hue."""
@@ -764,25 +780,39 @@ def _accents(rgb, lit, labels, palette, pixels, max_colors: int):
             continue
         alike, colours = strong[alike], np.concatenate(colours_of)[alike]
         chroma = np.hypot(alike[:, 1], alike[:, 2])
-        colour = np.median(colours[chroma >= np.percentile(chroma, _STRONGEST)], axis=0)
-        found.append((group, _saturated(colour)))
+        if group.mean() >= _ACCENT_LARGE:
+            # pixels that are mixed with the surroundings are those of the nearer colour
+            colourful = np.hypot(lab[:, 1], lab[:, 2])
+            group &= colourful >= np.percentile(colourful[group], _STRONGEST) / 2
+            colour = tuple(int(v) for v in np.round(np.median(lit[group], axis=0)))
+        else:
+            colour = _saturated(
+                np.median(colours[chroma >= np.percentile(chroma, _STRONGEST)], axis=0))
+        found.append((group, colour))
     if not found:
-        return labels, palette, ()
+        return *(given if own.any() else (labels, palette)), ()
 
     found = sorted(found, key=lambda f: -f[0].sum())[:max_colors - min(len(palette), 2)]
     keep = min(len(palette), max_colors - len(found))
     if keep < len(palette):
-        values = _lab(lit) * _LAB_WEIGHT
-        centres = np.array([np.median(values[labels == k], 0) for k in range(keep)])
-        dropped = labels >= keep
-        labels = labels.copy()
-        labels[dropped] = ((values[dropped, None] - centres) ** 2).sum(-1).argmin(1)
-        palette = palette[:keep]
+        labels, palette = _without(lit, labels, palette, np.arange(keep))
     labels = labels.copy()
     for number, (group, _) in enumerate(found):
         labels[group] = len(palette) + number
     accents = tuple(range(len(palette), len(palette) + len(found)))
     return labels, palette + [colour for _, colour in found], accents
+
+
+def _without(lit: np.ndarray, labels: np.ndarray, palette: list, kept: np.ndarray) -> tuple:
+    """(labels, palette) with only the kept colours: the others' samples take the nearest."""
+    values = _lab(lit) * _LAB_WEIGHT
+    centres = np.array([np.median(values[labels == k], 0) for k in kept])
+    rank = np.full(len(palette), -1)
+    rank[kept] = np.arange(len(kept))
+    dropped = rank[labels] < 0
+    labels = rank[labels]
+    labels[dropped] = ((values[dropped, None] - centres) ** 2).sum(-1).argmin(1)
+    return labels, [palette[k] for k in kept]
 
 
 def _spots(alike: np.ndarray, core: np.ndarray) -> np.ndarray:
