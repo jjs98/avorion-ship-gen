@@ -1,11 +1,12 @@
 import "./style.css";
 import {
-  getCatalog, getShip, getShips, getTextures, jobApi, type ApiError, type Ship, type ShipList,
+  getCatalog, getShip, getShips, getTextures, jobApi, type Ship, type ShipList,
 } from "./api";
 import {
   canBuild, canCancel, canExport, canStart, duration, Generator, MAX_IMAGES, type GeneratorState,
 } from "./generate";
 import { GROUPS, materialName, orientation, typeInfo, groupOf, type Catalog, type ShipBlock } from "./geometry";
+import { TextureSwitch, type SwitchState } from "./textureSwitch";
 import { Viewer, type Axis, type Direction, type Display, type Pose, type View } from "./viewer";
 
 const element = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -217,6 +218,7 @@ function drawStage(): void {
     if (drawn && pose) poses[drawn.tab] = { key: drawn.key, pose };
     drawn = next;
     if (next) {
+      retryTextures();
       if (hiddenFor[next.tab] !== next.key) hiddenGroups[next.tab].clear();
       hiddenFor[next.tab] = next.key;
       display.hidden = hiddenGroups[next.tab];
@@ -487,31 +489,40 @@ edges.addEventListener("change", () => {
   display.edges = edges.checked;
   viewer?.update(display);
 });
-// remembered in the browser; without storage it starts switched on
+// without storage the switch starts on and is not remembered
 const TEXTURES_KEY = "avogen.textures";
-textures.addEventListener("change", () => {
-  display.textures = textures.checked;
-  try { localStorage.setItem(TEXTURES_KEY, textures.checked ? "on" : "off"); } catch { /* not remembered */ }
-  viewer?.update(display);
-});
+const textureSwitch = new TextureSwitch(getTextures, {
+  load: () => {
+    try { return localStorage.getItem(TEXTURES_KEY); } catch { return null; }
+  },
+  save: (value) => {
+    try { localStorage.setItem(TEXTURES_KEY, value); } catch { /* not remembered */ }
+  },
+}, showTextures, (info) => viewer?.setTextures(info));
 
-async function loadTextures(): Promise<void> {
-  let problem = "";
-  try {
-    const info = await getTextures();
-    if (info.available) viewer?.setTextures(info);
-    else problem = "Texturen: Avorion nicht gefunden (AVORION_DIR setzen).";
-  } catch (error) {
-    problem = (error as ApiError).status === 404
-      ? "Texturen: erst nach einem Neustart der App."
-      : "Texturen sind gerade nicht verfügbar.";
-  }
-  textures.disabled = !!problem;
-  if (problem) textures.checked = false;
-  write("texture-note", problem);
+function showTextures({ on, disabled, note }: SwitchState): void {
+  textures.checked = on;
+  // not "disabled": the keyboard still reaches the switch and hears why
+  textures.setAttribute("aria-disabled", String(disabled));
+  write("texture-note", note);
+  if (display.textures === on) return;
+  display.textures = on;
+  viewer?.update(display);
 }
+
+// a failure may have passed: try again when the user moves on
+function retryTextures(): void {
+  void textureSwitch.load();
+  viewer?.retryTextures();
+}
+
+textures.addEventListener("change", () => textureSwitch.toggle(textures.checked));
+if (viewer) viewer.onMissing = (missing) => textureSwitch.missing(missing);
 search.addEventListener("input", showList);
-element("reload").addEventListener("click", () => void loadList());
+element("reload").addEventListener("click", () => {
+  retryTextures();
+  void loadList();
+});
 
 for (const button of tabButtons) button.addEventListener("click", () => selectTab(button));
 element("tabs").addEventListener("keydown", (event) => {
@@ -614,15 +625,12 @@ setInterval(() => {
   if (phase === "uploading" || phase === "running") write("elapsed", clock(startedAt));
 }, 1000);
 
-try {
-  textures.checked = localStorage.getItem(TEXTURES_KEY) !== "off";
-} catch { /* stays on */ }
 // the browser may restore form values after a reload
-display.textures = textures.checked;
+showTextures(textureSwitch.state);
 display.edges = edges.checked;
 display.cut = Number(cut.value) / Number(cut.max);
 generator.restore();
 drawPanel();
 drawStage();
 void loadList();
-void loadTextures();
+void textureSwitch.load();

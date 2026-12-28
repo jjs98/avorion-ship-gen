@@ -6,10 +6,13 @@ import { mapsFor, type Look, type Maps, type TextureCache, type TextureInfo } fr
 // parts whose picture fills each face once instead of repeating along the ship
 const PER_FACE = new Set(["academy", "dock", "thruster", "torpedotube", "torpedostorage"]);
 const ENGINE_GLOW = "vec3(0.25, 0.6, 1.0)";
+/** Masked parts without a second colour: 0.55 of the block colour in sRGB, here in linear light. */
+export const MASK_SHADE = new THREE.Color().setRGB(0.55, 0, 0, THREE.SRGBColorSpace).r;
 
 export function texturedMaterial(
   look: Look, material: number, info: TextureInfo, cache: TextureCache<THREE.Texture>,
   options: THREE.MeshLambertMaterialParameters,
+  glows = true, // off for the inside faces of the cut view
 ): THREE.Material {
   if (look === "light") {
     // glows: unlit in its own colour
@@ -23,7 +26,7 @@ export function texturedMaterial(
   }
   const used = (slot: keyof Maps) => `game_${slot}` in uniforms;
   const engine = look === "engine";
-  const key = [...Object.keys(uniforms).sort(), PER_FACE.has(look), engine].join();
+  const key = [...Object.keys(uniforms).sort(), PER_FACE.has(look), engine, glows].join();
 
   const result = new THREE.MeshLambertMaterial(options);
   result.customProgramCacheKey = () => key;
@@ -55,7 +58,7 @@ export function texturedMaterial(
       diffuseColor.rgb *= plate;`;
     // without a second colour the masked parts are a darker shade of the block colour
     if (used("plate") && used("mask")) color += `
-      vec3 second = mix(vColor.rgb * 0.55, pow(vSecondary.rgb, vec3(2.2)), vSecondary.a);
+      vec3 second = mix(vColor.rgb * ${MASK_SHADE.toFixed(4)}, pow(vSecondary.rgb, vec3(2.2)), vSecondary.a);
       diffuseColor.rgb = mix(diffuseColor.rgb, plate * second, texture2D(game_mask, vTileUv).a);`;
     // a second colour tints the part picture
     if (used("overlay")) color += `
@@ -76,13 +79,13 @@ export function texturedMaterial(
     }
 
     let glow = "";
-    if (used("windows")) glow += `
+    if (glows && used("windows")) glow += `
       vec4 window = texture2D(game_windows, vTileUv / 8.0);
       vec3 lit = mix(vec3(1.0, 0.72, 0.36), pow(vSecondary.rgb, vec3(2.2)) * 2.5, vSecondary.a);
       diffuseColor.rgb *= 1.0 - window.a;
       totalEmissiveRadiance += lit * window.rgb * window.a;`;
     // the back of an engine: a glowing nozzle with a white core
-    if (engine) glow += `
+    if (glows && engine) glow += `
       vec2 off = abs(vFaceUv - 0.5) * 2.0;
       float ring = vBack * (1.0 - smoothstep(0.68, 0.8, max(off.x, off.y)));
       float core = 1.0 - smoothstep(0.2, 0.55, max(off.x, off.y));

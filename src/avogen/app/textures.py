@@ -143,16 +143,20 @@ class Textures:
         return {"available": bool(names), "names": names, "types": type_looks()}
 
     def file(self, name: str) -> Path | None:
-        """The cached PNG of a listed texture, made if missing or older than the game's file."""
+        """The cached PNG of a listed texture, made anew when the game's file or folder changed."""
         # only names of the list become paths, so a name cannot leave the folders
         source = self._sources().get(name)
         if source is None:
             return None
         target = self._cache_dir / f"{name}.png"
+        stamp = target.with_suffix(".source")  # which file the PNG was made from
         try:
             with self._lock:
-                if not target.is_file() or target.stat().st_mtime < source.stat().st_mtime:
+                made_from = f"{source.resolve()}\n{source.stat().st_mtime_ns}"
+                if (not target.is_file() or not stamp.is_file()
+                        or stamp.read_text(encoding="utf-8") != made_from):
                     self._shrink(source, target, WINDOW_SIZE if name.endswith("_windows") else MAX_SIZE)
+                    stamp.write_text(made_from, encoding="utf-8")
         except (OSError, ValueError, SyntaxError):  # what Pillow raises for broken files
             return None
         return target

@@ -69,11 +69,22 @@ interface Disposable {
 export class TextureCache<T extends Disposable> {
   private ready = new Map<string, T>();
   private asked = new Set<string>(); // loading, loaded or failed
+  private failed = new Set<string>();
 
   constructor(
     private load: (name: string, done: (ok: boolean) => void) => T,
     private onChange: () => void,
   ) {}
+
+  get missing(): boolean {
+    return this.failed.size > 0;
+  }
+
+  /** Forgets the failures, so that the next get asks again. */
+  retry(): void {
+    for (const name of this.failed) this.asked.delete(name);
+    this.failed.clear();
+  }
 
   /** The texture once it has arrived; the first call asks for it. */
   get(name: string): T | undefined {
@@ -87,8 +98,12 @@ export class TextureCache<T extends Disposable> {
           early = ok;
           return;
         }
-        if (!ok) return texture.dispose();
-        this.ready.set(name, texture);
+        if (ok) {
+          this.ready.set(name, texture);
+        } else {
+          texture.dispose();
+          this.failed.add(name);
+        }
         this.onChange();
       };
       texture = this.load(name, finish);

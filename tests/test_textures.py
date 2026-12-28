@@ -2,6 +2,8 @@
 
 import io
 import os
+import time
+from concurrent.futures import ThreadPoolExecutor
 
 import pytest
 from fastapi.testclient import TestClient
@@ -128,3 +130,46 @@ def test_the_game_is_found_in_a_steam_library(monkeypatch, tmp_path):
     monkeypatch.setattr(textures, "_steam_roots", lambda: [steam])
 
     assert textures.find_game() == found
+
+
+def test_another_install_with_older_files_replaces_the_cache(tmp_path, game):
+    image(client(tmp_path, game).get("/api/textures/generator"))
+    other = tmp_path / "other"
+    blocks = other / "data" / "textures" / "blocks"
+    blocks.mkdir(parents=True)
+    Image.new("RGBA", (32, 32), (7, 7, 7, 255)).save(blocks / "generator.png")
+    os.utime(blocks / "generator.png", (1_000_000, 1_000_000))
+
+    assert image(client(tmp_path, other).get("/api/textures/generator")).getpixel((0, 0)) == (7, 7, 7, 255)
+
+
+def test_concurrent_first_requests_shrink_once(tmp_path, game, monkeypatch):
+    store = textures.Textures(game, tmp_path / "cache")
+    shrunk = []
+    shrink = store._shrink
+
+    def slow(source, target, size):
+        shrunk.append(source.name)
+        time.sleep(0.05)
+        shrink(source, target, size)
+
+    monkeypatch.setattr(store, "_shrink", slow)
+    with ThreadPoolExecutor(8) as pool:
+        paths = list(pool.map(store.file, ["plates0"] * 8))
+
+    assert shrunk == ["plates0.bmp"]
+    assert all(path == tmp_path / "cache" / "plates0.png" for path in paths)
+    assert Image.open(paths[0]).size == (512, 512)
+
+
+def test_the_game_folder_stays_as_it_was(tmp_path, game):
+    def listing():
+        return sorted(
+            (str(p.relative_to(game)), p.stat().st_size, p.stat().st_mtime_ns) for p in game.rglob("*"))
+
+    before = listing()
+    api = client(tmp_path, game)
+    for name in api.get("/api/textures").json()["names"]:
+        image(api.get(f"/api/textures/{name}"))
+
+    assert listing() == before

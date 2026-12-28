@@ -54,6 +54,7 @@ export class Viewer {
   private info?: TextureInfo;
   private cache: TextureCache<THREE.Texture>;
   private rebuild?: ReturnType<typeof setTimeout>;
+  onMissing: (missing: boolean) => void = () => {}; // whether a texture could not be loaded
 
   constructor(
     private canvas: HTMLCanvasElement,
@@ -67,6 +68,7 @@ export class Viewer {
       (name, done) => loadTexture(name, anisotropy, done),
       () => {
         // textures arrive one by one: rebuild once for those that come together
+        this.onMissing(this.cache.missing);
         clearTimeout(this.rebuild);
         this.rebuild = setTimeout(() => this.display && this.update(this.display), 100);
       },
@@ -131,6 +133,14 @@ export class Viewer {
       this.controls.update();
       this.render();
     }
+  }
+
+  /** Asks again for textures that failed. */
+  retryTextures(): void {
+    if (!this.cache.missing) return;
+    this.cache.retry();
+    this.onMissing(false);
+    if (this.display) this.update(this.display);
   }
 
   /** What the game offers; textures are loaded as ships need them. */
@@ -198,8 +208,8 @@ export class Viewer {
         opacity: see ? 0.15 : 1,
         depthWrite: !see,
       };
-      const create = (): THREE.Material => look
-        ? texturedMaterial(look, blockMaterial, info!, this.cache, options)
+      const create = (glows = true): THREE.Material => look
+        ? texturedMaterial(look, blockMaterial, info!, this.cache, options, glows)
         : new THREE.MeshLambertMaterial(options);
       const material = create();
       const userData = { blocks, blockOfTriangle: data.blockOfTriangle };
@@ -221,7 +231,7 @@ export class Viewer {
         // Inside faces of cut blocks. They coincide with faces of the neighbours and are pulled
         // forward, so the cut shows the colour of the block that is cut.
         material.side = THREE.FrontSide;
-        const inner = create(); // clone() would lose the shader of a textured material
+        const inner = create(false); // clone() would lose the shader of a textured material
         inner.side = THREE.BackSide;
         inner.polygonOffsetFactor = -1;
         inner.polygonOffsetUnits = -1;

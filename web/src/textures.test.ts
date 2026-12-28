@@ -84,3 +84,24 @@ describe("TextureCache", () => {
     expect(asked).toBe(1);
   });
 });
+
+describe("TextureCache after a failure", () => {
+  it("tells that one is missing and asks again on retry", () => {
+    let ok = false;
+    let changes = 0;
+    const cache = new TextureCache((_name, finish) => {
+      finish(ok);
+      return { dispose: () => {} };
+    }, () => changes++);
+
+    expect(cache.get("plates0")).toBeUndefined();
+    expect(cache.missing).toBe(true);
+    expect(changes).toBe(1);
+
+    ok = true;
+    cache.retry();
+
+    expect(cache.missing).toBe(false);
+    expect(cache.get("plates0")).toBeDefined();
+  });
+});
