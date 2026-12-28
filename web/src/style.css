@@ -94,6 +94,15 @@ summary h2 { display: inline; }
 .parts p { grid-column: 1 / -1; font-size: 12px; }
 #values-box .notes { margin-top: 10px; }
 #more-notes { margin-top: 8px; }
+#targets-box[open] { display: flex; flex-direction: column; gap: 8px; }
+/* greyed out once, not once per nested fieldset */
+.panel fieldset:disabled fieldset { opacity: 1; }
+.checks li { display: flex; gap: 8px; padding: 4px 0; overflow-wrap: anywhere; }
+.checks:empty { display: none; }
+.checks .mark { flex: none; font-weight: 700; }
+.checks .met .mark { color: #6fd68a; }
+.checks .missed .mark { color: #ff9a8f; }
+#length-result:not(:empty) { margin: 4px 0 8px; }
 .notes li { padding: 6px 8px; border-left: 3px solid #ffc53d; background: var(--bg); overflow-wrap: anywhere; }
 .notes li + li { margin-top: 4px; }
 .notes:empty { display: none; }
@@ -170,6 +179,8 @@ dd { margin: 0; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
 
 /* narrow: the ship stays on top while the settings below are used */
 @media (max-width: 899.98px) {
+  /* what is scrolled into view, also by a click tool, stops below the ship */
+  html { scroll-padding-top: max(45vh, 280px); }
   body { display: flex; flex-direction: column; }
   main {
     order: -1;
@@ -184,5 +195,4 @@ dd { margin: 0; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
   .toolbar { gap: 4px 8px; padding: 6px 8px; font-size: 13px; }
   .toolbar button { padding: 2px 7px; }
   .hint { display: none; }
-  aside :focus { scroll-margin-top: max(45vh, 280px); }
 }

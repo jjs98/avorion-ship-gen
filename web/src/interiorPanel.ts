@@ -3,6 +3,7 @@ import type { GeneratedShip, InteriorChoices, InteriorComponent, InteriorSetting
 import {
   AMOUNTS, armorLabel, groupNotes, isOn, materialHint, setAmount, setOn, valueRows, type Amount,
 } from "./interior";
+import { checkRows, lengthText } from "./targets";
 
 const element = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 
@@ -115,9 +116,16 @@ export class InteriorPanel {
   /** The values and hints of the shown ship, on the right. */
   showValues(ship: GeneratedShip | undefined): void {
     const notes = ship?.interior_notes ?? [];
-    element("values-box").hidden = !ship?.values && !notes.length;
+    const checks = checkRows(ship?.checks ?? []);
+    element("values-box").hidden = !ship?.values && !notes.length && !checks.length;
     if (ship === this.shown) return;
     this.shown = ship;
+    element("checks").replaceChildren(...checks.map(({ met, mark, text }) => {
+      const sign = make("span", { textContent: mark, className: "mark" });
+      sign.setAttribute("aria-hidden", "true"); // the text says the same
+      return make("li", { className: met ? "met" : "missed" }, sign, text);
+    }));
+    write(element("length-result"), checks.length ? lengthText(ship?.length) : "");
     element("values").replaceChildren(...(ship?.values ? valueRows(ship.values) : []).flatMap(
       ([term, value]) => [make("dt", { textContent: term }), make("dd", { textContent: value })]));
     const estimates = (ship?.values?.estimated ?? []).map((text) => `Geschätzt – ${text}`);

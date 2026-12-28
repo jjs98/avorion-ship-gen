@@ -93,7 +93,7 @@ export function buildingText(ship: GeneratedShip | undefined, settings?: Interio
 }
 
 // remarks that hold for nearly every ship
-const GENERAL = [/gröber aufgeteilt/, /beim Boosten/, /^Geschätzt/];
+const GENERAL = [/gröber aufgeteilt/, /beim Boosten/, /^Geschätzt/, /^Fighter-Slots zählen/];
 const LEFT_OUT = /^(.+): in (\S+) nicht baubar, weggelassen\.$/;
 
 /** What was left out or replaced and warnings first; the general remarks apart. */

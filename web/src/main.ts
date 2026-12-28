@@ -1,12 +1,14 @@
 import "./style.css";
 import {
-  getCatalog, getInteriorOptions, getShip, getShips, getTextures, jobApi, type Ship, type ShipList,
+  getCatalog, getImpossible, getInteriorOptions, getShip, getShips, getTextures, jobApi, type Ship, type ShipList,
 } from "./api";
 import {
   canBuild, canCancel, canExport, canStart, duration, Generator, MAX_IMAGES, type GeneratorState,
 } from "./generate";
 import { buildingText, choicesLoader } from "./interior";
 import { InteriorPanel } from "./interiorPanel";
+import { impossibleLoader } from "./targets";
+import { TargetsPanel } from "./targetsPanel";
 import { GROUPS, materialName, orientation, typeInfo, groupOf, type Catalog, type ShipBlock } from "./geometry";
 import { TextureSwitch, type SwitchState } from "./textureSwitch";
 import { Viewer, type Axis, type Direction, type Display, type Pose, type View } from "./viewer";
@@ -67,6 +69,8 @@ const store = {
 };
 const generator = new Generator(jobApi, store);
 const interior = new InteriorPanel((settings) => generator.change({ interior: settings }));
+const targets = new TargetsPanel((wanted) => generator.change({ targets: wanted }));
+const askImpossible = impossibleLoader(getImpossible, (found) => targets.showImpossible(found));
 
 // writes only on a change, so that live regions do not repeat themselves
 function write(id: string, text: string): void {
@@ -424,6 +428,9 @@ function drawPanel(): void {
     if (ship?.values) void loadInterior();
   }
   interior.draw(settings.interior, canBuild(state));
+  const enabled = !!settings.interior?.enabled;
+  targets.draw(settings.targets, enabled, canBuild(state));
+  askImpossible(enabled ? settings.interior : undefined, settings.targets);
   write("build-error", state.buildError ?? "");
   element("rebuild").hidden = !state.buildError;
 
@@ -588,6 +595,7 @@ shape.addEventListener("change", () => generator.change({ shape: Number(shape.va
 // a server from before the interior has no such address: the section stays away
 const loadInterior = choicesLoader(getInteriorOptions, (choices) => {
   interior.offer(choices);
+  targets.offer(choices);
   generator.offerInterior(choices.defaults);
   drawPanel();
 });

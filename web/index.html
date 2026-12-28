@@ -81,8 +81,10 @@
             <option value="off">Aus</option>
           </select>
           <label for="length">Länge (5 bis 2000)</label>
-          <input type="number" id="length" min="5" max="2000" step="any" required autocomplete="off">
+          <input type="number" id="length" min="5" max="2000" step="any" required autocomplete="off"
+            aria-describedby="length-note">
           <p id="length-error" class="error" role="alert"></p>
+          <p id="length-note" class="note" role="status"></p>
           <label for="paint">Farbdetails</label>
           <select id="paint">
             <option value="off">Aus</option>
@@ -103,6 +105,42 @@
           <fieldset id="interior-settings">
             <label for="ship-class">Klasse</label>
             <select id="ship-class"></select>
+            <details id="targets-box" hidden>
+              <summary>Zielvorgaben <span id="targets-count" class="note"></span></summary>
+              <p id="targets-off" class="note" hidden>Ohne Innenleben wirken die Zielvorgaben nicht.</p>
+              <fieldset id="targets">
+              <label for="target-max_credits">Höchstkosten (Credits)</label>
+              <input type="number" id="target-max_credits" min="0" step="any" placeholder="egal" autocomplete="off" aria-describedby="impossible-max_credits error-max_credits">
+              <p id="impossible-max_credits" class="warn" role="status"></p>
+              <p id="error-max_credits" class="error" role="alert"></p>
+              <label for="target-max_material">Höchstmenge Material</label>
+              <input type="number" id="target-max_material" min="0" step="any" placeholder="egal" autocomplete="off" aria-describedby="impossible-max_material error-max_material">
+              <p id="impossible-max_material" class="warn" role="status"></p>
+              <p id="error-max_material" class="error" role="alert"></p>
+              <label for="target-min_slots">Slots mindestens</label>
+              <input type="number" id="target-min_slots" min="0" step="1" placeholder="egal" autocomplete="off" aria-describedby="impossible-min_slots error-min_slots">
+              <p id="impossible-min_slots" class="warn" role="status"></p>
+              <p id="error-min_slots" class="error" role="alert"></p>
+              <label for="target-min_fighters">Kleine Jäger mindestens</label>
+              <input type="number" id="target-min_fighters" min="0" step="1" placeholder="egal" autocomplete="off" aria-describedby="hint-min_fighters impossible-min_fighters error-min_fighters">
+              <p id="hint-min_fighters" class="note">Große Jäger brauchen bis zu 8-mal so viel Platz.</p>
+              <p id="impossible-min_fighters" class="warn" role="status"></p>
+              <p id="error-min_fighters" class="error" role="alert"></p>
+              <label for="target-min_torpedoes">Torpedo-Lagerplatz mindestens</label>
+              <input type="number" id="target-min_torpedoes" min="0" step="any" placeholder="egal" autocomplete="off" aria-describedby="hint-min_torpedoes impossible-min_torpedoes error-min_torpedoes">
+              <p id="hint-min_torpedoes" class="note">Ein Torpedo braucht 1 bis 25.</p>
+              <p id="impossible-min_torpedoes" class="warn" role="status"></p>
+              <p id="error-min_torpedoes" class="error" role="alert"></p>
+              <label for="target-min_speed">Tempo mindestens (m/s)</label>
+              <input type="number" id="target-min_speed" min="0" step="any" placeholder="egal" autocomplete="off" aria-describedby="impossible-min_speed error-min_speed">
+              <p id="impossible-min_speed" class="warn" role="status"></p>
+              <p id="error-min_speed" class="error" role="alert"></p>
+              <label for="target-min_agility">Wendigkeit mindestens</label>
+              <select id="target-min_agility" aria-describedby="impossible-min_agility"></select>
+              <p id="impossible-min_agility" class="warn" role="status"></p>
+              <button type="button" id="targets-clear">Alle Vorgaben löschen</button>
+              </fieldset>
+            </details>
             <label for="material">Material</label>
             <select id="material"></select>
             <label for="armor">Panzerung</label>
@@ -177,6 +215,8 @@
     </section>
     <section id="values-box" aria-labelledby="values-title" hidden>
       <h2 id="values-title">Werte</h2>
+      <ul id="checks" class="checks" aria-label="Zielvorgaben"></ul>
+      <p id="length-result" class="note"></p>
       <dl id="values"></dl>
       <ul id="interior-notes" class="notes" aria-label="Hinweise zum Innenleben"></ul>
       <details id="more-notes" hidden>

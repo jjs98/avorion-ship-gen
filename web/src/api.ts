@@ -34,6 +34,25 @@ export interface BuildSettings {
   lay: "auto" | "flat" | "upright"; // pose of the shape
   paint: "off" | "normal" | "fine"; // colour details from extra blocks
   interior?: InteriorSettings; // only if the server offers it
+  targets?: TargetSettings; // only the set ones
+}
+
+export interface TargetSettings {
+  max_credits?: number;
+  max_material?: number;
+  min_slots?: number;
+  min_fighters?: number;
+  min_torpedoes?: number;
+  min_speed?: number;
+  min_agility?: string;
+}
+
+export interface Check {
+  name: string; // credits, material, slots, fighters, torpedoes, speed or agility
+  wanted: number | string;
+  reached: number;
+  met: boolean;
+  reason: string | null;
 }
 
 export interface InteriorSettings {
@@ -61,6 +80,7 @@ export interface InteriorChoices {
   classes: { id: string; label: string; armor: string; preset: string[][] }[];
   components: InteriorComponent[];
   defaults: InteriorSettings;
+  agility?: { id: string; label: string }[]; // missing from servers without targets
 }
 
 export interface InteriorValues {
@@ -83,6 +103,8 @@ export interface GeneratedShip extends Ship {
   values?: InteriorValues | null;
   interior_notes?: string[]; // those of the notes that are about the interior
   interior?: InteriorSettings | null; // built with; missing from older servers
+  checks?: Check[];
+  length?: { chosen: number; built: number } | null; // with targets
 }
 
 const NO_SERVER = "Server nicht erreichbar. Läuft „mise run app“ noch?";
@@ -116,6 +138,8 @@ const postJson = <T>(url: string, body: unknown) => requestJson<T>(url, {
   body: JSON.stringify(body),
 });
 
+export const getImpossible = (interior: InteriorSettings, targets: TargetSettings) =>
+  postJson<Record<string, string>>("/api/interior/impossible", { interior, targets });
 export const getShips = () => requestJson<ShipList>("/api/ships");
 export const getTextures = () => requestJson<TextureInfo>("/api/textures");
 export const getCatalog = () => requestJson<Catalog>("/api/catalog");
@@ -139,9 +163,10 @@ export const jobApi = {
   status: (id: string) => requestJson<JobStatus>(job(id)),
   cancel: (id: string) => requestJson<JobStatus>(job(id), { method: "DELETE" }),
   // defaults of newer settings are not sent, so that a server from before them still answers
-  build: (id: string, { lay, paint, ...settings }: BuildSettings) =>
+  build: (id: string, { lay, paint, targets, ...settings }: BuildSettings) =>
     postJson<GeneratedShip>(`${job(id)}/build`, {
       ...settings, ...(lay !== "auto" && { lay }), ...(paint !== "normal" && { paint }),
+      ...(targets && Object.keys(targets).length && { targets }),
     }),
   ship: (id: string) => requestJson<GeneratedShip>(`${job(id)}/ship`),
   export: (id: string, name: string) => postJson<{ name: string }>(`${job(id)}/export`, { name }),

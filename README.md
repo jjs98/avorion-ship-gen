@@ -8,7 +8,8 @@ Ziel: aus einem Bild oder einer Beschreibung ein flugfähiges Avorion-Schiff erz
 - **Geht:** Blockwerte, Kosten, Slots und Blockformen im Spiel messen.
 - **Geht:** aus einem oder mehreren Bildern ein farbiges Blockschiff erzeugen und nach Avorion exportieren.
 - **Geht:** Panzerung und Innenleben (Antrieb, Strom, Crew, Schild, Fracht und mehr) nach Klasse und Auswahl; noch nicht im Spiel geprüft.
-- **Geplant:** Vorgaben für Kosten, Slots und Tempo; Text zu Bild.
+- **Geht:** Zielvorgaben für Kosten, Slots, Jäger, Torpedos, Tempo und Wendigkeit.
+- **Geplant:** Text zu Bild.
 
 Vorhandene Schiffe werden nie verändert oder überschrieben.
 
@@ -64,6 +65,8 @@ Nach dem Erzeugen steht im Reiter **Erzeugen** der Abschnitt **Innenleben** (Vor
 - **Werte** (rechts): Tempo, Drehen, Slots, Strom, Crew, Schild, Fracht, Kosten und Hinweise. Sie sind aus Messungen berechnet, nicht im Spiel geprüft.
 - Mit Innenleben hat die Hülle samt Farbfeldern höchstens 1100 Blöcke, damit alles in die 2000 Blöcke eines Schiffs passt.
 - Die Ansicht **Innenleben** zeigt die Blöcke. Der Export speichert das Schiff mit Innenleben.
+
+**Zielvorgaben** (unter der Klasse): Höchstkosten, Höchstmenge Material und Mindestwerte für Slots, kleine Jäger, Torpedo-Lagerplatz, Tempo und Wendigkeit; leer heißt egal. Mit einer Vorgabe wird das Schiff gleichmäßig größer oder kleiner, die **Länge** kann sich also ändern. Neben den Werten steht je Vorgabe, ob sie erfüllt ist, und sonst der Grund. Was gar nicht geht (etwa ein Hangar unter Trinium), steht schon am Feld. Ohne Innenleben wirken die Vorgaben nicht. Auf der Kommandozeile: `--kosten`, `--materialmenge`, `--slots`, `--jaeger`, `--torpedos`, `--tempo`, `--wendigkeit`.
 
 Ohne Oberfläche baut `mise run ship` ebenfalls ein Innenleben: `--innen aus` schaltet es ab, `--klasse`, `--material`, `--panzerung`, `--mit` und `--ohne` stellen es ein. `mise run ship -- --help` listet alles auf.
 
