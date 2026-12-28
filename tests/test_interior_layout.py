@@ -10,7 +10,7 @@ from scipy.spatial import ConvexHull
 from avogen.blockshapes import block_vertices, shape_of
 from avogen.build.hull import MAX_BLOCKS, HullOptions, build_ship, check_ship, link
 from avogen.interior.layout import brighten, build_interior
-from avogen.interior.options import CLASSES, LABELS, InteriorOptions
+from avogen.interior.options import ALWAYS, CLASSES, LABELS, InteriorOptions
 from avogen.shipfile import Block, Ship
 
 RED, GREY, BLUE = "ffc03020", "ff808080", "ff2040fa"
@@ -229,8 +229,9 @@ def test_torpedoes_and_hangar_hold_something_or_are_left_out(ship):
 def test_every_chosen_component_is_placed_or_reported(ship_class):
     result = built(ship_class)
     for name in CLASSES[ship_class].defaults(1):
+        word = LABELS[name]
         name = "TorpedoStorage" if name == "Torpedoes" else name
-        assert result.placed.get(name, 0) > 0 or any(LABELS[name] in note for note in result.notes), name
+        assert result.placed.get(name, 0) > 0 or any(word in note for note in result.notes), name
     assert result.placed["Engine"] > 0 and result.placed["Generator"] > 0
 
 
@@ -339,3 +340,117 @@ def test_one_hangar_door_is_free_up_to_the_edge_of_the_ship():
     for hangar in hangars:
         axis = 2 if hangar.look // 2 == 0 else 0
         assert free(hangar, axis, 1) or free(hangar, axis, -1)
+
+
+def clear_beyond(ship, block, axis, direction):
+    """Whether nothing is in front of this face of the block up to the edge of the ship."""
+    others = [a for a in range(3) if a != axis]
+    return not any(
+        (b.upper[axis] > block.upper[axis] + 1e-6 if direction > 0
+         else b.lower[axis] < block.lower[axis] - 1e-6)
+        and all(b.lower[a] < block.upper[a] - 1e-6 and b.upper[a] > block.lower[a] + 1e-6 for a in others)
+        for b in ship.blocks if b is not block)
+
+
+def plain(x, y, z):
+    return ship_of(box((-x / 2, -y / 2, -z / 2), (x / 2, y / 2, z / 2)))
+
+
+@pytest.mark.parametrize("size", [(8, 6, 24), (20, 10, 60), (120, 60, 300)])
+def test_a_hangar_with_a_free_door_next_to_engines_and_launcher(size):
+    options = InteriorOptions(ship_class="warship", select={"Hangar": True}, extras=frozenset({"TurretBase"}))
+    result = build_interior(plain(*size), options)
+    hangars = [b for b in result.ship.blocks if b.type == 10]
+    assert hangars, result.notes
+    for hangar in hangars:
+        axis = 2 if hangar.look // 2 == 0 else 0
+        assert clear_beyond(result.ship, hangar, axis, 1) or clear_beyond(result.ship, hangar, axis, -1)
+    assert any(b.type == 3 for b in result.ship.blocks)
+    launchers = [b for b in result.ship.blocks if b.type == 18]
+    assert launchers and all(clear_beyond(result.ship, b, 2, 1) for b in launchers)
+    assert check_ship(result.ship) == []
+
+
+def test_a_launcher_that_cannot_look_forward_is_left_out_with_a_note():
+    # the nose wedge covers the whole front
+    result = build_interior(SHIP, InteriorOptions(ship_class="warship"))
+    launchers = [b for b in result.ship.blocks if b.type == 18]
+    assert all(clear_beyond(result.ship, b, 2, 1) for b in launchers)
+    if not launchers:
+        assert any("Torpedo" in note for note in result.notes)
+
+
+def test_engines_that_cannot_be_seen_are_noted():
+    wedge = nose()
+    look, up = next(
+        (look, up) for look in range(6) for up in range(6) if look // 2 != up // 2
+        and sum(v[2] == -12 for v in block_vertices(
+            Block(0, -1, (-4, -3, -16), (4, 3, -12), 100, 0, look, up, GREY))) == 4)
+    ship = ship_of(box((-4, -3, -12), (4, 3, 12)), (100, (-4, -3, -16), (4, 3, -12), GREY, look, up))
+    result = build_interior(ship, InteriorOptions())
+    assert result.stern == 0 and result.placed["Engine"] > 0
+    assert any("von hinten" in note for note in result.notes)
+    assert not any("von hinten" in note for note in build_interior(BLOCK, InteriorOptions()).notes)
+
+
+def tiled():
+    """A hull of about 1500 blocks: a body with speckled tiles on its top and bottom."""
+    specs = [box((-6, -4, -18), (6, 4, 18))]
+    for x in range(-6, 6):
+        for z in range(-18, 18):
+            for low, high in ((4, 4.25), (-4.25, -4)):
+                specs.append(box((x, low, z), (x + 1, high, z + 1), BLUE if (x + z) % 2 else RED))
+    for y in range(-4, 4):
+        for z in range(-18, 18):
+            for low, high in ((6, 6.25), (-6.25, -6)):
+                specs.append(box((low, y, z), (high, y + 1, z + 1), BLUE if (y + z) % 2 else RED))
+    return ship_of(*specs)
+
+
+@pytest.mark.parametrize("options", [
+    InteriorOptions(),
+    InteriorOptions(material=4, extras=frozenset({"Academy", "TurretBase"}),
+                    amounts={"Engine": "more", "Thruster": "more"}),
+], ids=["plain", "much"])
+def test_a_hull_with_many_blocks_still_gets_an_interior(options):
+    hull = tiled()
+    assert len(hull.blocks) > 1400
+    result = build_interior(hull, options)
+    assert result.ship is not hull, result.notes
+    for name in ("Engine", "Generator", "Quarters", "Thruster", "Gyro", "EnergyContainer"):
+        assert result.placed.get(name, 0) > 0, name
+    assert check_ship(result.ship) == []
+
+
+def test_a_hull_without_room_for_blocks_says_what_to_do():
+    hull = tiled()
+    filler = [
+        box((-6 + i / 4, -4 + j / 2, 18), (-5.75 + i / 4, -3.5 + j / 2, 18.25), BLUE if (i + j) % 2 else RED)
+        for i in range(48) for j in range(16)
+    ]
+    full = ship_of(*[box(b.lower, b.upper, b.color) for b in hull.blocks], *filler)
+    assert len(full.blocks) > 2000
+    result = build_interior(full, InteriorOptions())
+    assert result.ship is full and any("Farbdetails" in note for note in result.notes)
+
+
+@pytest.mark.parametrize("armor", [None, "none"])
+def test_a_thin_needle_has_an_interior_that_grows_with_its_length(armor):
+    results = [build_interior(plain(4, 4, length), InteriorOptions(armor=armor)) for length in (100, 200, 400)]
+    interior = [r.interior for r in results]
+    assert interior[0] > 0 and interior[1] >= interior[0] and interior[2] >= interior[1]
+    assert all(r.placed["Engine"] > 0 and r.placed["Generator"] > 0 for r in results)
+
+
+@pytest.mark.parametrize("ship_class", ["freighter", "fighter"])
+def test_mandatory_parts_get_their_share_before_everything_else(ship_class):
+    everything = ("Academy", "CloningPod", "Transporter", "Assembly", "TurretBase")
+    names = ("CargoBay", "ShieldGenerator", "IntegrityGenerator", "ComputerCore", "HyperspaceCore", "Hangar")
+    options = InteriorOptions(
+        ship_class=ship_class, material=4, extras=frozenset(everything),
+        select={name: True for name in (*names, "Torpedoes")}, amounts={name: "more" for name in names})
+    result = build_interior(BLOCK, options)
+    shares = CLASSES[ship_class].shares
+    total = sum(shares[n] for n in (*ALWAYS, *names, "Torpedoes"))
+    for name in ALWAYS:
+        assert result.placed.get(name, 0) >= 0.4 * shares[name] / total * result.interior, name
