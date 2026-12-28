@@ -287,3 +287,30 @@ def test_invalid_agility_is_refused(value):
 def test_fractional_slots_are_refused():
     with pytest.raises(ValueError, match="ganze"):
         Targets(min_slots=2.5)
+
+
+def test_check_is_called_before_every_build():
+    calls = []
+    wanted = round(plain().values.max_velocity) + 80
+    result = build_with_targets(
+        HULL, InteriorOptions(), Targets(min_speed=wanted), check=lambda: calls.append(1))
+    assert len(calls) == result.builds > 1
+    calls.clear()
+    build_with_targets(HULL, InteriorOptions(), Targets(), check=lambda: calls.append(1))
+    assert len(calls) == 1
+
+
+def test_check_stops_between_builds():
+    class Stopped(Exception):
+        pass
+
+    calls = []
+
+    def stop():
+        calls.append(1)
+        if len(calls) == 2:
+            raise Stopped
+
+    with pytest.raises(Stopped):
+        build_with_targets(HULL, InteriorOptions(), Targets(min_speed=600), check=stop)
+    assert len(calls) == 2

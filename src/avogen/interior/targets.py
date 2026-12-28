@@ -7,6 +7,7 @@ result are always those of a ship that was really built.
 """
 
 import math
+from collections.abc import Callable
 from dataclasses import dataclass, field, replace
 
 from avogen.interior.layout import InteriorResult, build_interior
@@ -198,8 +199,9 @@ class _Build:
 
 
 class _Search:
-    def __init__(self, ship: Ship, options: InteriorOptions, targets: Targets):
-        self.ship, self.options = ship, options
+    def __init__(self, ship: Ship, options: InteriorOptions, targets: Targets,
+                 check: Callable[[], None] | None = None):
+        self.ship, self.options, self.check = ship, options, check
         wanted = targets.set()
         self.limits = {n: wanted[n] for n in ("credits", "material") if n in wanted}
         self.blocked = _impossible(options, targets)
@@ -211,6 +213,8 @@ class _Search:
         self.unreachable: dict[str, str] = {}  # reason of goals that no size gives
 
     def build(self, scale: float, options: InteriorOptions) -> _Build:
+        if self.check:
+            self.check()
         result = build_interior(_scaled(self.ship, scale), options)
         self.builds.append(_Build(scale, options, result))
         return self.builds[-1]
@@ -394,18 +398,22 @@ class _Search:
         return f"{label}: beim Bauen knapp verfehlt."
 
 
-def build_with_targets(ship: Ship, options: InteriorOptions, targets: Targets) -> TargetResult:
+def build_with_targets(ship: Ship, options: InteriorOptions, targets: Targets,
+                       check: Callable[[], None] | None = None) -> TargetResult:
     """The hull with armour and functional blocks in the size that meets the targets best.
 
     Material and the cost limits are fixed; then slots, fighters, torpedoes, speed and agility
     count in this order. Without targets this is `build_interior`.
+    `check` is called before every build and raises to stop.
     """
     wanted = targets.set()
     if not wanted:
+        if check:
+            check()
         return TargetResult(build_interior(ship, options))
     if not ship.blocks:
         raise ValueError("Das Schiff hat keine Blöcke, Zielvorgaben sind nicht möglich.")
-    search = _Search(ship, options, targets)
+    search = _Search(ship, options, targets, check)
     build = search.run()
     result, scale = build.result, build.scale
     if not search.fits(result.values):
