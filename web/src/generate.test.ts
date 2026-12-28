@@ -1,8 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ApiError, type GeneratedShip, type JobStatus } from "./api";
 import {
-  canBuild, canCancel, canExport, canStart, checkFile, DEFAULT_SETTINGS, exportName, Generator,
-  MAX_FAILURES, type GeneratorApi, type Store,
+  canBuild, canCancel, canExport, canStart, checkFile, DEFAULT_SETTINGS, duration, exportName,
+  Generator, MAX_FAILURES, MAX_IMAGES, type GeneratorApi, type Store,
 } from "./generate";
 
 const image = (name = "Frachter.png", type = "image/png", size = 10) =>
@@ -47,7 +47,7 @@ const state = () => generator.state;
 const wait = (ms = 0) => vi.advanceTimersByTimeAsync(ms);
 
 async function ready(): Promise<void> {
-  generator.pick(image());
+  generator.pick([image()]);
   await generator.start();
   await wait();
 }
@@ -72,7 +72,7 @@ describe("file", () => {
     expect(checkFile(image("a.gif", "image/gif"))).toMatch(/PNG, JPG, WEBP oder BMP/);
     expect(checkFile({ name: "a.png", type: "image/png", size: 20 * 1024 * 1024 + 1 })).toMatch(/20 MB/);
     expect(checkFile(image("a.png", "image/png", 0))).toMatch(/leer/);
-    generator.pick(image("a.gif", "image/gif"));
+    generator.pick([image("a.gif", "image/gif")]);
     expect(state().fileError).toBeTruthy();
     expect(canStart(state())).toBe(false);
     await generator.start();
@@ -92,7 +92,7 @@ describe("job", () => {
     const first = deferred<JobStatus>();
     api.status.mockReturnValueOnce(first.promise)
       .mockResolvedValueOnce(status("running", "3D-Form erzeugen"));
-    generator.pick(image());
+    generator.pick([image()]);
     expect(canStart(state())).toBe(true);
     await generator.start();
     expect(state().phase).toBe("running");
@@ -196,7 +196,7 @@ describe("job", () => {
   it("cancels a job whose id is still on the way", async () => {
     const created = deferred<{ id: string }>();
     api.create.mockReturnValueOnce(created.promise);
-    generator.pick(image());
+    generator.pick([image()]);
     const started = generator.start();
     await generator.cancel();
     expect(api.cancel).not.toHaveBeenCalled();
@@ -378,7 +378,8 @@ describe("a second job while the first is busy", () => {
   const second = async () => {
     api.create.mockResolvedValueOnce({ id: "job2" });
     api.ship.mockResolvedValueOnce(ship("second"));
-    generator.pick(image("Zwei.png"));
+    generator.clear(); // picking adds to the images, another ship starts anew
+    generator.pick([image("Zwei.png")]);
     await generator.start();
     await wait();
   };
@@ -509,5 +510,65 @@ describe("alignment", () => {
     store.save(JSON.stringify({ job: "job1", settings: { detail: 900 }, built: true }));
     generator.restore();
     expect(state().settings).toEqual({ ...DEFAULT_SETTINGS, detail: 900 });
+  });
+});
+
+describe("several images", () => {
+  const names = () => state().files.map((f) => f.name);
+
+  it("collects up to six images and removes them one by one", async () => {
+    generator.pick([image("1.png"), image("2.png")]);
+    generator.pick([image("3.png")]);
+    expect(names()).toEqual(["1.png", "2.png", "3.png"]);
+    generator.remove(1);
+    expect(names()).toEqual(["1.png", "3.png"]);
+    generator.pick([4, 5, 6, 7, 8].map((n) => image(`${n}.png`)));
+    expect(state().files).toHaveLength(MAX_IMAGES);
+    expect(state().fileError).toBe("Höchstens 6 Bilder.");
+    generator.remove(0);
+    expect(state().fileError).toBeUndefined();
+    generator.clear();
+    expect(names()).toEqual([]);
+    expect(canStart(state())).toBe(false);
+  });
+
+  it("keeps the good images and names the bad one", () => {
+    generator.pick([image("1.png"), image("a.gif", "image/gif")]);
+    expect(names()).toEqual(["1.png"]);
+    expect(state().fileError).toBe("a.gif: Bitte ein Bild als PNG, JPG, WEBP oder BMP wählen.");
+    expect(canStart(state())).toBe(true);
+  });
+
+  it("refuses more than 60 MB in all", () => {
+    const big = (name: string) => image(name, "image/png", 20 * 1024 * 1024);
+    generator.pick([big("1.png"), big("2.png"), big("3.png"), image("4.png")]);
+    expect(names()).toEqual(["1.png", "2.png", "3.png"]);
+    expect(state().fileError).toMatch(/zusammen größer als 60 MB/);
+  });
+
+  it("sends them all, names the ship after the first and survives a reload", async () => {
+    generator.pick([image("Falke.png"), image("Unten.png"), image("Seite.png")]);
+    await generator.start();
+    expect(api.create.mock.calls[0][0].map((f) => f.name)).toEqual(["Falke.png", "Unten.png", "Seite.png"]);
+    expect(state().fileName).toBe("Falke.png und 2 weitere");
+    expect(state().exportName).toBe("Falke");
+    expect(state().images).toBe(3);
+    const again = new Generator(api, store);
+    again.restore();
+    expect(again.state.images).toBe(3);
+    again.dispose();
+  });
+
+  it("says how long it takes", () => {
+    expect(duration(1)).toBe("Dauert meist etwa eine Minute.");
+    expect(duration(2)).toBe("Dauert meist etwa 1:35 Minuten.");
+    expect(duration(5)).toBe("Dauert meist etwa 3:20 Minuten.");
+  });
+
+  it("asks for the shape of one image", async () => {
+    await ready();
+    generator.change({ shape: 3 });
+    await wait(400);
+    expect(api.build).toHaveBeenCalledWith("job1", { ...DEFAULT_SETTINGS, shape: 3 });
   });
 });

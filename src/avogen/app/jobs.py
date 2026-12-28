@@ -1,4 +1,4 @@
-"""Jobs that turn an image into a ship, and the CLI of "mise run ship": <image>."""
+"""Jobs that turn images of a ship into a ship file, and the CLI "mise run ship": <images>."""
 
 import ctypes
 import io
@@ -37,6 +37,7 @@ JOBS_DIR = REPO_DIR / ".work" / "jobs"
 SHIPS_DIR = REPO_DIR / ".work" / "ships"
 KEEP_JOBS = 20
 MAX_UPLOAD = 20 * 1024 * 1024
+MAX_TOTAL = 60 * 1024 * 1024  # of all images of a job
 MAX_PIXELS = 40_000_000
 AI_TIMEOUT = 600  # seconds; a normal run takes about one minute
 IMAGE_FORMATS = ("PNG", "JPEG", "WEBP", "BMP")
@@ -48,6 +49,7 @@ _AI_BUSY = (
     "Die KI ist gerade belegt: Die App oder „mise run ship“ erzeugt schon ein Schiff. "
     "Bitte warten."
 )
+TOO_LARGE_TOGETHER = f"Die Bilder sind zusammen größer als {MAX_TOTAL // 1024 // 1024} MB."
 _log = logging.getLogger(__name__)
 
 
@@ -239,6 +241,13 @@ class JobStore:
         """Check the image, or the images of one ship, and start a job."""
         uploads = [data] if isinstance(data, (bytes, bytearray)) else list(data)
         check_count(len(uploads))
+        if len(uploads) > 1 and sum(map(len, uploads)) > MAX_TOTAL:
+            # an image that is too large by itself is named
+            for n, upload in enumerate(uploads, 1):
+                if len(upload) > MAX_UPLOAD:
+                    raise JobError(
+                        413, f"Bild {n}: Das Bild ist größer als {MAX_UPLOAD // 1024 // 1024} MB.")
+            raise JobError(413, TOO_LARGE_TOGETHER)
         with self._lock:
             if self._closed:
                 raise JobError(503, "Der Server wird beendet.")
@@ -355,7 +364,10 @@ class JobStore:
             n for n in range(1, MAX_IMAGES + 1)
             if (job.folder / numbered("mesh.glb", n)).is_file()) or (1,)
         compared = self._compare(job, options.align)
-        chosen = options.shape or (views.best(compared) if compared else shapes[0])
+        best = views.best(compared) if compared else shapes[0]
+        chosen = options.shape or best
+        images = sum(
+            (job.folder / numbered("input.png", n)).is_file() for n in range(1, MAX_IMAGES + 1))
         if chosen not in shapes:
             raise BuildError(f"Für Bild {chosen} gibt es keine 3D-Form.")
         shape = (options.turn, options.align, chosen)
@@ -376,7 +388,8 @@ class JobStore:
                 style=options.style, layers=layers, mirror=mirror,
                 resolution=self.resolution),
                 analysis or (cache.result.analysis if cache else None))
-            result = replace(result, notes=result.notes + notes, shape=chosen, shapes=shapes)
+            result = replace(result, notes=result.notes + notes, shape=chosen, shapes=shapes,
+                best=best, images=max(images, 1))
             with self._lock:
                 if job.id == self._newest and not job.dropped:
                     self._cache = _Cache(
@@ -680,10 +693,12 @@ class _Windows:
 _windows = _Windows() if os.name == "nt" else None
 
 
-def run_ship(store: JobStore, image: Path, ships_dir: Path) -> None:
-    """Turn one image into <ships_dir>/<image name>.xml."""
+def run_ship(store: JobStore, images: Path | Sequence[Path], ships_dir: Path) -> None:
+    """Turn the images of one ship into <ships_dir>/<name of the first image>.xml."""
+    images = [images] if isinstance(images, Path) else list(images)
+    check_count(len(images))
     started = time.monotonic()
-    job_id = store.create(image.read_bytes())
+    job_id = store.create([image.read_bytes() for image in images])
     step = None
     while (status := store.status(job_id))["state"] == "running":
         if status["step"] != step:
@@ -693,8 +708,10 @@ def run_ship(store: JobStore, image: Path, ships_dir: Path) -> None:
     if status["state"] != "done":
         raise JobError(500, status["message"] or "Abgebrochen.")
     ships_dir.mkdir(parents=True, exist_ok=True)
-    name = store.export(job_id, ships_dir, image.stem[:80].strip(" ."))
+    name = store.export(job_id, ships_dir, images[0].stem[:80].strip(" ."))
     result = store.result(job_id)
+    if result.images > 1:
+        print(f"Form aus Bild {result.shape}")
     for note in result.notes:
         print(f"Hinweis: {note}")
     print(f"{time.monotonic() - started:6.1f} s  {len(result.ship.blocks)} Blöcke: "
@@ -702,13 +719,16 @@ def run_ship(store: JobStore, image: Path, ships_dir: Path) -> None:
 
 
 def main(argv: list[str]) -> None:
-    if len(argv) != 1:
-        sys.exit("Aufruf: mise run ship -- <Bild>")
-    if not Path(argv[0]).is_file():
-        sys.exit(f"Die Bilddatei „{argv[0]}“ wurde nicht gefunden.")
+    if not 1 <= len(argv) <= MAX_IMAGES:
+        sys.exit(
+            "Aufruf: mise run ship -- <Bild> [weitere Bilder desselben Schiffs, "
+            f"höchstens {MAX_IMAGES}]")
+    for name in argv:
+        if not Path(name).is_file():
+            sys.exit(f"Die Bilddatei „{name}“ wurde nicht gefunden.")
     store = JobStore()
     try:
-        run_ship(store, Path(argv[0]), SHIPS_DIR)
+        run_ship(store, [Path(name) for name in argv], SHIPS_DIR)
     except (JobError, ExportError, OSError) as error:
         sys.exit(str(error))
     except KeyboardInterrupt:

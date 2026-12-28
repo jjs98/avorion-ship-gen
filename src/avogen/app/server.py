@@ -8,6 +8,7 @@ import os
 import socket
 import sys
 from contextlib import asynccontextmanager
+from email.message import Message
 from pathlib import Path
 
 import uvicorn
@@ -21,12 +22,16 @@ from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from avogen.app.catalog import build_catalog
 from avogen.app.export import ExportError
-from avogen.app.jobs import MAX_UPLOAD, BuildOptions, JobError, JobStore
+from avogen.app.jobs import (
+    MAX_TOTAL, MAX_UPLOAD, TOO_LARGE_TOGETHER, BuildOptions, JobError, JobStore, check_count,
+)
 from avogen.build.hull import BuildResult
 from avogen.shipfile import Block, ShipFormatError, read_ship
 
 PORT = 8770
 STATIC_DIR = Path(__file__).resolve().parents[3] / "web" / "dist"
+# the headers and boundaries of an upload with several images
+_FORM_OVERHEAD = 64 * 1024
 _HINT = """<!doctype html>
 <html lang="de"><meta charset="utf-8"><title>Schiffsansicht</title>
 <p>Die Oberfläche ist noch nicht gebaut (Ordner web/dist fehlt).</p></html>
@@ -88,12 +93,19 @@ def create_app(
 
     @app.post("/api/jobs")
     async def create_job(request: Request) -> dict:
-        kind = request.headers.get("content-type", "").split(";")[0].strip().lower()
-        if kind not in ("image/png", "image/jpeg", "image/webp", "image/bmp"):
+        header = request.headers.get("content-type", "")
+        kind = header.split(";")[0].strip().lower()
+        if kind not in ("image/png", "image/jpeg", "image/webp", "image/bmp", "multipart/form-data"):
             raise HTTPException(422, "Bitte ein Bild (PNG, JPG, WEBP oder BMP) hochladen.")
         if jobs.busy():
             raise HTTPException(409, "Es läuft schon ein Auftrag. Bitte warten oder abbrechen.")
-        data = await _read_body(request, MAX_UPLOAD)
+        if kind == "multipart/form-data":
+            body = await _read_body(request, MAX_TOTAL + _FORM_OVERHEAD, TOO_LARGE_TOGETHER)
+            data = _form_files(header, body)
+            check_count(len(data))
+        else:
+            data = await _read_body(
+                request, MAX_UPLOAD, f"Das Bild ist größer als {MAX_UPLOAD // 1024 // 1024} MB.")
         return {"id": await run_in_threadpool(jobs.create, data)}
 
     # plain functions run in a thread pool, so building does not block the server
@@ -164,9 +176,31 @@ def _ship_files(folder: Path) -> dict[str, Path]:
         raise HTTPException(503, f"Der Schiffsordner „{folder}“ kann nicht gelesen werden.") from error
 
 
-async def _read_body(request: Request, limit: int) -> bytes:
+def _form_files(header: str, body: bytes) -> list[bytes]:
+    """The files of a multipart/form-data body, in their order."""
+    parsed = Message()
+    parsed["content-type"] = header
+    boundary = parsed.get_boundary()
+    broken = HTTPException(422, "Die hochgeladenen Bilder sind unvollständig.")
+    if not boundary:
+        raise broken
+    # every delimiter is a line of its own; the one before the first part has no line before it
+    parts = (b"\r\n" + body).split(b"\r\n--" + boundary.encode("utf-8", "replace"))
+    if len(parts) < 2 or not parts[-1].startswith(b"--"):
+        raise broken
+    files = []
+    for part in parts[1:-1]:
+        headers, found, content = part.partition(b"\r\n\r\n")
+        if not found:
+            raise broken
+        if b"filename=" in headers:
+            files.append(content)
+    return files
+
+
+async def _read_body(request: Request, limit: int, message: str) -> bytes:
     """The body, refused as soon as it is larger than the limit."""
-    too_large = HTTPException(413, f"Das Bild ist größer als {limit // 1024 // 1024} MB.")
+    too_large = HTTPException(413, message)
     length = request.headers.get("content-length", "")
     if length.isdigit() and int(length) > limit:
         raise too_large
@@ -184,7 +218,9 @@ def _ship_json(name: str, blocks: list[Block]) -> dict:
 
 def _result_json(result: BuildResult) -> dict:
     return _ship_json("Neues Schiff", result.ship.blocks) | {
-        "iou": result.iou, "notes": result.notes, "symmetric": result.symmetric}
+        "iou": result.iou, "notes": result.notes, "symmetric": result.symmetric,
+        "shape": result.shape, "best": result.best, "shapes": list(result.shapes),
+        "images": result.images}
 
 
 def _size(blocks: list[Block]) -> list[float]:

@@ -89,6 +89,8 @@ class BuildResult:
     analysis: "coloring.ImageColors | None" = None  # can be passed to the next build
     shape: int = 1  # number of the image whose 3D shape was built
     shapes: tuple[int, ...] = (1,)  # numbers of the images that have a shape
+    best: int = 1  # the shape that fits all images best
+    images: int = 1  # of the job
 
 
 class BuildError(RuntimeError):

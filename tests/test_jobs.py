@@ -150,7 +150,8 @@ def test_from_upload_to_ship_and_export(make):
 
     assert finish(api, job) == {"state": "done", "step": "Fertig", "message": None}
     ship = api.get(f"/api/jobs/{job}/ship").json()
-    assert set(ship) == {"name", "size", "blocks", "iou", "notes", "symmetric"}
+    assert set(ship) == {
+        "name", "size", "blocks", "iou", "notes", "symmetric", "shape", "best", "shapes", "images"}
     assert ship["blocks"] and ship["size"][2] == pytest.approx(30, rel=1e-6)
     assert 0 < ship["iou"] <= 1 and isinstance(ship["notes"], list)
 
@@ -756,3 +757,55 @@ def test_a_bad_image_among_several_is_named(make):
     with pytest.raises(jobs.JobError, match="1 bis 6"):
         api.store.create([picture()] * 7)
     assert not api.store.busy()
+
+
+def test_several_images_are_uploaded_as_form_data(make, two_shapes):
+    mesh, images = two_shapes
+    api = make(mesh=mesh)
+    response = api.post("/api/jobs", files=[
+        ("images", (f"{n}.png", data, "image/png")) for n, data in enumerate(images, 1)])
+    assert response.status_code == 200, response.json()
+    job = response.json()["id"]
+    assert finish(api, job, 60)["state"] == "done"
+    for n, data in enumerate(images, 1):
+        with Image.open(api.folder / job / jobs.numbered("input.png", n)) as saved:
+            assert saved.tobytes() == Image.open(io.BytesIO(data)).tobytes()
+    ship = api.get(f"/api/jobs/{job}/ship").json()
+    assert (ship["shape"], ship["best"], ship["shapes"], ship["images"]) == (2, 2, [1, 2], 2)
+
+
+@pytest.mark.parametrize("contents,status,text", [
+    ([picture(), b"nothing"], 422, "Bild 2: "),
+    ([picture()] * 7, 422, "1 bis 6"),
+    ([picture(), b"x" * (jobs.MAX_UPLOAD + 1)], 413, "Bild 2: "),
+    ([b"x" * (jobs.MAX_UPLOAD - 1)] * 4, 413, "zusammen größer als 60 MB"),
+])
+def test_bad_uploads_of_several_images_are_refused(make, contents, status, text):
+    api = make()
+    response = api.post("/api/jobs", files=[
+        ("images", (f"{n}.png", data, "image/png")) for n, data in enumerate(contents)])
+    assert response.status_code == status and text in response.json()["detail"]
+    assert not api.store.busy()
+
+
+def test_form_data_without_images_is_refused(make):
+    api = make()
+    for headers, body in (
+        ({"content-type": "multipart/form-data"}, b""),
+        ({"content-type": "multipart/form-data; boundary=x"}, b"rubbish"),
+        ({"content-type": "multipart/form-data; boundary=x"}, b"--x--\r\n"),
+    ):
+        response = api.post("/api/jobs", content=body, headers=headers)
+        assert response.status_code == 422 and isinstance(response.json()["detail"], str)
+
+
+def test_ship_task_takes_several_images(make, two_shapes, tmp_path, capsys):
+    mesh, images = two_shapes
+    api = make(mesh=mesh)
+    paths = []
+    for n, data in enumerate(images, 1):
+        paths.append(tmp_path / f"Falke {n}.png")
+        paths[-1].write_bytes(data)
+    jobs.run_ship(api.store, paths, tmp_path / "out")
+    assert (tmp_path / "out" / "Falke 1.xml").is_file()
+    assert "Form aus Bild 2" in capsys.readouterr().out

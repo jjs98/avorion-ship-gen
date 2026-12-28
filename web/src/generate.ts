@@ -11,9 +11,10 @@ export interface Store {
 
 export interface GeneratorState {
   phase: "idle" | "uploading" | "running" | "ready" | "failed" | "cancelled";
-  file?: File; // picked, not necessarily the one of the job
-  fileError?: string;
+  files: File[]; // picked, not necessarily those of the job
+  fileError?: string; // why the last pick did not take all
   fileName?: string; // of the job
+  images: number; // of the job
   step: string;
   startedAt: number;
   cancelling: boolean;
@@ -35,13 +36,15 @@ export interface GeneratorState {
 
 export const DEFAULT_SETTINGS: BuildSettings = {
   detail: 800, symmetry: "auto", length: 30, flip_front: false, flip_up: false, glow: true, turn: false,
-  style: "plates", layers: "auto", align: "auto",
+  style: "plates", layers: "auto", align: "auto", shape: 0,
 };
+export const MAX_IMAGES = 6;
 export const MAX_FAILURES = 5;
 const POLL = 1000;
 const RETRY = 2000;
 const DEBOUNCE = 400;
 const MAX_UPLOAD = 20 * 1024 * 1024;
+const MAX_TOTAL = 60 * 1024 * 1024;
 const TYPES = ["image/png", "image/jpeg", "image/webp", "image/bmp"];
 // the step of the server after the AI steps; a job that failed there can be built again
 const BUILD_STEP = "Blöcke und Farben bauen";
@@ -53,6 +56,13 @@ export function checkFile(file: { type: string; size: number; name: string }): s
   if (!file.size) return "Die Datei ist leer.";
   if (file.size > MAX_UPLOAD) return "Das Bild ist größer als 20 MB.";
   return undefined;
+}
+
+/** How long the AI needs, roughly. */
+export function duration(images: number): string {
+  if (images < 2) return "Dauert meist etwa eine Minute.";
+  const seconds = 60 + 35 * (images - 1);
+  return `Dauert meist etwa ${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")} Minuten.`;
 }
 
 /** A ship name from the image file name that the server accepts. */
@@ -68,7 +78,7 @@ export function exportName(fileName: string): string {
 }
 
 const busy = (s: GeneratorState) => s.phase === "uploading" || s.phase === "running";
-export const canStart = (s: GeneratorState) => !!s.file && !s.fileError && !busy(s);
+export const canStart = (s: GeneratorState) => s.files.length > 0 && !busy(s);
 export const canCancel = (s: GeneratorState) => busy(s) && !s.cancelling;
 export const canBuild = (s: GeneratorState) =>
   !s.gone && (s.phase === "ready" || (s.phase === "failed" && s.step === BUILD_STEP));
@@ -77,7 +87,7 @@ export const canExport = (s: GeneratorState) =>
   && !!s.exportName.trim();
 
 const initial = (): GeneratorState => ({
-  phase: "idle", step: "", startedAt: 0, cancelling: false, connectionLost: false,
+  phase: "idle", files: [], images: 1, step: "", startedAt: 0, cancelling: false, connectionLost: false,
   settings: { ...DEFAULT_SETTINGS }, building: false, unsure: false, gone: false, exportName: "", exporting: false,
 });
 
@@ -97,19 +107,44 @@ export class Generator {
 
   constructor(private api: GeneratorApi, private store: Store) {}
 
-  pick(file: File): void {
-    this.set({ file, fileError: checkFile(file) });
+  /** Adds images of the same ship; those that cannot be sent are left out with a reason. */
+  pick(picked: File[]): void {
+    const files = [...this.state.files];
+    let total = files.reduce((sum, file) => sum + file.size, 0);
+    let fileError: string | undefined;
+    for (const file of picked) {
+      const problem = checkFile(file);
+      if (problem) {
+        fileError = `${file.name}: ${problem}`;
+      } else if (files.length === MAX_IMAGES) {
+        fileError = `Höchstens ${MAX_IMAGES} Bilder.`;
+      } else if (total + file.size > MAX_TOTAL) {
+        fileError = "Die Bilder sind zusammen größer als 60 MB.";
+      } else {
+        files.push(file);
+        total += file.size;
+      }
+    }
+    this.set({ files, fileError });
+  }
+
+  remove(index: number): void {
+    this.set({ files: this.state.files.filter((_, i) => i !== index), fileError: undefined });
+  }
+
+  clear(): void {
+    this.set({ files: [], fileError: undefined });
   }
 
   async start(): Promise<void> {
-    const { file, phase } = this.state;
-    if (!file || !canStart(this.state)) return;
+    const { files, phase } = this.state;
+    if (!canStart(this.state)) return;
     const before = { phase, step: this.state.step };
     this.cancelRequested = false;
     this.set({ phase: "uploading", step: "Bild hochladen", startedAt: Date.now(), error: undefined });
     let id: string;
     try {
-      ({ id } = await this.api.create(file));
+      ({ id } = await this.api.create(files));
     } catch (error) {
       // a failed first build may have been made good during the upload
       const made = before.phase === "failed" && this.state.shipJob === this.job;
@@ -124,8 +159,9 @@ export class Generator {
     this.failures = 0;
     this.restoring = false;
     this.state = {
-      ...initial(), phase: "running", file: this.state.file, fileError: this.state.fileError,
-      fileName: file.name, exportName: exportName(file.name), step: "Bild prüfen",
+      ...initial(), phase: "running", files: this.state.files, fileError: this.state.fileError,
+      fileName: files.length > 1 ? `${files[0].name} und ${files.length - 1} weitere` : files[0].name,
+      images: files.length, exportName: exportName(files[0].name), step: "Bild prüfen",
       startedAt: this.state.startedAt,
     };
     this.save();
@@ -213,6 +249,7 @@ export class Generator {
     this.set({
       phase: "running",
       fileName: String(saved.fileName),
+      images: Number(saved.images) || 1,
       exportName: String(saved.exportName),
       startedAt: Number(saved.startedAt),
       settings: { ...DEFAULT_SETTINGS, ...saved.settings },
@@ -288,11 +325,11 @@ export class Generator {
   // the server does not know the job; after a reload that is not worth a message
   private forget(): void {
     const silent = this.restoring;
-    const { file, fileError } = this.state;
+    const { files, fileError } = this.state;
     this.dispose();
     this.job = undefined;
     this.state = {
-      ...initial(), file, fileError,
+      ...initial(), files, fileError,
       error: silent ? undefined : GONE,
     };
     this.store.save(null);
@@ -338,9 +375,9 @@ export class Generator {
   }
 
   private save(): void {
-    const { fileName, exportName, startedAt, settings, building } = this.state;
+    const { fileName, images, exportName, startedAt, settings, building } = this.state;
     this.store.save(JSON.stringify({
-      job: this.job, fileName, exportName, startedAt, settings,
+      job: this.job, fileName, images, exportName, startedAt, settings,
       built: !building && !this.unbuilt,
     }));
   }

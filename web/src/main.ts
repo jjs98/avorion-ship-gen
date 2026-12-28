@@ -1,6 +1,8 @@
 import "./style.css";
 import { getCatalog, getShip, getShips, jobApi, type Ship, type ShipList } from "./api";
-import { canBuild, canCancel, canExport, canStart, Generator, type GeneratorState } from "./generate";
+import {
+  canBuild, canCancel, canExport, canStart, duration, Generator, MAX_IMAGES, type GeneratorState,
+} from "./generate";
 import { GROUPS, materialName, orientation, typeInfo, groupOf, type Catalog, type ShipBlock } from "./geometry";
 import { Viewer, type Axis, type Direction, type Display, type Pose, type View } from "./viewer";
 
@@ -9,7 +11,8 @@ const search = element<HTMLInputElement>("search");
 const cut = element<HTMLInputElement>("cut");
 const edges = element<HTMLInputElement>("edges");
 const file = element<HTMLInputElement>("file");
-const preview = element<HTMLImageElement>("preview");
+const previews = element<HTMLUListElement>("previews");
+const shape = element<HTMLSelectElement>("shape");
 const detail = element<HTMLInputElement>("detail");
 const symmetry = element<HTMLSelectElement>("symmetry");
 const align = element<HTMLSelectElement>("align");
@@ -281,15 +284,55 @@ const clock = (since: number) => {
   return `Vergangen: ${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
 };
 
-let previewed: File | undefined;
+let previewed: File[] | undefined;
+const urls = new Map<File, string>();
 
-function showPreview({ file: picked, fileError }: GeneratorState): void {
-  if (picked === previewed) return;
-  previewed = picked;
-  if (preview.src) URL.revokeObjectURL(preview.src);
-  preview.removeAttribute("src");
-  preview.hidden = !picked || !!fileError;
-  if (!preview.hidden) preview.src = URL.createObjectURL(picked!);
+function showPreviews({ files }: GeneratorState): void {
+  if (files === previewed) return;
+  previewed = files;
+  for (const [picture, url] of urls) {
+    if (files.includes(picture)) continue;
+    URL.revokeObjectURL(url);
+    urls.delete(picture);
+  }
+  previews.replaceChildren(...files.map((picture, index) => {
+    if (!urls.has(picture)) urls.set(picture, URL.createObjectURL(picture));
+    const image = document.createElement("img");
+    image.src = urls.get(picture)!;
+    image.alt = `Bild ${index + 1}: ${picture.name}`;
+    const label = document.createElement("span");
+    label.textContent = String(index + 1);
+    label.setAttribute("aria-hidden", "true");
+    const button = document.createElement("button");
+    button.type = "button";
+    button.textContent = "×";
+    button.title = `Bild ${index + 1} entfernen`;
+    button.setAttribute("aria-label", button.title);
+    button.addEventListener("click", () => {
+      generator.remove(index);
+      // the keyboard goes on with the image that moved up
+      const buttons = previews.querySelectorAll("button");
+      (buttons[Math.min(index, buttons.length - 1)] ?? element("choose")).focus();
+    });
+    const item = document.createElement("li");
+    item.append(image, label, button);
+    return item;
+  }));
+}
+
+let shapesShown = "";
+
+function showShapes({ ship, settings }: GeneratorState): void {
+  const shapes = ship?.shapes ?? [];
+  element("shape-field").hidden = shapes.length < 2;
+  const key = `${shapes.join()} ${ship?.best}`;
+  if (key !== shapesShown) {
+    shapesShown = key;
+    shape.replaceChildren(
+      new Option(`Automatisch (Bild ${ship?.best})`, "0"),
+      ...shapes.map((n) => new Option(`Bild ${n}`, String(n))));
+  }
+  shape.value = String(settings.shape);
 }
 
 function summary({ ship, settings }: GeneratorState): string {
@@ -297,7 +340,8 @@ function summary({ ship, settings }: GeneratorState): string {
   const mirrored = settings.symmetry === "auto"
     ? (ship.symmetric ? "Symmetrie erkannt" : "keine Symmetrie erkannt")
     : (ship.symmetric ? "gespiegelt" : "nicht gespiegelt");
-  return `${number.format(ship.blocks.length)} Blöcke, Länge ${number.format(ship.size[2])}, ${mirrored}`;
+  const from = (ship.images ?? 1) > 1 ? `Form aus Bild ${ship.shape}, ` : "";
+  return `${from}${number.format(ship.blocks.length)} Blöcke, Länge ${number.format(ship.size[2])}, ${mirrored}`;
 }
 
 let notesShown: string[] | undefined;
@@ -308,8 +352,16 @@ function drawPanel(): void {
   const working = phase === "uploading" || phase === "running";
   const focused = document.activeElement as HTMLElement | null;
 
-  showPreview(state);
-  write("file-name", state.file?.name ?? (state.fileName ? `Auftrag: ${state.fileName}` : ""));
+  showPreviews(state);
+  const [first] = state.files;
+  write("file-name", state.files.length > 1
+    ? `${state.files.length} Bilder`
+    : first?.name ?? (state.fileName ? `Auftrag: ${state.fileName}` : ""));
+  write("choose", first ? "Weitere Bilder hinzufügen" : "Bilder wählen");
+  element<HTMLButtonElement>("choose").disabled = state.files.length >= MAX_IMAGES;
+  element("clear").hidden = !first;
+  write("duration", duration(state.images));
+  showShapes(state);
   write("file-error", state.fileError ?? "");
   element<HTMLButtonElement>("generate").disabled = !canStart(state);
 
@@ -366,6 +418,8 @@ function drawPanel(): void {
 // where the keyboard focus goes when its button is hidden or disabled
 const NEIGHBOURS: Record<string, string[]> = {
   generate: ["cancel", "choose"],
+  choose: ["generate"],
+  clear: ["choose"],
   cancel: ["generate", "choose"],
   reconnect: ["cancel", "generate", "choose"],
   rebuild: ["detail", "choose"],
@@ -442,7 +496,7 @@ element("tabs").addEventListener("keydown", (event) => {
 
 element("choose").addEventListener("click", () => file.click());
 file.addEventListener("change", () => {
-  if (file.files?.[0]) generator.pick(file.files[0]);
+  if (file.files?.length) generator.pick([...file.files]);
   file.value = ""; // the same file can be picked again
 });
 
@@ -466,10 +520,15 @@ window.addEventListener("drop", (event) => {
   if (!hasFiles(event)) return;
   event.preventDefault();
   highlight(false);
-  const dropped = event.dataTransfer!.files[0];
-  if (dropped && takes(event)) generator.pick(dropped);
+  const dropped = [...event.dataTransfer!.files];
+  if (dropped.length && takes(event)) generator.pick(dropped);
 });
 
+element("clear").addEventListener("click", () => {
+  generator.clear();
+  element("choose").focus();
+});
+shape.addEventListener("change", () => generator.change({ shape: Number(shape.value) }));
 element("generate").addEventListener("click", () => {
   retryCatalog();
   void generator.start();

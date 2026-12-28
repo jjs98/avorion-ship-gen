@@ -29,12 +29,17 @@ export interface BuildSettings {
   align: "auto" | "off";
   style: "plates" | "cells";
   layers: "auto" | "vertical" | "sideways" | "lengthwise";
+  shape: number; // number of the image whose 3D shape is built, 0: the best one
 }
 
 export interface GeneratedShip extends Ship {
   iou: number;
   notes: string[];
   symmetric: boolean;
+  shape?: number; // image whose 3D shape was built
+  best?: number; // the shape that fits all images best
+  shapes?: number[]; // images that have a shape
+  images?: number; // of the job
 }
 
 const NO_SERVER = "Server nicht erreichbar. Läuft „mise run app“ noch?";
@@ -76,8 +81,15 @@ export const getShip = (name: string, signal: AbortSignal) =>
 const job = (id: string) => `/api/jobs/${encodeURIComponent(id)}`;
 
 export const jobApi = {
-  // the content type of the request is the type of the file
-  create: (image: File) => requestJson<{ id: string }>("/api/jobs", { method: "POST", body: image }),
+  // one image as it is (the content type of the request is that of the file), several as a form
+  create: (images: File[]) => {
+    let body: File | FormData = images[0];
+    if (images.length > 1) {
+      body = new FormData();
+      for (const image of images) body.append("images", image);
+    }
+    return requestJson<{ id: string }>("/api/jobs", { method: "POST", body });
+  },
   status: (id: string) => requestJson<JobStatus>(job(id)),
   cancel: (id: string) => requestJson<JobStatus>(job(id), { method: "DELETE" }),
   build: (id: string, settings: BuildSettings) =>

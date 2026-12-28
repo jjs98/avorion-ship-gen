@@ -17,10 +17,12 @@
     </div>
 
     <div class="panel" role="tabpanel" id="panel-create" aria-labelledby="tab-create">
-      <input type="file" id="file" accept="image/png,image/jpeg,image/webp,image/bmp" hidden>
-      <button type="button" id="choose">Bild wählen</button>
-      <p class="note">oder hierher ziehen (PNG, JPG, WEBP, BMP, bis 20 MB)</p>
-      <img id="preview" class="preview" alt="Vorschau des gewählten Bildes" hidden>
+      <input type="file" id="file" accept="image/png,image/jpeg,image/webp,image/bmp" multiple hidden>
+      <button type="button" id="choose">Bilder wählen</button>
+      <p class="note">oder hierher ziehen (PNG, JPG, WEBP, BMP, bis 6 Bilder, je 20 MB, zusammen 60 MB)</p>
+      <p class="note">Ein Bild genügt. Mehrere Ansichten desselben Schiffs (oben, unten, Seite, hinten) machen Form und Farben genauer.</p>
+      <ul id="previews" class="previews" aria-label="Gewählte Bilder"></ul>
+      <button type="button" id="clear" hidden>Alle entfernen</button>
       <p id="file-name" class="note"></p>
       <p id="file-error" class="error" role="alert"></p>
       <button type="button" id="generate" class="primary" disabled>Erzeugen</button>
@@ -28,7 +30,7 @@
       <section id="progress" hidden>
         <p id="step" role="status"></p>
         <p id="elapsed" class="note"></p>
-        <p class="note">Dauert meist etwa eine Minute.</p>
+        <p id="duration" class="note"></p>
         <p id="notice" class="note" role="status"></p>
         <button type="button" id="cancel">Abbrechen</button>
       </section>
@@ -56,6 +58,10 @@
               <option value="sideways">Senkrecht</option>
               <option value="lengthwise">Quer</option>
             </select>
+          </div>
+          <div id="shape-field" hidden>
+            <label for="shape">Form aus</label>
+            <select id="shape"></select>
           </div>
           <label for="align">Ausrichtung</label>
           <select id="align">
