@@ -25,7 +25,6 @@ _IMAGEGEN = setup.REPO_DIR / "imagegen"
 _PYTHON = _IMAGEGEN / ".venv" / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
 COMMAND = (str(_PYTHON), str(_IMAGEGEN / "worker.py"))
 COUNT = 4
-SIZE = 1024
 MAX_PROMPT = 500
 KEEP_RUNS = 10  # besides the newest
 _RUN_ID = re.compile(r"[0-9a-f]{16}")
@@ -140,9 +139,9 @@ class PictureStore:
         run = Run(run_id, self.folder / run_id, prompt)
         try:
             run.folder.mkdir(parents=True)
+            # the worker knows the size that fits the GPU memory
             order = {
-                "prompt": prompt, "seeds": random.SystemRandom().sample(range(2**31), COUNT),
-                "size": SIZE}
+                "prompt": prompt, "seeds": random.SystemRandom().sample(range(2**31), COUNT)}
             (run.folder / "prompt.json").write_text(
                 json.dumps(order, ensure_ascii=False), encoding="utf-8")
             self._prune(run_id)

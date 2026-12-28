@@ -127,7 +127,7 @@ def test_four_pictures(make):
     reply = api.get(f"/api/pictures/{run}/2")
     assert reply.headers["content-type"] == "image/png" and reply.content.startswith(b"\x89PNG")
     found = order(api, run)
-    assert found["size"] == 1024 and len(set(found["seeds"])) == 4
+    assert "size" not in found and len(set(found["seeds"])) == 4
     other = start(api).json()["id"]
     until(api, other)
     assert order(api, other)["seeds"] != found["seeds"]
