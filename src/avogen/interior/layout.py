@@ -29,6 +29,7 @@ from avogen.shipfile import Block, Ship
 ARMOR_TYPE = 8
 # hull shapes and their armour
 ARMOR_OF = {100: 104, 101: 105, 102: 106, 103: 107, 108: 110, 109: 111, 112: 113}
+_ARMOR_TYPES = {ARMOR_TYPE, *ARMOR_OF.values()}
 GLOW_IDS = range(150, 158)
 BRIGHTNESS = {0: 1.12, 1: 1.12, 2: 1.08}
 # as shares of the ship's length: the thinnest outer layer and the widest grid cell
@@ -66,8 +67,12 @@ _LEVELS = (
     _Level(engines=1, single=True, optional=False),
 )
 _MANDATORY = ("Engine", "Generator", "Quarters", "Thruster", "Gyro", "EnergyContainer", "InertiaDampener")
-# share of its part of the interior that a mandatory component gets before all others
-_FIRST = 0.5
+# share of its part of the interior that a mandatory component keeps, whatever else is chosen
+_KEEP = 0.6
+# what it is packed for first; a block may stay a little below its wanted size
+_FIRST = _KEEP / 0.9
+# share of its wanted size below which the pieces of a chosen part are not worth a block
+_CRUMB = 0.04
 # what the second round may put into gaps
 _FILLERS = (
     "Engine", "Thruster", "Gyro", "Generator", "EnergyContainer", "Quarters", "InertiaDampener",
@@ -225,6 +230,7 @@ class _Packing(Surface):
         self.free = hull.inner_usable.copy()
         self.taken = np.zeros(hull.grid.shape, bool)  # by any functional block
         self.cubes: list[_Cube] = []
+        self.keep: dict[str, float] = {}  # volume per component that trimming leaves
         self.centres = [(line[:-1] + line[1:]) / 2 for line in hull.grid.lines]
         inside = np.nonzero(hull.inner_usable)
         self.middle, self.extent = np.zeros(3), np.ones(3)
@@ -254,8 +260,25 @@ class _Packing(Surface):
             self.cubes.append(_Cube(name, part, **kind))
         return sum(float(self.hull.volumes[_slices(part)].sum()) for part in boxes)
 
-    def place(self, name: str, target: float, where: str, count: int = 1, **kind) -> float:
-        """Up to about `target` volume in few large blocks; returns the placed volume."""
+    def shortage(self) -> float:
+        """How much of the volume to keep is missing, the largest share of any component."""
+        have = Counter()
+        for cube in self.cubes:
+            have[cube.name] += float(self.hull.volumes[_slices(cube.box)].sum())
+        lacking = [1 - have[n] / v for n, v in self.keep.items() if v > 0 and n != "Gyro"]
+        if self.keep.get("Gyro"):
+            lacking += [1 - v / (self.keep["Gyro"] / 3) for v in self.gyro_axes()]
+        return max([0.0, *lacking])
+
+    def gyro_axes(self) -> list[float]:
+        """Gyro volume per axis: a gyro turns the ship only about the axis it looks along."""
+        return [sum(float(self.hull.volumes[_slices(c.box)].sum()) for c in self.cubes
+                    if c.name == "Gyro" and c.look // 2 == a) for a in range(3)]
+
+    def place(self, name: str, target: float, where: str, count: int = 1, crumb: float = 0.0,
+              **kind) -> float:
+        """Up to about `target` volume in few large blocks; returns the placed volume. Ends
+        when only pieces below the share `crumb` of the target are left."""
         placed, tries = 0.0, 0
         smallest = (1.6 * self.hull.skin) ** 3
         goal = max(target, smallest)
@@ -270,7 +293,10 @@ class _Packing(Surface):
             box = self._best(where, share, tries, _LEAST_EDGE.get(name, 0))
             if box is None:
                 break
-            placed += self._commit(name, box, **kind)
+            added = self._commit(name, box, **kind)
+            placed += added
+            if added < crumb * goal:
+                break
         return placed
 
     def _best(self, where: str, target: float, turn: int, edge: float) -> tuple | None:
@@ -365,34 +391,51 @@ class _Packing(Surface):
             self.free[region] = self.hull.inner_usable[region]
             self.cubes.remove(cube)
 
-    def trim(self, count: int) -> None:
-        """Drop the smallest blocks, a mirrored pair together; every component keeps one."""
+    def trim(self, count: int) -> bool:
+        """Drop the smallest blocks, a mirrored pair together. Every component and every axis
+        of the gyros keeps one, and the mandatory ones the volume in `keep`. Returns whether
+        any was dropped."""
+        before = len(self.cubes)
         width = self.grid.shape[0]
         groups: dict[tuple, list] = {}
         for cube in self.cubes:
             lower, upper = cube.box
-            key = (cube.name, min(lower[0], width - upper[0]), lower[1:], upper[1:])
+            kind = cube.name, cube.look // 2 if cube.name == "Gyro" else 0
+            key = (kind, min(lower[0], width - upper[0]), lower[1:], upper[1:])
             groups.setdefault(key, []).append(cube)
         left = Counter(key[0] for key in groups)
-        volume = lambda key: sum(float(self.hull.volumes[_slices(c.box)].sum()) for c in groups[key])
         # blocks that show on the surface go last
         shown = lambda key: groups[key][0].color is not None
-        for key in sorted(groups, key=lambda k: (shown(k), volume(k), k)):
+        volumes = {key: sum(float(self.hull.volumes[_slices(c.box)].sum()) for c in cubes)
+                   for key, cubes in groups.items()}
+        # one engine that can be seen stays, even if a hidden one is left
+        seen = sum(key[0][0] == "Engine" and shown(key) for key in groups)
+        spare = Counter()
+        for key, volume in volumes.items():
+            spare[key[0]] += volume
+        for kind in spare:
+            spare[kind] -= self.keep.get(kind[0], 0) / (3 if kind[0] == "Gyro" else 1)
+        for key in sorted(groups, key=lambda k: (shown(k), volumes[k], k)):
             if count <= 0:
                 break
-            if left[key[0]] > 1 and key[0] not in ("Hangar", "TorpedoLauncher"):
-                left[key[0]] -= 1
+            kind = key[0]
+            if (left[kind] > 1 and spare[kind] >= volumes[key] * (1 - 1e-9)
+                    and kind[0] not in ("Hangar", "TorpedoLauncher")
+                    and not (kind[0] == "Engine" and shown(key) and seen == 1)):
+                seen -= kind[0] == "Engine" and shown(key)
+                left[kind] -= 1
+                spare[kind] -= volumes[key]
                 for cube in groups[key]:
                     self.cubes.remove(cube)
                     self.taken[_slices(cube.box)] = False
                     count -= 1
+        return len(self.cubes) < before
 
     def fill(self, targets: dict, least: float) -> None:
         """Smaller blocks into the gaps, each for the component that is shortest of its share."""
         names = [n for n in _FILLERS if targets.get(n, 0) > 0]
         have = {n: self.volume(n) for n in names}
-        axes = [sum(float(self.hull.volumes[_slices(c.box)].sum()) for c in self.cubes
-                    if c.name == "Gyro" and c.look // 2 == a) for a in range(3)]
+        axes = self.gyro_axes()
         start, half = self.half, self.half
         volumes = self.hull.volumes[start:]
         grid = self.grid
@@ -479,20 +522,31 @@ def _material(name: str, wanted: int, notes: list) -> int:
 
 
 def _pack(hull: _Hull, options: InteriorOptions, shares: dict, floors: dict, found: dict,
-          level: _Level) -> _Packing:
+          level: _Level, modest: bool = False) -> _Packing:
+    """One attempt. `modest`: chosen parts and extras stay below the share that the mandatory
+    parts keep."""
     packing = _Packing(hull)
     interior = hull.interior
     amount = lambda name: AMOUNTS[options.amounts.get(name, "normal")]
     if not level.optional:
         shares = {n: s for n, s in shares.items() if n in _MANDATORY}
-    extras = options.extras if level.optional else frozenset()
-    targets = {n: s * interior * amount(n) for n, s in shares.items()}
-    for name, volume in floors.items():
-        targets[name] = max(targets.get(name, 0), volume)
+    sizes = {n: s * interior for n, s in shares.items()}
+    if level.optional:
+        sizes |= {n: _extra_size(n, interior) for n in EXTRAS if n in options.extras}
+    targets = {n: v * amount(n) for n, v in sizes.items()}
     # what every mandatory part gets before anything else takes room
-    first = {n: min(targets[n], _FIRST * shares[n] * interior) for n in _MANDATORY}
+    first = {n: min(targets[n], _FIRST * sizes[n]) for n in _MANDATORY}
+    # amounts are relative: more of everything than fits would leave crumbs for the last ones
+    scale = min(1.0, _FILL * interior / max(sum(targets.values()), 1e-9))
+    targets = {n: max(v * scale, first.get(n, 0)) for n, v in targets.items()}
+    if modest:
+        # a block may get larger than wanted
+        targets |= {n: min(v, _KEEP / 1.3 * sizes[n]) for n, v in targets.items() if n not in first}
+    packing.keep = {n: v * _KEEP / _FIRST for n, v in first.items()}
     for name, volume in floors.items():
+        targets[name] = max(targets[name], volume)
         first[name] = max(first[name], volume)
+        packing.keep[name] = max(packing.keep[name], volume * _KEEP / _FIRST)
     length = hull.length
     edge = 1.0 * hull.skin
 
@@ -508,7 +562,7 @@ def _pack(hull: _Hull, options: InteriorOptions, shares: dict, floors: dict, fou
                     0.15 * length, edge, look=5, up=3)
 
     placed = packing.engines(targets["Engine"], 0.12 * length, level.engines)
-    if "TurretBase" in extras:
+    if "TurretBase" in targets:
         packing.turrets(max(0.04 * length, 2 * hull.skin), max(1, round(2 * amount("TurretBase"))))
     count = lambda n: 1 if level.single else n
     if placed < 0.9 * first["Engine"]:
@@ -526,11 +580,13 @@ def _pack(hull: _Hull, options: InteriorOptions, shares: dict, floors: dict, fou
             ("ShieldGenerator", "centre", 1), ("ComputerCore", "centre", 1),
             ("HyperspaceCore", "rear", 1)):
         if name in targets:
-            order.append((name, targets[name], where, pieces))
-    order += [(name, _extra_size(name, interior) * amount(name), "front", 1)
-              for name in EXTRAS if name in extras and name != "TurretBase"]
+            # cargo is the bulk of a freighter and fills what is there
+            crumb = 0.0 if name == "CargoBay" else _CRUMB
+            order.append((name, targets[name], where, pieces, {"crumb": crumb}))
+    order += [(name, targets[name], "front", 1, {"crumb": _CRUMB})
+              for name in EXTRAS if name in targets and name != "TurretBase"]
     if "Torpedoes" in targets:
-        order.append(("TorpedoStorage", 0.7 * targets["Torpedoes"], "centre", 2))
+        order.append(("TorpedoStorage", 0.7 * targets["Torpedoes"], "centre", 2, {"crumb": _CRUMB}))
     for name, target, where, pieces, *kind in order:
         packing.place(name, target, where, count(pieces), **(kind[0] if kind else {}))
     # then the mandatory parts up to their full share
@@ -634,27 +690,40 @@ def _balanced(hull: _Hull, options: InteriorOptions, shares: dict, found: dict,
     spec = CLASSES[options.ship_class]
     data = load_data()["components"]
     floors: dict[str, float] = {}
-    best = None
+    best, modest = None, False
     least = None if level.cut is None else (level.cut * hull.skin) ** 3
     for attempt in range(_ROUNDS):
-        packing = _pack(hull, options, shares, floors, found, level)
+        packing = _pack(hull, options, shares, floors, found, level, modest)
         blocks = _blocks(hull, packing, options, found, armor_material, least)
         # a little over the limit: without the smallest blocks it fits
-        for _ in range(3):
+        for _ in range(16):
             if not MAX_BLOCKS < len(blocks) <= _TRIM * MAX_BLOCKS:
                 break
-            packing.trim(len(blocks) - MAX_BLOCKS)
+            # in steps: the hull around a dropped block needs fewer pieces too
+            if not packing.trim(-(-(len(blocks) - MAX_BLOCKS) // 3)):
+                if level.optional:
+                    break
+                # nothing else is left to give way: smaller mandatory parts are better than
+                # none, but the thrust stays
+                packing.keep = {
+                    n: v if n == "Engine" else 0.8 * v for n, v in packing.keep.items()}
+                continue
             blocks = _blocks(hull, packing, options, found, armor_material, least)
         values = ship_values(Ship(blocks))
         need = values.energy_use * (1 + spec.reserve)
         lacking_power = need - values.energy_yield
         lacking_places = values.crew_needed - values.crew_places
         score = (max(len(blocks) - MAX_BLOCKS, 0), max(lacking_power, 0) / max(need, 1),
-                 max(lacking_places, 0))
+                 max(lacking_places, 0), packing.shortage())
         if best is None or score < best[0]:
             best = score, packing, blocks
-        if lacking_power <= 0 and lacking_places <= 0 or len(blocks) > MAX_BLOCKS:
+        if len(blocks) > MAX_BLOCKS:
             break
+        if lacking_power <= 0 and lacking_places <= 0:
+            if modest or not level.optional or packing.shortage() < 0.001:
+                break
+            modest = True
+            continue
         if lacking_power > 0:
             k = data["Generator"]["k"][str(found["Generator"])]
             floors["Generator"] = packing.volume("Generator") + 1.2 * lacking_power / k
@@ -679,11 +748,17 @@ def _brightened(blocks: list, hull_material: int) -> list:
         ]
         if len({b.color.lower() for b in result}) <= MAX_COLORS:
             break
-    return result
+    # with the same second colour the game shows no camouflage pattern on armour
+    return [
+        replace(b, secondary_color="ff" + b.color[2:]) if b.type in _ARMOR_TYPES else b
+        for b in result
+    ]
 
 
 def build_interior(ship: Ship, options: InteriorOptions) -> InteriorResult:
     """The hull with armour and functional blocks; switched off it stays as it is."""
+    if not ship.blocks:
+        raise ValueError("Das Schiff hat keine Blöcke, ein Innenleben ist nicht möglich.")
     if not options.enabled:
         return InteriorResult(ship, ship_values(ship))
     spec = CLASSES[options.ship_class]
@@ -734,6 +809,9 @@ def build_interior(ship: Ship, options: InteriorOptions) -> InteriorResult:
             _material(name, options.material, notes)
         elif level.optional or name in _MANDATORY:
             notes.append(f"{LABELS[name]}: kein Platz im Schiff.")
+        elif name != "TorpedoLauncher":  # goes with its storage
+            label = LABELS["Torpedoes" if name == "TorpedoStorage" else name]
+            notes.append(f"{label}: wegen der Blockzahl weggelassen.")
     stern = _stern(hull, packing)
     if placed.get("Engine") and not stern:
         notes.append("Kein Triebwerk ist von hinten zu sehen: das Heck hat keine ebene Fläche dafür.")

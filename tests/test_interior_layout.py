@@ -1,6 +1,7 @@
 """Armour and interior of a finished hull."""
 
 import functools
+from dataclasses import replace
 
 import numpy as np
 import pytest
@@ -9,9 +10,9 @@ from scipy.spatial import ConvexHull
 
 from avogen.blockshapes import block_vertices, shape_of
 from avogen.build.hull import MAX_BLOCKS, HullOptions, build_ship, check_ship, link
-from avogen.interior.layout import brighten, build_interior
+from avogen.interior.layout import _LEVELS, _Hull, _Packing, brighten, build_interior
 from avogen.interior.options import ALWAYS, CLASSES, LABELS, InteriorOptions
-from avogen.shipfile import Block, Ship
+from avogen.shipfile import Block, Ship, read_ship, write_ship
 
 RED, GREY, BLUE = "ffc03020", "ff808080", "ff2040fa"
 ARMOR_TYPES = {8, 104, 105, 106, 107, 110, 111, 113}
@@ -454,3 +455,105 @@ def test_mandatory_parts_get_their_share_before_everything_else(ship_class):
     total = sum(shares[n] for n in (*ALWAYS, *names, "Torpedoes"))
     for name in ALWAYS:
         assert result.placed.get(name, 0) >= 0.4 * shares[name] / total * result.interior, name
+
+
+CHOICES = ("CargoBay", "ShieldGenerator", "IntegrityGenerator", "ComputerCore", "HyperspaceCore",
+           "Torpedoes", "Hangar")
+EVERYTHING = ("Academy", "CloningPod", "Transporter", "Assembly", "TurretBase")
+
+
+def everything_more(ship_class):
+    return InteriorOptions(
+        ship_class=ship_class, material=4, extras=frozenset(EVERYTHING),
+        select={name: True for name in CHOICES},
+        amounts={name: "more" for name in (*ALWAYS, *CHOICES, *EVERYTHING)})
+
+
+def speckled(width, height, length):
+    """A body with tiles in two colours on its top and bottom: many blocks, but not too many."""
+    x, y, z = width // 2, height // 2, length // 2
+    specs = [box((-x, -y, -z), (x, y, z))]
+    for i in range(-x, x):
+        for k in range(-z, z):
+            for low, high in ((y, y + 0.25), (-y - 0.25, -y)):
+                specs.append(box((i, low, k), (i + 1, high, k + 1), BLUE if (i + k) % 2 else RED))
+    return ship_of(*specs)
+
+
+@pytest.mark.parametrize("ship_class", list(CLASSES))
+@pytest.mark.parametrize("hull", [
+    lambda: BLOCK, lambda: speckled(12, 8, 40), tiled], ids=["block", "speckled", "tiled"])
+def test_with_everything_on_no_mandatory_part_or_gyro_axis_loses_out(hull, ship_class):
+    result = build_interior(hull(), everything_more(ship_class))
+    assert check_ship(result.ship) == []
+    shares = CLASSES[ship_class].shares
+    unit = 0.95 * result.interior / sum(shares[n] for n in (*ALWAYS, *CHOICES))
+    reached = {n: result.placed.get(n, 0) / (unit * shares[n]) for n in ALWAYS}
+    for axis in range(3):
+        turning = volume([b for b in result.ship.blocks if b.type == 14 and b.look // 2 == axis])
+        reached[f"Gyro {axis}"] = turning / (unit * shares["Gyro"] / 3)
+    assert min(reached.values()) >= 0.6, reached
+    values = result.values
+    assert values.energy_yield >= values.energy_use * (1 + CLASSES[ship_class].reserve)
+    assert values.crew_places >= values.crew_needed
+    for name in (*CHOICES, *EVERYTHING):
+        part = "TorpedoStorage" if name == "Torpedoes" else name
+        assert result.placed.get(part, 0) > 0 or any(LABELS[name] in n for n in result.notes), name
+
+
+def test_trimming_keeps_every_gyro_axis_and_the_reserved_volume():
+    packing = _Packing(_Hull(BLOCK, "none"))
+    middle = packing.half
+    for n, (look, up) in enumerate(((1, 3), (3, 5), (5, 1))):
+        packing._commit("Gyro", ((middle + 2, 4 + n, 20), (middle + 3, 5 + n, 21)), look=look, up=up)
+    for n in range(4):
+        packing._commit("Quarters", ((middle + 4, 4 + n, 30), (middle + 5, 5 + n, 31)))
+        packing._commit("Academy", ((middle + 4, 4 + n, 40), (middle + 6, 5 + n, 42)))
+    packing.keep = {"Quarters": 0.75 * packing.volume("Quarters")}
+    packing.trim(1000)
+    assert {c.look // 2 for c in packing.cubes if c.name == "Gyro"} == {0, 1, 2}
+    assert sum(c.name == "Quarters" for c in packing.cubes) == 6
+    assert sum(c.name == "Academy" for c in packing.cubes) == 2
+
+
+def test_an_unknown_amount_is_named():
+    with pytest.raises(ValueError, match="Menge.*viel.*Triebwerk"):
+        InteriorOptions(amounts={"Engine": "viel"})
+
+
+@pytest.mark.parametrize("enabled", [True, False])
+def test_a_ship_without_blocks_is_an_error_in_plain_words(enabled):
+    with pytest.raises(ValueError, match="keine Blöcke"):
+        build_interior(Ship([]), InteriorOptions(enabled=enabled))
+
+
+@pytest.mark.parametrize("material", [1, 4])
+def test_armour_has_no_camouflage(material, tmp_path):
+    # without a second colour the game darkens a pattern into the armour
+    slopes = [
+        (type_id, (x, 3, z), (x + 2, 5, z + 2), GREY, 1, 3)
+        for type_id, x, z in ((100, -4, -8), (101, -1, -8), (102, 2, -8), (103, -4, -4),
+                              (108, -1, -4), (109, 2, -4), (112, -4, 0))]
+    glow = Block(0, -1, (-1, 3, 6), (1, 4, 8), 150, 0, 1, 3, RED, "80112233")
+    blocks = [*ship_of(*hull_specs(), *slopes).blocks, glow]
+    hull = link(blocks, [(b.lower, b.upper, block_vertices(b)) for b in blocks])
+    write_ship(build_interior(hull, InteriorOptions(material=material)).ship, tmp_path / "ship.xml")
+    built_blocks = read_ship(tmp_path / "ship.xml").blocks
+    armour = [b for b in built_blocks if b.type in ARMOR_TYPES]
+    assert {b.type for b in armour} == ARMOR_TYPES
+    assert all(b.secondary_color == "ff" + b.color[2:] for b in armour)
+    others = [b for b in built_blocks if b.type not in ARMOR_TYPES]
+    assert {b.secondary_color for b in others if b.type != 150} == {None}
+    assert [b.secondary_color for b in others if b.type == 150] == ["80112233"]
+
+
+def test_a_full_hull_gets_smaller_mandatory_parts_instead_of_none(monkeypatch):
+    # the limit lies just below what the reserved volumes need
+    hull = tiled()
+    monkeypatch.setattr("avogen.interior.layout._LEVELS", (replace(_LEVELS[4], optional=False),) * 7)
+    needed = len(build_interior(hull, InteriorOptions(ship_class="fighter")).ship.blocks)
+    monkeypatch.setattr("avogen.interior.layout.MAX_BLOCKS", needed - 60)
+    result = build_interior(hull, InteriorOptions(ship_class="fighter"))
+    assert result.ship is not hull and len(result.ship.blocks) <= needed - 60
+    assert all(result.placed.get(name, 0) > 0 for name in ALWAYS)
+    assert {b.look // 2 for b in result.ship.blocks if b.type == 14} == {0, 1, 2}

@@ -116,3 +116,24 @@ def test_predict_ship_takes_every_hull_block():
 def test_answered_questions_are_no_longer_unknown():
     questions = " ".join(u["what"] for u in DATA["unknown"])
     assert "Energy shortage" not in questions and "Integrity field" not in questions
+
+
+# the stored price per volume comes from a cube of 32768 whose price the game had rounded up, so it
+# is up to 1/32768 too high: just enough to lift some blocks with a whole price by one
+TOO_HIGH = {"check/freighter": 3, "check/warship": 1}
+
+
+@pytest.mark.parametrize("check", DATA["checks"] + DATA["round_2"]["checks"], ids=lambda c: c["name"])
+def test_costs_match_the_game_to_the_unit(check):
+    values = ship_values(ship(check["blocks"]))
+    assert values.money == check["measured"]["money"] + TOO_HIGH.get(check["name"], 0)
+    assert values.resources == check["measured"]["resources"]
+
+
+def test_costs_are_rounded_up_per_block_but_not_for_noise():
+    # 0.1 volume at 15 credits and 5 titanium per unit
+    small = [one(1, lower=(x, 0, 0), upper=(x + 0.1, 1, 1)) for x in range(3)]
+    values = ship_values(Ship(small))
+    assert (values.money, values.resources) == (6, 3)
+    noisy = ship_values(Ship([one(1, lower=(0.1, 0, 0), upper=(0.3 + 1e-9, 1, 1))]))
+    assert (noisy.money, noisy.resources) == (3, 1)

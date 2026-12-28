@@ -24,6 +24,8 @@ HULL_IDS = (1, 100, 101, 102, 103, 108, 109, 112)
 QUARTERS_IDS = (6, 114, 115, 116, 117, 118, 119, 120)
 # speed and turning were measured up to this length
 MEASURED_SIZE = 155
+# the game rounds these up for every block; this much above a whole number is only noise
+ROUNDED_UP, _NOISE = ("money", "resources"), 1e-6
 
 
 @dataclass
@@ -140,7 +142,8 @@ def compute(parts: list[Part], data: dict) -> dict[str, float]:
         volume_by_type[part.name] = volume_by_type.get(part.name, 0) + part.volume
         for key in total:
             if not (key == "energy_required" and part.name in PLACE_ENERGY):
-                total[key] += entry[key][part.material] * part.volume
+                value = entry[key][part.material] * part.volume
+                total[key] += math.ceil(value - _NOISE) if key in ROUNDED_UP else value
         masses.append(entry["density"][part.material] * part.volume)
 
     mass = sum(masses)

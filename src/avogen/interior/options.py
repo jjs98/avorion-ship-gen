@@ -86,3 +86,10 @@ class InteriorOptions:
     extras: frozenset[str] = frozenset()
     # optional components the user switched on or off; the others follow the class
     select: dict[str, bool] = field(default_factory=dict)
+
+    def __post_init__(self):
+        for name, amount in self.amounts.items():
+            if amount not in AMOUNTS:
+                raise ValueError(
+                    f"Unbekannte Menge „{amount}“ für {LABELS.get(name, name)}: "
+                    f"möglich sind {', '.join(AMOUNTS)}.")
