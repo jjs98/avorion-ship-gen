@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import colorsys
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING
 
 import numpy as np
@@ -11,6 +11,7 @@ import trimesh
 from PIL import Image
 from scipy import ndimage, sparse
 from scipy.sparse import csgraph
+from scipy.spatial import cKDTree
 
 from avogen.build.camera import (
     Camera, cut_sides, find_camera, outline_box, project, to_pixels, view_axes,
@@ -28,6 +29,11 @@ _SPECK = 0.005
 # colours on less than this share of the surface are dropped
 _MIN_AREA_SHARE = 0.003
 _SAMPLES = 60_000
+# further points for the colour fields, coloured by every image that sees them
+_DENSE_SAMPLES = 150_000
+# a light, such as an engine: cool hues whose brightest pixels are this bright and this much
+# brighter than the ship in general
+_LIGHT_HUES, _LIGHT_VALUE, _LIGHT_ABOVE = (0.45, 0.72), 0.65, 0.18
 # fewer samples in a patch of the image say nothing about its paint
 _PATCH_SAMPLES = 10 * _SAMPLES // 60_000
 # points of the depth buffer that decides which samples the camera sees
@@ -121,6 +127,9 @@ class ImageColors:
     # for the colour fields: an index per point into palette + tones
     detail: np.ndarray | None = None
     tones: tuple[tuple[int, int, int], ...] = ()  # further steps of the paints
+    # for the colour fields: (points, normals, colours without light, weights), many more than
+    # the labelled points and once for every image that sees them
+    dense: "tuple[np.ndarray, ...] | None" = None
 
 
 def color_cells(
@@ -151,12 +160,14 @@ def analyse_image(mesh, image_rgba: Image.Image, max_colors: int = 5) -> ImageCo
         notes += (_AMBIGUOUS_NOTE,)
 
     points, normals = _sample(mesh)
-    view = _view(mesh, points, normals, image, mask, camera)
+    dense = _sample(mesh, _DENSE_SAMPLES, 2)
+    view = _view(mesh, points, normals, image, mask, camera, dense)
     if len(view.index) < _MIN_VISIBLE:
         return plain(np.median(image[mask], axis=0), camera, *notes, _NO_CAMERA_NOTE)
-    return _from_samples(
+    found = _from_samples(
         points[view.index], normals[view.index], view.rgb, view.lit, view.patch, view.soft,
         [(image, _core(mask))], camera, notes, max_colors)
+    return replace(found, dense=_dense(dense, [(view, mask, camera, np.ones(3))]))
 
 
 def analyse_images(mesh, images, cameras, max_colors: int = 5) -> ImageColors:
@@ -199,8 +210,9 @@ def analyse_images(mesh, images, cameras, max_colors: int = 5) -> ImageColors:
         notes += (_AMBIGUOUS_NOTE,)
 
     points, normals = _sample(mesh)
+    dense = _sample(mesh, _DENSE_SAMPLES, 2)
     # one after the other: the matrix products crash on Windows when run in threads
-    views = [_view(mesh, points, normals, s[1], s[2], s[3]) for s in used]
+    views = [_view(mesh, points, normals, s[1], s[2], s[3], dense) for s in used]
     if sum(len(v.index) for v in views) < _MIN_VISIBLE:
         return plain(_NO_CAMERA_NOTE)
 
@@ -215,8 +227,8 @@ def analyse_images(mesh, images, cameras, max_colors: int = 5) -> ImageColors:
 
     tones = [_main_tone(v.lit, max_colors) if len(v.index) else None for v in views]
     main = tones[next(k for k, s in enumerate(used) if s is reference)]
-    parts, pixels, offset = [], [], 0
-    for k, ((_, picture, shape, _), view, tone) in enumerate(zip(used, views, tones)):
+    parts, pixels, offset, seen = [], [], 0, []
+    for k, ((_, picture, shape, where), view, tone) in enumerate(zip(used, views, tones)):
         if not len(view.index):
             continue
         gain = np.ones(3) if main is None else np.clip((main + 8) / (tone + 8), *_GAIN)
@@ -228,12 +240,14 @@ def analyse_images(mesh, images, cameras, max_colors: int = 5) -> ImageColors:
             np.clip(values[here] * gain, 0, 255) for values in (view.rgb, view.lit, view.soft)),
             patch[here]))
         pixels.append((np.clip(picture * gain, 0, 255), _core(shape)))
+        seen.append((view, shape, where, gain))
     index, raw, lit, soft, patch = (np.concatenate(values) for values in zip(*parts))
     # in the order of the points, however many images there are
     order = np.argsort(index, kind="stable")
     index, raw, lit, soft, patch = (v[order] for v in (index, raw, lit, soft, patch))
-    return _from_samples(
+    found = _from_samples(
         points[index], normals[index], raw, lit, patch, soft, pixels, camera, notes, max_colors)
+    return replace(found, dense=_dense(dense, seen))
 
 
 @dataclass
@@ -245,24 +259,55 @@ class _View:
     lit: np.ndarray  # without the light
     patch: np.ndarray
     soft: np.ndarray  # pixels of the smoothed image
+    # of the dense points: which are seen, their pixels without light
+    dense_index: np.ndarray
+    dense_lit: np.ndarray
 
 
-def _sample(mesh):
-    points, faces = trimesh.sample.sample_surface(mesh, _SAMPLES, seed=0)
+def _dense(dense, views) -> tuple:
+    """(points, normals, colours, weights) of the dense points from (view, mask, camera, gain)
+    of every image. A head-on look of the best image has the weight 1."""
+    points, normals = dense
+    sizes = []
+    for _, mask, camera, _ in views:
+        box = outline_box(mask)
+        sizes.append(max(box[2] - box[0], box[3] - box[1]) ** 0.5 * camera.score**8)
+    entries = []
+    for (view, _, camera, gain), size in zip(views, sizes):
+        facing = normals[view.dense_index] @ view_axes(camera.yaw, camera.pitch)[2]
+        entries.append((
+            view.dense_index, np.clip(view.dense_lit * gain, 0, 255),
+            facing * size / max(sizes)))
+    index, lit, weights = (np.concatenate(values) for values in zip(*entries))
+    return points[index], normals[index], lit, weights
+
+
+def _sample(mesh, count: int = _SAMPLES, seed: int = 0):
+    points, faces = trimesh.sample.sample_surface(mesh, count, seed=seed)
     normals = np.asarray(mesh.face_normals)[faces]
     if mesh.volume < 0:  # faces wound inside out
         normals = -normals
     return np.asarray(points), normals
 
 
-def _view(mesh, points, normals, image, mask, camera) -> _View:
+def _view(mesh, points, normals, image, mask, camera, dense) -> _View:
     smooth = ndimage.median_filter(image, (3, 3, 1))  # without noise and single pixels
+    count = len(points)
     visible, rgb, near, patch, soft = _visible_colors(
-        mesh, points, normals, image, smooth, mask, camera)
-    index = np.flatnonzero(visible)
-    rgb = rgb[index]
-    lit = _without_shading(rgb, normals[index], near[index]) if len(index) else rgb
-    return _View(index, rgb, lit, patch[index], soft[index])
+        mesh, np.concatenate([points, dense[0]]), np.concatenate([normals, dense[1]]),
+        image, smooth, mask, camera, count)
+    index = np.flatnonzero(visible[:count])
+    there = np.flatnonzero(visible[count:])
+    raw = rgb[index]
+    lit = _without_shading(raw, normals[index], near[index]) if len(index) else raw
+    other = rgb[count + there]
+    if len(index) and len(there):
+        # the light of the nearest sample that faces the same way
+        width = 0.1 * np.ptp(points, axis=0).max()
+        _, nearest = cKDTree(np.c_[points[index], normals[index] * width]).query(
+            np.c_[dense[0][there], dense[1][there] * width])
+        other = np.clip((other + 8) * ((lit + 8) / (raw + 8))[nearest] - 8, 0, 255)
+    return _View(index, raw, lit, patch[index], soft[index], there, other)
 
 
 def _core(mask: np.ndarray) -> np.ndarray:
@@ -275,6 +320,19 @@ def _main_tone(lit: np.ndarray, max_colors: int) -> np.ndarray:
     return np.median(lit[_palette(lit, max_colors)[0] == 0], axis=0)
 
 
+def accent_of(rgb: np.ndarray, colours: list) -> np.ndarray:
+    """Which of the accent colours each pixel belongs to, -1 none: colourful enough and of
+    about its hue."""
+    if not len(colours):
+        return np.full(len(rgb), -1)
+    lab, marks = _lab(rgb), _lab(np.array(colours, float))
+    hue = np.degrees(np.arctan2(lab[:, 2], lab[:, 1]))
+    away = np.abs((hue[:, None] - np.degrees(np.arctan2(marks[:, 2], marks[:, 1])) + 180)
+                  % 360 - 180)
+    mark = (np.hypot(lab[:, 1], lab[:, 2]) > _FIELD_CHROMA) & (away.min(1) <= _ACCENT_HUE)
+    return np.where(mark, away.argmin(1), -1)
+
+
 def _from_samples(
     points, normals, rgb, lit, patch, soft, pixels, camera, notes, max_colors: int
 ) -> ImageColors:
@@ -285,20 +343,22 @@ def _from_samples(
         int(v) for v in np.round(np.percentile(lit[labels == 0], _BRIGHTNESS, axis=0)))
     labels, palette, accents = _accents(soft, lit, labels, palette, pixels, max_colors)
     labels, palette, accents = _distinct(labels, palette, accents)
-    glow = _glowing(labels, palette)
-    detail, tones = _tones(lit, labels, palette, accents)
+    palette, lights = _lights(palette, pixels)
+    glow = tuple(sorted({*_glowing(labels, palette), *lights}))
+    detail, tones = _tones(lit, labels, palette, accents, lights)
     return ImageColors(
         points, normals, labels, palette, camera, notes, glow, accents, detail, tuple(tones))
 
 
-def _tones(lit: np.ndarray, labels: np.ndarray, palette: list, accents: tuple):
+def _tones(lit: np.ndarray, labels: np.ndarray, palette: list, accents: tuple, lights: list):
     """(labels, colours to add): the paints in steps, such as light, middle and dark grey.
 
-    Samples of accents keep their label. The others take the nearest of the paints and of the
+    Samples of accents and of lights keep their label. The others take the nearest of the paints and of the
     tones that are far from all of them.
     """
-    plain = np.flatnonzero(~np.isin(labels, accents))
-    paints = [k for k in range(len(palette)) if k not in accents]
+    own = [*accents, *lights]
+    plain = np.flatnonzero(~np.isin(labels, own))
+    paints = [k for k in range(len(palette)) if k not in own]
     if not len(plain) or not paints:
         return labels, []
     values = _lab(lit[plain]) * _TONE_WEIGHT
@@ -337,15 +397,33 @@ def _tones(lit: np.ndarray, labels: np.ndarray, palette: list, accents: tuple):
         nearest = np.array(kept)[distances(centres[kept]).argmin(-1)]
     detail = labels.copy()
     detail[plain] = np.array(numbers)[nearest]
+    mark = accent_of(lit[plain], [palette[k] for k in accents])
     if accents:
-        lab = _lab(lit[plain])
-        marks = _lab(np.array([palette[k] for k in accents], float))
-        hue = np.degrees(np.arctan2(lab[:, 2], lab[:, 1]))
-        away = np.abs((hue[:, None] - np.degrees(np.arctan2(marks[:, 2], marks[:, 1])) + 180)
-                      % 360 - 180)
-        mark = (np.hypot(lab[:, 1], lab[:, 2]) > _FIELD_CHROMA) & (away.min(1) <= _ACCENT_HUE)
-        detail[plain[mark]] = np.array(accents)[away[mark].argmin(1)]
+        detail[plain[mark >= 0]] = np.array(accents)[mark[mark >= 0]]
     return detail, tones
+
+
+def _lights(palette: list, pixels) -> tuple[list, list[int]]:
+    """(palette with the colours of lights made bright, their indices): cool colours that are
+    far brighter in an image than the ship around them, such as engines."""
+    lights = []
+    palette = list(palette)
+    for k in range(1, len(palette)):  # never the main colour
+        hue, saturation, _ = colorsys.rgb_to_hsv(*(v / 255 for v in palette[k]))
+        if not _LIGHT_HUES[0] <= hue <= _LIGHT_HUES[1] or saturation < 0.3:
+            continue
+        for image, core in pixels:
+            own = image[core]
+            mine = own[accent_of(own, [palette[k]]) == 0]
+            if len(mine) < max(_ACCENT_SPOT, _ACCENT_SHARE * len(own)):
+                continue
+            bright = np.percentile(mine.max(1), 90) / 255
+            if bright >= max(_LIGHT_VALUE, np.median(own.max(1)) / 255 + _LIGHT_ABOVE):
+                light = colorsys.hsv_to_rgb(hue, max(saturation, 0.6), 1.0)
+                palette[k] = tuple(int(round(v * 255)) for v in light)
+                lights.append(k)
+                break
+    return palette, lights
 
 
 def ship_mask(image_rgba: Image.Image) -> np.ndarray | None:
@@ -397,7 +475,7 @@ def _directions(normals: np.ndarray) -> np.ndarray:
     return np.concatenate([normals, -normals], 1).argmax(1)
 
 
-def _visible_colors(mesh, points, normals, image, smooth, mask, camera):
+def _visible_colors(mesh, points, normals, image, smooth, mask, camera, framing):
     """Which points the camera sees, the pixel colour at every point, the surface directions
     that appear around that pixel (N x 6), the flat patch of the image that the pixel
     belongs to (0 for none) and the pixel of the smoothed image."""
@@ -418,6 +496,9 @@ def _visible_colors(mesh, points, normals, image, smooth, mask, camera):
     # both sets of points are framed by the dense one
     dense_view = project(dense, camera, radius)
     view = project(points - centre, camera, radius)
+    # only the first `framing` points help to fit the outline: more must not shift it
+    both = np.concatenate([dense_view[:, :2], view[:framing, :2]])
+    view[framing:, :2] = np.clip(view[framing:, :2], both.min(0), both.max(0))
     count = len(dense)
     x, y = to_pixels(np.concatenate([dense_view, view]), box, camera, cut)
     dense_row, dense_column = pixels(dense_view, x[:count], y[:count])

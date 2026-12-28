@@ -1,25 +1,40 @@
 """Colour fields as thin boxes on top of the flat faces of the plate blocks.
 
 Works on the pieces of plates.py: boxes and wedges on the lattice. A field lies on the faces of
-boxes in one plane and is thinner than a lattice unit. Of two fields that would meet, as around
-an inner corner, only the more important one is placed.
+boxes in one plane and is thinner than a lattice unit. It is placed only where it brings the
+faces closer to the images, and the most useful fields come first. Of two fields that would
+meet, as around an inner corner, only the more useful one is placed.
 """
 
 import numpy as np
 from scipy import ndimage
 
-from avogen.build.colors import _lab
+from avogen.build.colors import _lab, accent_of
 
-# of the surface samples around a face cell, after smoothing: fewer and the cell is unseen
-_SEEN = 0.1
-# rare colours would lose every vote against the surface around them
-_ACCENT_WEIGHT = 2.0
-# accents are more important than their area says
-_ACCENT_RANK = 5.0
-# smoothing of the votes over the cells of a face
-_BLUR = 0.5
-# shortest side of a field in cells without fine detail; accents may be thinner
+# cells are decided in squares of this side, which lie on a fixed raster: what a slightly
+# different view shifts by a fraction of a cell then stays where it was
+_BLOCK = 2
+# smoothing of the samples over these squares of a face
+_BLUR = 0.8
+# entries (a head-on look counts 1) per face cell: fewer and a square is unseen
+_SEEN = 0.5
+# share of the entries of a square that must be of an accent, so that it becomes one
+_ACCENT_SHARE = 0.35
+# a square gets another colour than its box only if that is this much closer (CIELAB),
+# without and with fine detail
+_MARGIN = {False: 6.0, True: 4.0}
+# what a field must be worth: cells times the gain in them, without and with fine detail
+_WORTH = {False: 40.0, True: 24.0}
+# smoothing of the accent samples over the cells
+_ACCENT_BLUR = 0.6
+# what a cell of an accent is worth
+_ACCENT_GAIN = 25.0
+# least cells of a field
+_CELLS = 3
+# shortest side of a field in cells that is not of an accent
 _SIDE = 2
+# a region that fills this much of its bounding rectangle becomes that rectangle
+_FULL = 0.85
 # lattice units between a sample and the face it belongs to, nearest first
 _OFFSETS = (0, 1, -1, 2, -2, 3, -3)
 
@@ -28,10 +43,10 @@ def place(
     pieces: list, views: list, palette: list, accents, symmetric: bool, units: tuple,
     thickness: tuple, fine: bool, limit: int, blockers: list = (),
 ) -> list:
-    """At most `limit` fields as pieces (lower, upper, None, colour), the most important first;
+    """At most `limit` fields as pieces (lower, upper, None, colour), the most useful first;
     the lower and upper bounds across the face are no whole numbers.
 
-    views are (points in lattice units, normals, palette labels) of the surface; a view only
+    views are (points in lattice units, normals, colours, weights) of the surface; a view only
     counts for the faces that the ones before it do not show. palette holds the colours, units
     are the sizes of a lattice unit per axis, thickness the thickness of a field in lattice
     units. blockers are further pieces in the way of fields, but without fields of their own.
@@ -42,8 +57,11 @@ def place(
     if limit <= 0 or len(palette) < 2:
         return []
     everything = [*pieces, *blockers]
+    # on a multiple of the squares, so that these stay where they are
     low = np.floor(np.min([p[0] for p in everything], 0)).astype(int) - 3
+    low -= low % _BLOCK
     high = np.ceil(np.max([p[1] for p in everything], 0)).astype(int) + 3
+    high += -high % _BLOCK
     if symmetric:  # so that flipping the arrays in x is the mirror image
         high[0] = max(high[0], -low[0])
         low[0] = -high[0]
@@ -60,9 +78,10 @@ def place(
             slice(a, b) for a, b in zip(np.floor(lower).astype(int) - low,
                                         np.ceil(upper).astype(int) - low))] = True
 
-    lab = _lab(np.array(palette, float))
-    apart = np.linalg.norm(lab[:, None] - lab, axis=-1)
-    fields = []  # (-importance, order, pieces)
+    paints = _lab(np.array(palette, float))
+    marks = [palette[k] for k in accents]
+    views = [(points, normals, _channels(colours, paints, marks) * weights[:, None], weights)
+             for points, normals, colours, weights in views if len(points)]
     sides = [(axis, side) for axis in range(3) for side in (1, -1)]
     owners, takens, exposed = {}, {}, {}
     for axis, side in sides:
@@ -71,47 +90,44 @@ def place(
         # two free cells in front, so that fields facing each other never meet
         exposed[axis, side] = ((owners[axis] >= 0) & ~np.roll(takens[axis], -side, 0)
                                & ~np.roll(takens[axis], -2 * side, 0))
-    votes = {
-        key: _votes(views, len(palette), accents, faces, low, *key)
-        for key, faces in exposed.items()}
+    sums = {key: _sums(views, len(palette) + len(accents) + 1, faces, low, *key)
+            for key, faces in exposed.items()}
 
+    fields = []  # (-worth, order, pieces)
     for axis, side in sides:
         faces = exposed[axis, side]
         if not faces.any():
             continue
         u, v = (k for k in range(3) if k != axis)
-        cell = units[u] * units[v]
-        own = votes[axis, side]
-        label = _labels(own, faces)
+        owner = owners[axis]
+
+        def decide(total, where=faces):
+            return _decide(total, where, owner, len(palette), accents, fine)
+
+        label, gain = decide(sums[axis, side])
         mirrored = np.zeros(faces.shape, bool)
         if symmetric:
-            # the votes of the mirrored faces, at the places of these
-            other = _mirrored(votes, axis, side)
-            theirs = _labels(other, faces)
-            differ = (label >= 0) & (theirs >= 0) & (label != theirs)
-            differ = ndimage.binary_opening(differ, np.ones((1, 2, 2), bool))
-            shared = _labels(own + other, faces)
+            # the samples of the mirrored faces, at the places of these
+            def flipped(side, axis=axis):
+                grid = sums[axis, -side if axis == 0 else side]
+                return grid[:, ::-1] if axis == 0 else grid[:, :, ::-1]
+
+            theirs = decide(flipped(side))[0]
+            unlike = ((label != theirs) & (sums[axis, side][-1] > 0)
+                      & (flipped(side)[-1] > 0))
+            # single cells are noise; what touches a larger difference belongs to it
+            differ = ndimage.binary_propagation(
+                ndimage.binary_opening(unlike, np.ones((1, 2, 2), bool)),
+                structure=ndimage.generate_binary_structure(2, 2)[None], mask=unlike)
+            shared, both = decide(sums[axis, side] + flipped(side))
             label = np.where(differ, label, shared)
-            # the same for the mirrored faces, to see where both sides get the same field
-            if axis == 0:
-                opposite = exposed[axis, -side]
-                their = _labels(votes[axis, -side], opposite)
-                both = _labels(votes[axis, -side] + _mirrored(votes, axis, -side), opposite)
-                mirrored = faces & (label == np.where(differ[::-1], their, both)[::-1])
-            else:
-                mirrored = faces & (label == label[:, ::-1])
-        usable = faces & (label >= 0) & (label != owners[axis])
-        for index in np.flatnonzero(usable.any((1, 2))):
+            gain = np.where(differ, gain, both)
+            flip = (slice(None, None, -1),) if axis == 0 else (slice(None), slice(None, None, -1))
+            mirrored = faces & (label == label[flip]) if axis else faces & ~differ
+        for index in np.flatnonzero((label >= 0).any((1, 2))):
             plane = int(index + low[axis]) + (side > 0)
-            for colour in np.unique(label[index][usable[index]]):
-                mask = usable[index] & (label[index] == colour)
-                # no teeth along a border between plates, which runs between these cells
-                host_of = faces[index] & (owners[axis][index] == colour)
-                mask &= ~ndimage.binary_dilation(host_of, np.ones((3, 3), bool))
-                if not mask.any():
-                    continue
-                accent = colour in accents
-                shortest = 1 if fine or accent else _SIDE
+            for colour in np.unique(label[index][label[index] >= 0]):
+                mask = _closed(label[index] == colour, faces[index] & (label[index] < 0))
                 # (cells, whether the field has a mirror image)
                 groups = [(mask & ~mirrored[index], False)]
                 pair = mask & mirrored[index]
@@ -122,13 +138,18 @@ def place(
                     pair[:-low[0]] = False  # u is x: only the upper half
                     groups.append((pair, True))
                 for cells, twin in groups:
-                    for first, second in _rectangles(cells, shortest):
+                    for first, second in _rectangles(cells, 1 if colour in accents else _SIDE):
                         a = [first[0] + int(low[u]), second[0] + int(low[v])]
                         b = [first[1] + int(low[u]), second[1] + int(low[v])]
                         double = twin
                         if twin and axis != 0 and a[0] == 0:
                             a[0], double = -b[0], False  # across the middle: one field
                         area = (b[0] - a[0]) * (b[1] - a[1])
+                        if area < _CELLS or min(b[0] - a[0], b[1] - a[1]) < 1:
+                            continue
+                        worth = float(gain[index][first[0]:first[1], second[0]:second[1]].sum())
+                        if worth < _WORTH[fine]:
+                            continue
                         lower, upper = [0, 0, 0], [0, 0, 0]
                         lower[u], lower[v] = a
                         upper[u], upper[v] = b
@@ -138,11 +159,7 @@ def place(
                             added.append((
                                 (-upper[0], *lower[1:]), (-lower[0], *upper[1:]), None,
                                 int(colour)))
-                        under = np.bincount(
-                            owners[axis][index][first[0]:first[1], second[0]:second[1]].ravel(),
-                            minlength=1).argmax()
-                        rank = area * cell * apart[colour, under] * (_ACCENT_RANK if accent else 1)
-                        fields.append((-float(rank), len(fields), added))
+                        fields.append((-worth * units[u] * units[v], len(fields), added))
 
     result = []
     lows, highs = np.empty((limit, 3)), np.empty((limit, 3))
@@ -159,29 +176,28 @@ def place(
     return result
 
 
-def _mirrored(votes, axis: int, side: int) -> np.ndarray:
-    """The votes of the faces that are the mirror images in x of these, at the places of these."""
-    return votes[0, -side][:, ::-1] if axis == 0 else votes[axis, side][:, :, ::-1]
+def _channels(colours: np.ndarray, paints: np.ndarray, marks: list) -> np.ndarray:
+    """Per sample: its distance to every paint, whether it is of each accent, and 1."""
+    lab = _lab(colours)
+    result = np.zeros((len(colours), len(paints) + len(marks) + 1), np.float32)
+    for k, paint in enumerate(paints):
+        result[:, k] = np.sqrt(((lab - paint) ** 2).sum(1))
+    mark = accent_of(colours, marks)
+    for n in range(len(marks)):
+        result[:, len(paints) + n] = mark == n
+    result[:, -1] = 1
+    return result
 
 
-def _labels(votes: np.ndarray, faces: np.ndarray) -> np.ndarray:
-    """The colour with the most votes of every face cell, -1 unseen."""
-    found = votes[:, faces]  # few of all cells: much faster
-    label = np.full(faces.shape, -1)
-    label[faces] = np.where(found.sum(0) > _SEEN, found.argmax(0), -1)
-    return label
-
-
-def _votes(views, colours: int, accents, exposed, low, axis: int, side: int) -> np.ndarray:
-    """Votes (colour, face axis, u, v) of the samples that face this way for the exposed face
-    cells."""
+def _sums(views, channels: int, exposed, low, axis: int, side: int) -> np.ndarray:
+    """The weighted channels (channel, face axis, u, v) of the samples that face this way,
+    summed up per exposed face cell."""
     u, v = (k for k in range(3) if k != axis)
-    result = np.zeros((colours, *exposed.shape), np.float32)
+    result = np.zeros((channels, *exposed.shape), np.float32)
     done = np.zeros(exposed.shape, bool)
-    for points, normals, labels in views:
-        facing = normals[:, axis] * side > 0.55
+    for points, normals, values, _ in views:
+        facing = np.flatnonzero(normals[:, axis] * side > 0.55)
         at = points[facing] - low
-        kind = labels[facing]
         cells = [np.clip(np.floor(at[:, k]).astype(int), 0, exposed.shape[n] - 1)
                  for n, k in ((1, u), (2, v))]
         # the cell behind the nearest exposed face
@@ -191,19 +207,86 @@ def _votes(views, colours: int, accents, exposed, low, axis: int, side: int) -> 
             index = np.clip(nearest + offset, 0, len(exposed) - 1)
             found = (behind < 0) & exposed[index, cells[0], cells[1]]
             behind[found] = index[found]
-        hit = behind >= 0
-        counts = np.bincount(
-            np.ravel_multi_index(
-                (kind[hit], behind[hit], cells[0][hit], cells[1][hit]), result.shape),
-            minlength=result.size).astype(np.float32).reshape(result.shape)
-        for k in np.flatnonzero(counts.any((1, 2, 3))):
-            counts[k] = ndimage.gaussian_filter(counts[k], (0, _BLUR, _BLUR))
-        for k in accents:
-            counts[k] *= _ACCENT_WEIGHT
-        counts = np.where(done, 0, counts)
-        done |= counts.sum(0) > _SEEN
-        result += counts
+        hit = (behind >= 0)
+        hit[hit] = ~done[behind[hit], cells[0][hit], cells[1][hit]]
+        flat = np.ravel_multi_index(
+            (behind[hit], cells[0][hit], cells[1][hit]), exposed.shape)
+        for k in range(channels):
+            result[k] += np.bincount(
+                flat, values[facing[hit], k], exposed.size).reshape(exposed.shape)
+        done |= result[-1] > 0
     return result
+
+
+def _decide(sums, faces, owner, colours: int, accents, fine: bool) -> tuple:
+    """(colour of a field per face cell or -1, what it is worth there)."""
+    label = np.full(faces.shape, -1)
+    gain = np.zeros(faces.shape, np.float32)
+    planes = np.flatnonzero(faces.any((1, 2)))
+    if not len(planes):
+        return label, gain
+    where = faces[planes]
+    smooth = np.array([
+        ndimage.gaussian_filter(_squares(np.where(where, channel[planes], 0)), (0, _BLUR, _BLUR))
+        for channel in sums])
+    spread = ndimage.gaussian_filter(_squares(where.astype(np.float32)), (0, _BLUR, _BLUR))
+    total = smooth[-1]
+    smooth = np.array([_cells(channel, where.shape) for channel in smooth])
+    total, spread = _cells(total, where.shape), _cells(spread, where.shape)
+    seen = where & (total > _SEEN * spread)
+    cells = smooth[:, seen] / total[seen]
+    hosts = owner[planes][seen]
+    error = cells[:colours]
+    error[list(accents)] = np.inf  # accents are chosen by their hue
+    best = error.argmin(0)
+    at = np.arange(len(best))
+    better = cells[:colours][hosts, at] - error[best, at]
+    better = np.where(np.isin(hosts, accents), np.inf, better)
+    chosen = np.where((better >= _MARGIN[fine]) & (best != hosts), best, -1)
+    worth = np.where(chosen >= 0, np.minimum(better, 60), 0)
+    if len(accents):
+        close = np.array([
+            ndimage.gaussian_filter(np.where(where, channel[planes], 0), (0, _ACCENT_BLUR, _ACCENT_BLUR))
+            for channel in (*sums[colours:-1], sums[-1])])
+        shares = close[:-1, seen] / np.maximum(close[-1, seen], 1e-9)
+        mark = shares.argmax(0)
+        strong = shares[mark, at] >= _ACCENT_SHARE
+        colour = np.array(accents)[mark]
+        chosen = np.where(strong, np.where(colour == hosts, -1, colour), chosen)
+        worth = np.where(strong, np.where(colour == hosts, 0, _ACCENT_GAIN), worth)
+        # a box of an accent keeps it
+        keeps = np.isin(hosts, accents) & ~strong
+        chosen, worth = np.where(keeps, -1, chosen), np.where(keeps, 0, worth)
+    found, value = np.full(seen.shape, -1), np.zeros(seen.shape, np.float32)
+    found[seen], value[seen] = chosen, worth
+    label[planes], gain[planes] = found, value
+    return label, gain
+
+
+def _squares(values: np.ndarray) -> np.ndarray:
+    """Sums over squares of _BLOCK cells in the last two axes."""
+    pad = [(0, 0)] + [(0, -n % _BLOCK) for n in values.shape[1:]]
+    values = np.pad(values, pad)
+    planes, u, v = values.shape
+    return values.reshape(planes, u // _BLOCK, _BLOCK, v // _BLOCK, _BLOCK).sum((2, 4))
+
+
+def _cells(values: np.ndarray, shape: tuple) -> np.ndarray:
+    """The squares spread over their cells again."""
+    return values.repeat(_BLOCK, 1).repeat(_BLOCK, 2)[:, :shape[1], :shape[2]]
+
+
+def _closed(mask: np.ndarray, free: np.ndarray) -> np.ndarray:
+    """With small holes filled: free cells that are mostly surrounded by the mask, and the
+    missing corners of near rectangles."""
+    around = ndimage.uniform_filter(mask.astype(np.float32), 3, mode="constant") * 9
+    mask = mask | (free & (around > 5.5))
+    # nearly a rectangle: one field instead of several
+    parts, _ = ndimage.label(mask)
+    for number, box in enumerate(ndimage.find_objects(parts), 1):
+        if (parts[box] == number).mean() >= _FULL and (mask | free)[box].all():
+            mask[box] = True
+    return mask
 
 
 def _rectangles(mask: np.ndarray, side: int):

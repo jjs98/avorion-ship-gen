@@ -84,9 +84,12 @@ def analyse(path: str, matrix: np.ndarray, pictures: list, found: list) -> color
 def moved(analysis: coloring.ImageColors, matrix: np.ndarray) -> coloring.ImageColors:
     """The analysis after the mesh was turned about the up axis."""
     rotation = np.asarray(matrix)[:3, :3].T
+    dense = analysis.dense
+    if dense is not None:
+        dense = dense[0] @ rotation, dense[1] @ rotation, *dense[2:]
     return replace(
         analysis, points=analysis.points @ rotation, normals=analysis.normals @ rotation,
-        camera=turned(analysis.camera, matrix))
+        camera=turned(analysis.camera, matrix), dense=dense)
 
 
 class Stopped(RuntimeError):

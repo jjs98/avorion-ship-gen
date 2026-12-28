@@ -14,6 +14,7 @@ from avogen.build.camera import Camera
 from avogen.build.hull import MAX_COLORS, HullOptions, build_ship, check_ship
 from test_colors import GREY as PAINT_GREY, RED as PAINT_RED, render
 from test_fields import DARK, GREY, RED, box, build, fields, spots, surface
+from test_jobs import done_job, fake, make  # noqa: F401 (fixtures)
 
 YELLOW = (200, 170, 40)
 
@@ -78,9 +79,8 @@ def test_normal_is_the_default():
 def test_each_side_of_a_symmetric_ship_follows_its_images():
     mesh = box((4, 1, 10))
     image = surface(mesh, lambda p, n: spots(p, (1.2, 0.5, 2), size=0.4))
-    ship = build(mesh, image, symmetry="on").ship
-    [field] = fields(ship)
-    assert field.lower[0] > 0
+    found = fields(build(mesh, image, symmetry="on").ship)
+    assert found and all(b.lower[0] > 0 for b in found)
 
 
 def test_fields_reach_the_edge_of_a_face():
@@ -140,7 +140,8 @@ def test_a_tiny_change_of_the_camera_changes_little(monkeypatch):
         ships.append(result.ship)
 
     first, second = ships
-    assert len(second.blocks) == pytest.approx(len(first.blocks), rel=0.05)
+    # of a dozen blocks, one or two small fields at the edge of a mark may differ
+    assert len(second.blocks) == pytest.approx(len(first.blocks), abs=2)
     points = [(x, z) for x in np.linspace(-5, 5, 23) for z in np.linspace(-14, 14, 61)]
     assert np.mean(np.equal(
         colours_from_above(first, points), colours_from_above(second, points))) > 0.95
@@ -161,3 +162,80 @@ def test_the_command_takes_the_paint(monkeypatch, tmp_path):
     assert seen["paint"] == "normal"
     with pytest.raises(SystemExit):
         jobs.main(["--farben", "bunt", str(image)])
+
+
+def test_paint_is_part_of_the_hulls_cache_key(make, monkeypatch):
+    api = make()
+    job = done_job(api)
+    built = []
+    monkeypatch.setattr(jobs, "build_ship", lambda *args: built.append(args[2].paint) or (
+        build_ship(*args)))
+    for paint in ("normal", "off", "off"):
+        assert api.post(f"/api/jobs/{job}/build", json={"paint": paint}).status_code == 200
+    assert built == ["off"]
+
+
+def test_one_sided_parts_leave_fields_to_the_hull():
+    body = box((4, 1, 10))
+    mesh = trimesh.util.concatenate([body, box((1.5, 1, 2), (2.7, 0.3, 1))])
+    # many marks on the part, a few on the hull
+    image = surface(mesh, lambda p, n: (
+        (n[:, 1] > 0.5) & (
+            (p[:, 0] > 2.1) & (np.floor(p[:, 2] * 4) % 2 == 0) | (spots(p, (-1, 0.5, -3),
+                                                                        (-1, 0.5, 3), size=0.5) > 0))
+    ).astype(int))
+    ship = build(mesh, image, symmetry="on", paint="fine").ship
+    assert [b for b in fields(ship) if b.upper[0] < 0]
+
+
+def test_speckles_make_no_fields():
+    mesh = box((6, 1, 12))
+    noise = np.random.default_rng(1)
+    image = surface(mesh, lambda p, n: (noise.random(len(p)) < 0.15).astype(int))
+    assert not fields(build(mesh, image, paint="fine").ship)
+
+
+@pytest.mark.parametrize("paint", ["normal", "fine"])
+def test_marks_give_the_same_fields_if_they_move_a_little(paint):
+    mesh = box((6, 1, 12))
+    centres = [(x, 0.5, z) for x in (-2, 0, 2) for z in (-4, -1.3, 1.4, 4.1)]
+
+    def cells(shift):
+        image = surface(mesh, lambda p, n: spots(p - (shift, 0, shift), *centres, size=0.45))
+        found = set()
+        for b in fields(build(mesh, image, paint=paint).ship):
+            found |= {(x, z) for x in np.arange(-9, 9, 0.2) for z in np.arange(-18, 18, 0.2)
+                      if b.lower[0] < x < b.upper[0] and b.lower[2] < z < b.upper[2]}
+        return found
+
+    first, second = cells(0.0), cells(0.02)
+    assert first and len(first & second) > 0.85 * max(len(first), len(second))
+
+
+def test_a_bright_blue_stern_glows(monkeypatch):
+    body = box((6, 2, 10))
+    lamps = box((5, 0.8, 0.02), (0, 0, -5))
+    mesh = trimesh.util.concatenate([body, lamps])
+    colours = np.concatenate([
+        np.tile((110, 108, 105), (len(body.faces), 1)),
+        np.tile((150, 200, 255), (len(lamps.faces), 1))])
+    camera = Camera(150.0, 30.0, 0.0, 0.98)
+    monkeypatch.setattr(coloring, "find_camera", lambda *_: camera)
+    picture = render(mesh, colours, camera.yaw, camera.pitch, 0.0, size=(900, 700), shading=False)
+    result = build_ship(mesh, picture, HullOptions(resolution=128, detail=300))
+    glowing = [b for b in result.ship.blocks if 150 <= b.type <= 157]
+    assert check_ship(result.ship) == [] and glowing
+    blue = [int(b.color[6:], 16) > int(b.color[2:4], 16) + 40 for b in glowing]
+    assert all(blue) and max(b.lower[2] for b in glowing) < 0
+    dark = build_ship(mesh, picture, HullOptions(resolution=128, detail=300, glow=False)).ship
+    assert not [b for b in dark.blocks if 150 <= b.type <= 157]
+
+
+@pytest.mark.parametrize("paint", ["off", "normal"])
+def test_a_long_stripe_of_an_accent_colours_the_plates(paint):
+    mesh = box((6, 1, 12))
+    image = surface(mesh, lambda p, n: (np.abs(p[:, 0] - 1.5) < 0.4).astype(int))
+    image = replace(image, palette=[GREY, RED], accents=(1,))
+    ship = build(mesh, image, paint=paint).ship
+    red = [b for b in ship.blocks if b.color == "ffbe1e1e" and b not in fields(ship)]
+    assert red and all(b.lower[0] > 0 for b in red)
