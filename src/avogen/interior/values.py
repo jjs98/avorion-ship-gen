@@ -1,15 +1,11 @@
 """Values and cost of a ship, computed from the game measurements in data/components.json."""
 
 import functools
-import itertools
 import json
 import math
 from dataclasses import dataclass
 
-import numpy as np
-from scipy.spatial import ConvexHull
-
-from avogen.blockshapes import SHAPES_FILE, block_vertices, shape_of
+from avogen.blockshapes import SHAPES_FILE
 from avogen.shipfile import Block, Ship
 
 DATA_FILE = SHAPES_FILE.parent / "components.json"
@@ -21,14 +17,13 @@ BOX_STATS = {
     "ComputerCore": "processingPower", "Hangar": "hangarSpace", "TorpedoStorage": "torpedoSpace",
 }
 PLACE_ENERGY = ("Academy", "CloningPod")
-THRUSTING = ("Engine", "Thruster", "DirectionalThruster")
+# blocks whose values go with the whole box, whatever the volume factor of the type
+FULL_VOLUME = ("Hangar",)
 # hull blocks of all shapes, and quarters of all shapes
 HULL_IDS = (1, 100, 101, 102, 103, 108, 109, 112)
 QUARTERS_IDS = (6, 114, 115, 116, 117, 118, 119, 120)
-# the game counts its own moment of inertia 75 times the physical one (6.25 = 75 / 12 for a box)
-_BOX_VARIANCE = 1 / 12
-# speed and turning were measured up to this edge length
-MEASURED_SIZE = 64
+# speed and turning were measured up to this length
+MEASURED_SIZE = 155
 
 
 @dataclass
@@ -42,8 +37,7 @@ class Values:
     pitch: float
     roll: float
     energy_yield: float
-    energy_use: float  # at rest
-    energy_use_thrust: float  # at rest plus everything that thrusts
+    energy_use: float  # at rest, engines not counted; the use while boosting is unknown
     stored_energy: float
     shield: float
     cargo: float
@@ -69,8 +63,7 @@ class Part:
     material: str
     volume: float  # as the game counts it
     size: tuple
-    centre: tuple  # of mass
-    spread: tuple  # variance of the mass along each axis
+    centre: tuple
     look: int = 1
     up: int = 3
 
@@ -88,45 +81,6 @@ def _volume_factors() -> dict:
 def usable_material(allowed: list, wanted: int) -> int:
     """The wanted material, else the next higher one the block exists in, else the next lower."""
     return min((m for m in allowed if m >= wanted), default=max(allowed))
-
-
-@functools.cache
-def _unit_moments(shape_type: int, look: int, up: int) -> tuple:
-    """(volume, centroid, variance) of a shape in the cube from -0.5 to 0.5."""
-    cube = Block(0, -1, (-0.5,) * 3, (0.5,) * 3, shape_type, 0, look, up, "")
-    points = np.array(block_vertices(cube), float)
-    hull = ConvexHull(points)
-    inner = points[hull.vertices].mean(0)
-    volume, first, second = 0.0, np.zeros(3), np.zeros(3)
-    for face in hull.simplices:
-        corners = np.vstack([inner, points[face]])
-        own = abs(np.linalg.det(corners[1:] - corners[0])) / 6
-        total = corners.sum(0)
-        volume += own
-        first += own * total / 4
-        # second moment of a tetrahedron: V / 20 * (sum of squares + square of the sum)
-        second += own / 20 * ((corners**2).sum(0) + total**2)
-    centroid = first / volume
-    return volume, tuple(centroid), tuple(second / volume - centroid**2)
-
-
-def shape_moments(block: Block) -> tuple[float, tuple, tuple]:
-    """(volume, centre of mass, variance per axis) of a block.
-
-    The volume is the one the game counts, which for some shapes is not the geometric one.
-    """
-    size = block.size
-    centre = tuple((low + high) / 2 for low, high in zip(block.lower, block.upper))
-    box = math.prod(size)
-    factor = _volume_factors().get(str(block.type), 1.0)
-    if shape_of(block.type) == "Box":
-        return box * factor, centre, tuple(s * s * _BOX_VARIANCE for s in size)
-    _, centroid, variance = _unit_moments(block.type, block.look, block.up)
-    return (
-        box * factor,
-        tuple(c + o * s for c, o, s in zip(centre, centroid, size)),
-        tuple(v * s * s for v, s in zip(variance, size)),
-    )
 
 
 def component_of(type_id: int, data: dict) -> tuple[str, bool]:
@@ -153,8 +107,11 @@ def part_of(block: Block, data: dict) -> tuple[Part, str | None]:
         note = str(block.type)
     elif material != block.material:
         note = f"{name} im Material {block.material}"
-    volume, centre, spread = shape_moments(block)
-    part = Part(name, str(material), volume, block.size, centre, spread, block.look, block.up)
+    # the game counts every shape as a box of this share of the volume at the box centre
+    factor = 1.0 if name in FULL_VOLUME else _volume_factors().get(str(block.type), 1.0)
+    centre = tuple((low + high) / 2 for low, high in zip(block.lower, block.upper))
+    part = Part(name, str(material), math.prod(block.size) * factor, block.size, centre,
+                block.look, block.up)
     return part, note
 
 
@@ -176,20 +133,13 @@ def compute(parts: list[Part], data: dict) -> dict[str, float]:
     components, formulas, base = data["components"], data["formulas"], data["base"]
     total = dict.fromkeys(
         ("money", "resources", "durability", "processing_power", "energy_required"), 0.0)
-    volume_by_type, places_by_type, masses = {}, {}, []
-    drain = 0.0
+    volume_by_type, masses = {}, []
     for part in parts:
         entry = components[part.name]
         volume_by_type[part.name] = volume_by_type.get(part.name, 0) + part.volume
         for key in total:
             if not (key == "energy_required" and part.name in PLACE_ENERGY):
                 total[key] += entry[key][part.material] * part.volume
-        if part.name in THRUSTING:
-            drain += entry["energy_drain"][part.material] * part.volume
-        if part.name in ("Quarters", *PLACE_ENERGY):
-            # places are counted per block, which gives the smaller number
-            places = math.floor(part.volume / entry["volume_per_unit"] + 1e-9)
-            places_by_type[part.name] = places_by_type.get(part.name, 0) + places
         masses.append(entry["density"][part.material] * part.volume)
 
     mass = sum(masses)
@@ -197,14 +147,14 @@ def compute(parts: list[Part], data: dict) -> dict[str, float]:
     inertia, torque, gyro = [0.0] * 3, [0.0] * 3, [0.0] * 3
     thrust = damping = brake_force = shield = cargo = hangar = torpedoes = 0.0
     produced, stored = base["energy_produced"], base["energy_stored"]
-    own = formulas["inertia"]["own"] / _BOX_VARIANCE
+    own = formulas["inertia"]["own"]
     offset = formulas["inertia"]["offset"]
     for part, block_mass in zip(parts, masses):
         d = [c - o for c, o in zip(part.centre, com)]
         for a in range(3):
             b, c = (a + 1) % 3, (a + 2) % 3
             inertia[a] += block_mass * (
-                own * (part.spread[b] + part.spread[c]) + offset * (d[b] ** 2 + d[c] ** 2))
+                own * (part.size[b] ** 2 + part.size[c] ** 2) + offset * (d[b] ** 2 + d[c] ** 2))
         entry = components[part.name]
         if part.name in ("Thruster", "DirectionalThruster"):
             strength = entry["k"][part.material] * part.volume
@@ -250,9 +200,13 @@ def compute(parts: list[Part], data: dict) -> dict[str, float]:
             for name, volume in volume_by_type.items() if components[name]["crew"][profession]
         )
         crew[profession] = max(1, math.ceil(need - 1e-9))
+    # places are rounded once, on the total volume of the ship
+    places = {
+        name: math.floor(volume_by_type.get(name, 0) / components[name]["volume_per_unit"] + 1e-9)
+        for name in ("Quarters", *PLACE_ENERGY)
+    }
     for name in PLACE_ENERGY:
-        total["energy_required"] += (
-            components[name].get("energy_per_place", 0) * places_by_type.get(name, 0))
+        total["energy_required"] += components[name].get("energy_per_place", 0) * places[name]
     power = total["processing_power"]
     return {
         **total,
@@ -267,9 +221,10 @@ def compute(parts: list[Part], data: dict) -> dict[str, float]:
         "pitch": rates[0],
         "roll": rates[2],
         "energy_produced": produced,
-        "energy_thrust": total["energy_required"] + drain,
         "energy_stored": stored,
-        "crew_places": base["crew_places"] + places_by_type.get("Quarters", 0),
+        "crew_places": base["crew_places"] + places["Quarters"],
+        "academy_places": places["Academy"],
+        "cloning_places": places["CloningPod"],
         "sockets": 1 + sum(power >= needed for needed in data["socket_thresholds"]),
         "shield": shield,
         "cargo": cargo,
@@ -303,7 +258,7 @@ def ship_values(ship: Ship, data: dict | None = None) -> Values:
 
     renamed = {
         "energy_yield": "energy_produced", "energy_use": "energy_required",
-        "energy_use_thrust": "energy_thrust", "stored_energy": "energy_stored",
+        "stored_energy": "energy_stored",
     }
     fields = {
         name: found[renamed.get(name, name)] for name in Values.__dataclass_fields__

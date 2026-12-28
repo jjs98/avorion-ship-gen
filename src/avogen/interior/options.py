@@ -1,0 +1,86 @@
+"""What the user can choose for the interior, and what the ship classes preset."""
+
+from dataclasses import dataclass, field
+from typing import Literal
+
+from avogen.interior.values import load_data
+
+Amount = Literal["less", "normal", "more"]
+AMOUNTS = {"less": 0.5, "normal": 1.0, "more": 1.8}
+# armour thickness as a share of the ship's length
+ARMOR = {"none": 0.0, "low": 0.015, "medium": 0.03, "high": 0.05}
+MATERIALS = ("Eisen", "Titan", "Naonit", "Trinium", "Xanion", "Ogonit", "Avorion")
+ALWAYS = ("Engine", "Generator", "Quarters", "Thruster", "Gyro", "EnergyContainer", "InertiaDampener")
+# "Torpedoes" are storage and launcher together
+OPTIONAL = (
+    "CargoBay", "ShieldGenerator", "IntegrityGenerator", "ComputerCore", "HyperspaceCore",
+    "Torpedoes", "Hangar",
+)
+EXTRAS = ("Academy", "CloningPod", "Transporter", "Assembly", "TurretBase")
+LABELS = {
+    "Engine": "Triebwerk", "Thruster": "Steuerdüsen", "InertiaDampener": "Trägheitsdämpfer",
+    "Gyro": "Gyroskop", "Generator": "Generator", "EnergyContainer": "Energiespeicher",
+    "Quarters": "Quartiere", "CargoBay": "Frachtraum", "ShieldGenerator": "Schildgenerator",
+    "IntegrityGenerator": "Integritätsfeld", "ComputerCore": "Computerkern",
+    "HyperspaceCore": "Hyperraumkern", "Torpedoes": "Torpedos", "TorpedoStorage": "Torpedolager",
+    "TorpedoLauncher": "Torpedoschacht", "Hangar": "Hangar", "Academy": "Akademie",
+    "CloningPod": "Klonkapseln", "Transporter": "Transporter", "Assembly": "Montageblock",
+    "TurretBase": "Turmbasen", "Armor": "Panzerung",
+}
+
+
+@dataclass(frozen=True)
+class ShipClass:
+    label: str
+    armor: str
+    reserve: float  # of the energy at full thrust
+    # relative shares of the interior at "normal"; optional parts are off unless preset
+    shares: dict
+    preset: tuple[str, ...] = ()
+
+    def defaults(self, material: int) -> tuple[str, ...]:
+        """The optional components that are on: preset ones that the material offers."""
+        return tuple(n for n in self.preset if buildable(n, material))
+
+
+def buildable(name: str, material: int) -> bool:
+    component = "TorpedoStorage" if name == "Torpedoes" else name
+    return material in load_data()["components"][component]["materials"]
+
+
+# shares of parts that only come in when the user picks them
+_PICKED = {
+    "CargoBay": 15, "ShieldGenerator": 10, "IntegrityGenerator": 2, "ComputerCore": 5,
+    "HyperspaceCore": 3, "Torpedoes": 8, "Hangar": 15,
+}
+
+
+def _shares(**own) -> dict:
+    return {**_PICKED, "InertiaDampener": 2, **own}
+
+
+CLASSES = {
+    "fighter": ShipClass("Fighter", "low", 0.3, _shares(
+        Engine=32, Thruster=28, Gyro=15, Generator=12, Quarters=6, EnergyContainer=7)),
+    "freighter": ShipClass("Frachter", "low", 0.1, _shares(
+        Engine=12, Thruster=9, Gyro=4, Generator=7, Quarters=5, EnergyContainer=3, CargoBay=70),
+        ("CargoBay", "HyperspaceCore")),
+    "warship": ShipClass("Kampfschiff", "high", 0.3, _shares(
+        Engine=18, Thruster=16, Gyro=9, Generator=14, Quarters=8, EnergyContainer=10),
+        ("ShieldGenerator", "IntegrityGenerator", "ComputerCore", "HyperspaceCore", "Torpedoes")),
+    "miner": ShipClass("Miner", "medium", 0.2, _shares(
+        Engine=15, Thruster=20, Gyro=10, Generator=9, Quarters=7, EnergyContainer=5, CargoBay=34),
+        ("CargoBay", "ShieldGenerator", "HyperspaceCore")),
+}
+
+
+@dataclass
+class InteriorOptions:
+    enabled: bool = True
+    ship_class: str = "warship"
+    material: int = 1
+    armor: str | None = None  # None: as the class has it
+    amounts: dict[str, Amount] = field(default_factory=dict)
+    extras: frozenset[str] = frozenset()
+    # optional components the user switched on or off; the others follow the class
+    select: dict[str, bool] = field(default_factory=dict)

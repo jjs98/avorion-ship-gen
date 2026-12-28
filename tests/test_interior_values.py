@@ -38,15 +38,13 @@ def test_values_of_the_check_ships_match_the_game(check):
         assert value == pytest.approx(measured[key], rel=0.05, abs=0.006), key
     assert values.sockets == check["sockets"]
     assert values.crew_needed == measured["engineers"] + measured["mechanics"]
-    # the freighter is 65 long, just beyond the measured edge length
-    assert not values.estimated or check["name"] == "check/freighter"
+    assert not values.estimated
 
 
-def test_thrust_drain_comes_on_top_of_the_rest_demand():
+def test_energy_use_is_the_demand_at_rest_without_the_engines():
     values = ship_values(ship([("Engine", 1, (0, 0, 0), (4, 4, 4)), ("Thruster", 1, (0, 0, 4), (4, 4, 4))]))
-    drain = DATA["components"]
-    expected = 64 * (drain["Engine"]["energy_drain"]["1"] + drain["Thruster"]["energy_drain"]["1"])
-    assert values.energy_use_thrust - values.energy_use == pytest.approx(expected)
+    expected = 64 * DATA["components"]["Thruster"]["energy_required"]["1"]
+    assert values.energy_use == pytest.approx(expected)
 
 
 @pytest.mark.parametrize("type_id, share", [(100, 1 / 2), (101, 1 / 6), (108, 1 / 4), (151, 1 / 2), (104, 1 / 2)])
@@ -55,20 +53,41 @@ def test_slanted_blocks_weigh_their_shape(type_id, share):
     assert ship_values(Ship([one(type_id)])).mass == pytest.approx(box.mass * share, rel=1e-3)
 
 
-def test_slanted_blocks_have_the_inertia_of_their_shape():
-    from avogen.interior.values import shape_moments
+def test_slanted_blocks_stand_at_the_box_centre_like_the_game_counts_them():
+    def turned(specs):
+        return ship_values(Ship(specs))
 
-    block = one(100, lower=(-2, -2, -2), upper=(2, 2, 2))
-    volume, centre, spread = shape_moments(block)
-    # a triangular prism: centroid = mean of its corners, less spread than the box
-    corners = block_vertices(block)
-    assert volume == pytest.approx(32)
-    assert centre == pytest.approx([sum(c[a] for c in corners) / 6 for a in range(3)])
-    long = [a for a in range(3) if abs(centre[a]) < 1e-9]
-    assert len(long) == 1
-    assert spread[long[0]] == pytest.approx(16 / 12)
-    for axis in {0, 1, 2} - set(long):
-        assert spread[axis] == pytest.approx(16 / 18)
+    far = one(8, lower=(0, 0, 40), upper=(4, 4, 44))
+    thruster = one(7, lower=(0, 0, -44), upper=(4, 4, -40))
+    wedge = turned([one(104, lower=(0, 0, 0), upper=(4, 8, 8)), far, thruster])
+    box = turned([one(8, lower=(0, 0, 0), upper=(4, 8, 4), look=1), far, thruster])
+    # same mass; the centre differs by two along z only, which the game does not
+    assert wedge.mass == pytest.approx(box.mass)
+    centred = turned([one(8, lower=(0, 0, 2), upper=(4, 8, 6)), far, thruster])
+    assert wedge.pitch == pytest.approx(centred.pitch, rel=0.01)
+
+
+@pytest.mark.parametrize("name", ["check/slanted", "check/large"])
+def test_values_of_the_second_check_ships_match_the_game(name):
+    check = {c["name"]: c for c in DATA["round_2"]["checks"]}[name]
+    values = ship_values(ship(check["blocks"]))
+    measured = check["measured"]
+    pairs = {
+        "mass": values.mass, "max_velocity": values.max_velocity, "acceleration": values.acceleration,
+        "brake": values.brake, "yaw": values.yaw, "pitch": values.pitch, "roll": values.roll,
+        "processing_power": values.processing_power, "energy_produced": values.energy_yield,
+        "energy_required": values.energy_use, "energy_stored": values.stored_energy,
+        "money": values.money, "resources": values.resources, "shield": values.shield,
+        "cargo": values.cargo, "hangar": values.hangar, "torpedoes": values.torpedoes,
+    }
+    for key, value in pairs.items():
+        assert value == pytest.approx(measured[key], rel=0.05, abs=0.006), key
+    for key in ("engineers", "mechanics", "crew_places", "sockets"):
+        assert getattr(values, key) == measured[key], key
+    predicted = components.predict_ship(check["blocks"], DATA)
+    for key in ("academy_places", "cloning_places"):
+        assert predicted[key] == measured[key], key
+    assert not values.estimated
 
 
 def test_unknown_and_glowing_blocks_count_as_hull_and_are_named():
@@ -78,15 +97,15 @@ def test_unknown_and_glowing_blocks_count_as_hull_and_are_named():
     assert values.estimated and "0" in values.estimated[0] and "150" in values.estimated[0]
 
 
-def test_places_are_rounded_per_block():
-    # each block holds 4 / 1.9 = 2.1 places; together they would give one more
-    quarters = [("Quarters", 1, (x, 0, 0), (1, 2, 2)) for x in range(10)]
-    assert ship_values(ship(quarters)).crew_places == 4 + 10 * 2
+def test_places_are_rounded_once_for_the_ship():
+    quarters = [("Quarters", 1, (3 * x, 0, 0), (2, 2, 2)) for x in range(5)]
+    assert ship_values(ship(quarters)).crew_places == 25
 
 
 def test_ships_beyond_the_measured_size_are_marked():
-    values = ship_values(Ship([one(1, upper=(4, 4, 80))]))
-    assert any("64" in note for note in values.estimated)
+    assert not ship_values(Ship([one(1, upper=(4, 4, 150))])).estimated
+    values = ship_values(Ship([one(1, upper=(4, 4, 160))]))
+    assert any("155" in note for note in values.estimated)
 
 
 def test_predict_ship_takes_every_hull_block():

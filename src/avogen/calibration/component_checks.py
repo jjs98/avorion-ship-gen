@@ -208,9 +208,7 @@ def _run(block_types: dict, ships: dict[str, list], drained=False) -> dict[str, 
     return result
 
 
-PLACES = {"Quarters": "crew_places", "Academy": "academy_places", "CloningPod": "cloning_places"}
 # blocks whose values grow with the box, although the game reports a smaller volume
-FULL_VOLUME = ("Hangar",)
 UNKNOWN = [
     ("Which way an engine or thruster pushes", "no value changes with look/up; only the drawing "
      "of the exhaust could differ, which a server does not show"),
@@ -241,31 +239,13 @@ def in_field(block: list, generator: list, half_extent_per_edge: float) -> bool:
 
 
 def game_values(blocks: list, data: dict) -> dict[str, float]:
-    """Predicted values of [name, material, centre, size, (look, up)] blocks, as measured here.
-
-    Every shape counts as a box of its volume factor standing at the box centre, hangars count
-    their full volume, and places are rounded once per ship.
+    """Predicted values of [name, material, centre, size, (look, up)] blocks, as measured here:
+    those of the value model and the jump range.
     """
+    found = components.predict_ship(blocks, data)
     block_types = json.loads((probes.DATA_DIR / "block_types.json").read_text(encoding="utf-8"))
     ship = components.make_ship(block_types, [[*spec] for spec in blocks])
-    parts = []
-    for block in ship.blocks:
-        part = values.part_of(block, data)[0]
-        part.centre = tuple((low + high) / 2 for low, high in zip(block.lower, block.upper))
-        part.spread = tuple(edge**2 / 12 for edge in block.size)
-        if part.name in FULL_VOLUME:
-            part.volume = math.prod(block.size)
-        parts.append(part)
-    found = values.compute(parts, data)
-
-    for name, key in PLACES.items():
-        entry = data["components"][name]
-        sizes = [part.volume for part in parts if part.name == name]
-        total = math.floor(sum(sizes) / entry["volume_per_unit"] + 1e-9)
-        per_block = sum(math.floor(size / entry["volume_per_unit"] + 1e-9) for size in sizes)
-        found[key] = total + (data["base"]["crew_places"] if name == "Quarters" else 0)
-        found["energy_required"] += entry.get("energy_per_place", 0) * (total - per_block)
-
+    parts = [values.part_of(block, data)[0] for block in ship.blocks]
     cores = [(int(p.material), p.volume) for p in parts if p.name == "HyperspaceCore"]
     hyperspace = data["formulas"]["hyperspace"]
     found["jump_range"] = jump_range(cores, hyperspace["range"]) if cores else hyperspace["without_core"]
