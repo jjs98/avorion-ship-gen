@@ -18,6 +18,14 @@ run = [
   "uv run --group ai python -m avogen.shape.setup",
 ]
 
+[tasks.setup-bilder]
+description = "Bilder aus Beschreibungen einrichten (eigene Umgebung, Bildmodell mit 33 GB)"
+# the download runs with the huggingface_hub of the group "ai"
+run = [
+  "uv sync --project imagegen",
+  "uv run --group ai python -m avogen.shape.setup bilder",
+]
+
 [tasks.test-ai]
 description = "Tests mit GPU und KI-Paketen ausführen"
 run = "uv run --group ai pytest -q -m ai"

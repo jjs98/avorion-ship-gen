@@ -21,6 +21,11 @@ MODELS = {
     "TripoSG": ("VAST-AI/TripoSG", "2c1c516d22d58db486a058d98d31bb6177344e06"),
     "BiRefNet": ("ZhengPeng7/BiRefNet", "ee8863f3d5a45cee9a24359528309b5b8b8ced06"),
 }
+# Pictures from a description (imagegen/), 33 GB: only "mise run setup-bilder" loads it.
+PICTURE_NAME = "Z-Image-Turbo"
+PICTURE_REPO = "Tongyi-MAI/Z-Image-Turbo"
+PICTURE_REVISION = "f332072aa78be7aecdf3ee76d5c247082da564a6"
+PICTURE_SKIP = "assets/"  # pictures of the model page
 # three.js (MIT) for the gallery page: only the files the page imports.
 THREE_DIR = REPO_DIR / ".work" / "vendor" / "three"
 THREE_VERSION = "0.188.0"
@@ -82,7 +87,9 @@ def fetch_code() -> None:
     _git("checkout", "--quiet", "--detach", "FETCH_HEAD")
 
 
-def _incomplete_files(target: Path, repo_id: str, revision: str) -> list[str]:
+def _incomplete_files(
+    target: Path, repo_id: str, revision: str, skip: str | None = None
+) -> list[str]:
     """Return the files of the repo that are missing or have the wrong size."""
     from huggingface_hub import HfApi
 
@@ -90,40 +97,52 @@ def _incomplete_files(target: Path, repo_id: str, revision: str) -> list[str]:
     return [
         file.rfilename
         for file in info.siblings
-        if not (target / file.rfilename).is_file()
-        or (target / file.rfilename).stat().st_size != file.size
+        if not (skip and file.rfilename.startswith(skip))
+        and (not (target / file.rfilename).is_file()
+             or (target / file.rfilename).stat().st_size != file.size)
     ]
+
+
+def _fetch_model(name: str, repo_id: str, revision: str, skip: str | None = None) -> None:
+    # Only available with the dependency group "ai".
+    from huggingface_hub import snapshot_download
+
+    target = MODELS_DIR / name
+    marker = target / MARKER
+    if marker.is_file() and marker.read_text(encoding="utf-8") == revision:
+        print(f"Modell {name} ist vorhanden.")
+        return
+    print(f"Lade Modell {name} ...")
+    marker.unlink(missing_ok=True)
+    # With local_dir, snapshot_download only warns if the Hub is unreachable
+    # and returns a partial folder, so the files are checked afterwards.
+    try:
+        snapshot_download(
+            repo_id, revision=revision, local_dir=target,
+            **({"ignore_patterns": [f"{skip}*"]} if skip else {}))
+        incomplete = _incomplete_files(target, repo_id, revision, skip)
+    except OSError as error:
+        raise SetupError(
+            f"Modell {name} konnte nicht geladen oder geprüft werden. "
+            f"Internetverbindung prüfen und erneut starten. ({error})"
+        ) from error
+    if incomplete:
+        raise SetupError(
+            f"Modell {name} ist unvollständig, es fehlen oder sind zu kurz: "
+            f"{', '.join(incomplete)}. Internetverbindung prüfen und erneut starten."
+        )
+    marker.write_text(revision, encoding="utf-8")
 
 
 def fetch_models() -> None:
     """Download the models that are missing or incomplete."""
-    # Only available with the dependency group "ai".
-    from huggingface_hub import snapshot_download
-
     for name, (repo_id, revision) in MODELS.items():
-        target = MODELS_DIR / name
-        marker = target / MARKER
-        if marker.is_file() and marker.read_text(encoding="utf-8") == revision:
-            print(f"Modell {name} ist vorhanden.")
-            continue
-        print(f"Lade Modell {name} ...")
-        marker.unlink(missing_ok=True)
-        # With local_dir, snapshot_download only warns if the Hub is unreachable
-        # and returns a partial folder, so the files are checked afterwards.
-        try:
-            snapshot_download(repo_id, revision=revision, local_dir=target)
-            incomplete = _incomplete_files(target, repo_id, revision)
-        except OSError as error:
-            raise SetupError(
-                f"Modell {name} konnte nicht geladen oder geprüft werden. "
-                f"Internetverbindung prüfen und erneut starten. ({error})"
-            ) from error
-        if incomplete:
-            raise SetupError(
-                f"Modell {name} ist unvollständig, es fehlen oder sind zu kurz: "
-                f"{', '.join(incomplete)}. Internetverbindung prüfen und erneut starten."
-            )
-        marker.write_text(revision, encoding="utf-8")
+        _fetch_model(name, repo_id, revision)
+
+
+def fetch_pictures() -> None:
+    """Download the model for pictures from a description."""
+    _fetch_model(PICTURE_NAME, PICTURE_REPO, PICTURE_REVISION, PICTURE_SKIP)
 
 
 def fetch_three() -> None:
@@ -156,8 +175,11 @@ def fetch_three() -> None:
 
 if __name__ == "__main__":
     try:
-        fetch_code()
-        fetch_models()
-        fetch_three()
+        if sys.argv[1:] == ["bilder"]:
+            fetch_pictures()
+        else:
+            fetch_code()
+            fetch_models()
+            fetch_three()
     except SetupError as error:
         sys.exit(str(error))

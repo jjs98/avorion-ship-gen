@@ -90,3 +90,46 @@ def test_failing_git_call_gives_setup_error(tmp_path, monkeypatch, failure):
 
     with pytest.raises(setup.SetupError, match="TripoSG-Code konnte nicht geladen werden"):
         setup.fetch_code()
+
+
+def picture_hub(monkeypatch, tmp_path, downloaded):
+    calls = []
+
+    def snapshot_download(repo_id, revision, local_dir, ignore_patterns):
+        calls.append((repo_id, revision, ignore_patterns))
+        for name, size in downloaded.items():
+            path = local_dir / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(b"x" * size)
+
+    class HfApi:
+        def repo_info(self, repo_id, revision, files_metadata):
+            files = REPO_FILES | {"assets/a.png": 3}
+            return SimpleNamespace(
+                siblings=[SimpleNamespace(rfilename=n, size=s) for n, s in files.items()])
+
+    hub = SimpleNamespace(HfApi=HfApi, snapshot_download=snapshot_download)
+    monkeypatch.setitem(sys.modules, "huggingface_hub", hub)
+    monkeypatch.setattr(setup, "MODELS_DIR", tmp_path)
+    return calls
+
+
+@pytest.mark.parametrize("extra", [{}, {"assets/a.png": 3}, {"assets/a.png": 1}],
+                         ids=["without assets", "with assets", "half an asset"])
+def test_the_picture_model_needs_no_assets(tmp_path, monkeypatch, extra):
+    calls = picture_hub(monkeypatch, tmp_path, REPO_FILES | extra)
+    setup.fetch_pictures()
+    assert calls == [("Tongyi-MAI/Z-Image-Turbo", setup.PICTURE_REVISION, ["assets/*"])]
+    marker = tmp_path / "Z-Image-Turbo" / setup.MARKER
+    assert marker.read_text(encoding="utf-8") == setup.PICTURE_REVISION
+
+
+def test_an_incomplete_picture_model_writes_no_marker(tmp_path, monkeypatch):
+    picture_hub(monkeypatch, tmp_path, {"config.json": 2})
+    with pytest.raises(setup.SetupError, match="unvollständig"):
+        setup.fetch_pictures()
+    assert not (tmp_path / "Z-Image-Turbo" / setup.MARKER).exists()
+
+
+def test_setup_ai_does_not_load_the_picture_model():
+    assert "Z-Image-Turbo" not in setup.MODELS
