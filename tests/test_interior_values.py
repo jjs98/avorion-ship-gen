@@ -1,12 +1,13 @@
 """Values of a finished ship, checked against the game's numbers in data/components.json."""
 
 import json
+from dataclasses import asdict, replace
 
 import pytest
 
 from avogen.blockshapes import block_vertices
 from avogen.calibration import components, probes
-from avogen.interior.values import ship_values
+from avogen.interior.values import Resized, ship_values
 from avogen.shipfile import Block, Ship
 
 DATA = json.loads((probes.DATA_DIR / "components.json").read_text(encoding="utf-8"))
@@ -137,3 +138,15 @@ def test_costs_are_rounded_up_per_block_but_not_for_noise():
     assert (values.money, values.resources) == (6, 3)
     noisy = ship_values(Ship([one(1, lower=(0.1, 0, 0), upper=(0.3 + 1e-9, 1, 1))]))
     assert (noisy.money, noisy.resources) == (3, 1)
+
+
+@pytest.mark.parametrize("check", DATA["checks"], ids=lambda c: c["name"])
+@pytest.mark.parametrize("factor", [0.05, 0.7, 1.0, 1.9, 30.0])
+def test_resized_values_are_those_of_the_scaled_ship(check, factor):
+    original = ship(check["blocks"])
+    copy = replace(original, blocks=[
+        replace(b, lower=tuple(v * factor for v in b.lower),
+                upper=tuple(v * factor for v in b.upper)) for b in original.blocks])
+    expected = ship_values(copy)
+    for name, value in asdict(Resized(original).at(factor)).items():
+        assert value == pytest.approx(getattr(expected, name)), name

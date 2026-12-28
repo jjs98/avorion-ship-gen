@@ -2,6 +2,7 @@
 
 import functools
 import math
+import re
 from dataclasses import replace
 from pathlib import Path
 
@@ -9,6 +10,7 @@ import pytest
 
 from avogen.blockshapes import block_vertices
 from avogen.build.hull import MAX_BLOCKS, check_ship, link
+from avogen.interior import layout
 from avogen.interior.layout import build_interior
 from avogen.interior.options import CLASSES, InteriorOptions
 from avogen.interior.targets import (
@@ -107,7 +109,8 @@ def test_slots_can_be_met_by_growing():
 def test_a_speed_no_size_gives_does_not_grow_the_ship():
     result = aimed(min_speed=5000)
     found = check(result, "speed")
-    assert result.scale == 1 and result.builds == 1 and not found.met
+    # the second build shows what more engines would give
+    assert result.scale == 1 and result.builds == 2 and not found.met
     assert "höchstens etwa" in found.reason and "m/s bei Länge 1000" in found.reason
     assert result.result.ship.blocks == plain().ship.blocks
 
@@ -314,3 +317,164 @@ def test_check_stops_between_builds():
     with pytest.raises(Stopped):
         build_with_targets(HULL, InteriorOptions(), Targets(min_speed=600), check=stop)
     assert len(calls) == 2
+
+
+@pytest.mark.parametrize("ship_class", ["fighter", "freighter"])
+def test_the_computer_core_stays_when_a_build_breaks_the_limit(ship_class):
+    free = aimed(ship_class, 6, min_slots=8)
+    assert any("Computerkern" in note for note in free.notes)
+    limit = free.result.values.money * 1.03
+    limited = aimed(ship_class, 6, min_slots=8, max_credits=limit)
+    assert check(limited, "slots").met and check(limited, "credits").met
+    assert limited.result.values.money <= limit
+
+
+def highest(result):
+    """The highest value that the reason of a missed speed names."""
+    return int(re.search(r"höchstens etwa (\d+) m/s", check(result, "speed").reason)[1])
+
+
+def test_the_highest_speed_is_that_with_more_engines():
+    best = highest(aimed("freighter", 3, min_speed=5000))
+    options = InteriorOptions(ship_class="freighter", material=3, amounts={"Engine": "more"})
+    chosen = highest(build_with_targets(HULL, options, Targets(min_speed=5000)))
+    assert best == pytest.approx(chosen, rel=0.01)
+    largest = build_interior(
+        scaled(HULL, 1000 / length(HULL)), options).values.max_velocity
+    assert best == pytest.approx(largest, rel=0.01) and best <= largest
+
+
+def test_a_speed_that_needs_more_engines_is_reached():
+    options = InteriorOptions(ship_class="freighter", material=3)
+    large = scaled(HULL, 1000 / length(HULL))
+    normal = build_interior(large, options).values.max_velocity
+    more = build_interior(large, replace(options, amounts={"Engine": "more"})).values.max_velocity
+    result = aimed("freighter", 3, min_speed=round((normal + more) / 2))
+    assert check(result, "speed").met, check(result, "speed").reason
+    assert length(result.result.ship) <= 1000.001
+
+
+def scaled(ship, factor):
+    return replace(ship, blocks=[
+        replace(b, lower=tuple(v * factor for v in b.lower),
+                upper=tuple(v * factor for v in b.upper)) for b in ship.blocks])
+
+
+def test_a_huge_ship_shrinks_below_a_tenth():
+    huge = scaled(HULL, 2000 / length(HULL))
+    result = build_with_targets(huge, InteriorOptions(material=3), Targets(max_credits=50000))
+    assert check(result, "credits").met and 25000 < result.result.values.money <= 50000
+    assert 5 <= length(result.result.ship) < 200
+
+
+@pytest.mark.parametrize("long", [2000, 30, 4])
+def test_a_limit_that_no_length_keeps_leaves_the_size(long):
+    ship = scaled(HULL, long / length(HULL))
+    options = InteriorOptions(material=3)
+    result = build_with_targets(ship, options, Targets(max_credits=10, min_speed=3000))
+    assert result.scale == 1 and length(result.result.ship) == pytest.approx(long)
+    assert result.result.ship.blocks == build_interior(ship, options).ship.blocks
+    reason = check(result, "credits").reason
+    assert f"Länge {min(long, 5)}" in reason
+    # the cost named is that of the smallest ship
+    smallest = build_interior(scaled(HULL, min(long, 5) / length(HULL)), options).values.money
+    assert int(re.search(r"noch ([\d.]+)", reason)[1].replace(".", "")) == pytest.approx(smallest, rel=0.01)
+    assert "nicht einzuhalten" in check(result, "speed").reason
+    assert not any("Länge ändert sich" in note for note in result.notes)
+
+
+def test_the_other_limit_still_holds_beside_one_that_no_length_keeps():
+    limit = plain().values.resources / 2
+    result = aimed(max_credits=1, max_material=limit)
+    assert not check(result, "credits").met and check(result, "material").met
+    assert limit / 3 < result.result.values.resources <= limit
+
+
+def test_a_reason_names_only_the_limit_that_binds():
+    values = plain(material=6).values
+    result = aimed(material=6, max_credits=1e12, max_material=values.resources, min_slots=12)
+    reason = check(result, "slots").reason
+    assert "die Materialgrenze lässt" in reason and "Kostenlimit" not in reason
+    result = aimed(material=6, max_credits=values.money, max_material=1e12, min_slots=12)
+    reason = check(result, "slots").reason
+    assert "das Kostenlimit lässt" in reason and "Materialgrenze" not in reason
+
+
+def test_two_binding_limits_are_plural():
+    values = plain(material=6).values
+    result = aimed(
+        material=6, max_credits=values.money, max_material=values.resources, min_slots=12)
+    assert "das Kostenlimit und die Materialgrenze lassen" in check(result, "slots").reason
+
+
+def test_the_size_is_not_blamed_for_agility_missed_anyway():
+    alone = check(aimed(min_agility=(2, 2, 2)), "agility")
+    assert not alone.met and "träger" not in alone.reason
+    both = aimed(min_agility=(2, 2, 2), min_speed=round(plain().values.max_velocity) + 80)
+    found = check(both, "agility")
+    assert both.scale > 1.1 and not found.met
+    assert "träger" not in found.reason and "diese Form" in found.reason
+
+
+def test_the_size_is_blamed_for_agility_it_costs():
+    start = plain().values
+    result = aimed(min_agility=(start.yaw, start.pitch, start.roll), min_speed=1000)
+    assert "träger" in check(result, "agility").reason
+
+
+def test_the_hull_is_analysed_once(monkeypatch):
+    made = []
+    original = layout._Hull.__init__
+
+    def counted(self, *args):
+        made.append(1)
+        original(self, *args)
+
+    monkeypatch.setattr(layout._Hull, "__init__", counted)
+    result = build_with_targets(HULL, InteriorOptions(material=6), Targets(min_slots=9))
+    assert result.builds > 1 and len(made) == 1
+
+
+@pytest.mark.parametrize("ship_class", list(CLASSES))
+def test_a_reused_analysis_is_that_of_the_scaled_hull(ship_class):
+    options = InteriorOptions(ship_class=ship_class, material=3)
+    analysis = layout.Analysis()
+    build_interior(HULL, options, analysis)
+    armor = CLASSES[ship_class].armor
+    for factor in (0.6, 1.37, 12.0):
+        ship = scaled(HULL, factor)
+        reused, fresh = analysis.hull(ship, armor), layout._Hull(ship, armor)
+        for name in ("full", "occupied", "color", "armour", "inner_usable"):
+            assert (getattr(reused, name) == getattr(fresh, name)).all(), name
+        for name in ("length", "skin", "interior", "volumes"):
+            assert getattr(reused, name) == pytest.approx(getattr(fresh, name)), name
+        assert check_ship(build_interior(ship, options, analysis).ship) == []
+    # doubling is exact in floating point: no tie in the packing falls another way
+    double = scaled(HULL, 2)
+    assert (build_interior(double, options, analysis).ship.blocks
+            == build_interior(double, options).ship.blocks)
+
+
+def test_a_hull_analysed_much_larger_is_analysed_again():
+    analysis = layout.Analysis()
+    large = analysis.hull(scaled(HULL, 10), "low")
+    assert analysis.hull(HULL, "low").grid.lines[0][-1] == pytest.approx(5)
+    assert len(analysis.hulls) == 2 and analysis.hulls[0][1] is large
+
+
+def test_a_level_with_far_too_many_blocks_is_not_tried_again():
+    analysis = layout.Analysis()
+    analysis.note(3, MAX_BLOCKS + 1)
+    assert not analysis.crowded
+    analysis.note(3, round(1.2 * MAX_BLOCKS))
+    assert analysis.crowded == {3: round(1.2 * MAX_BLOCKS)}
+
+
+def test_a_limit_that_leaves_room_without_any_gain_is_still_the_reason():
+    tiny = scaled(HULL, 4 / length(HULL))
+    options = InteriorOptions(ship_class="fighter", material=3)
+    limit = 2.9 * build_interior(tiny, options).values.resources
+    result = build_with_targets(tiny, options, Targets(max_material=limit, min_slots=5))
+    found = check(result, "slots")
+    assert check(result, "material").met and not found.met
+    assert "die Materialgrenze lässt" in found.reason

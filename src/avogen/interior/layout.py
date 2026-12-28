@@ -5,6 +5,7 @@ merged again into armour (outer layer) and hull. Wedges and glowing blocks keep 
 With a symmetric hull the interior is planned on the right half and mirrored.
 """
 
+import copy
 import heapq
 from collections import Counter
 from dataclasses import dataclass, field, replace
@@ -176,6 +177,20 @@ class _Hull:
         self.interior = float(self.volumes[self.inner_usable].sum())
         self._exposed = {}
 
+    def resized(self, ship: Ship) -> "_Hull":
+        """The same analysis for the same hull in another size."""
+        other = copy.copy(self)
+        other.length = _length(ship)
+        factor = other.length / self.length
+        other.blocks = ship.blocks
+        other.grid = copy.copy(self.grid)
+        other.grid.lines = [line * factor for line in self.grid.lines]
+        other.grid.widths = [width * factor for width in self.grid.widths]
+        other.volumes = self.volumes * factor ** 3
+        other.skin = self.skin * factor
+        other.interior = self.interior * factor ** 3
+        return other
+
     def _covered(self, thick: np.ndarray, skin: float) -> np.ndarray:
         """Plain cells with plain cells all around: the outer layer is `skin` thick, in thin
         places a third of the thickness."""
@@ -216,6 +231,35 @@ class _Hull:
             end = np.where(occupied.any(2), end, -1)
             self._exposed[axis, direction, rim] = usable, end
         return self._exposed[axis, direction, rim]
+
+
+def _length(ship: Ship) -> float:
+    return float(max(b.upper[2] for b in ship.blocks) - min(b.lower[2] for b in ship.blocks))
+
+
+class Analysis:
+    """What the builds of one hull in several sizes share."""
+
+    # below this share of its size an analysed hull has faces too close to each other
+    _SMALLEST = 0.5
+    # share of the block limit from which a level is not tried again
+    _CROWDED = 1.1
+
+    def __init__(self):
+        self.hulls: list[tuple[str, _Hull]] = []
+        self.crowded: dict[int, int] = {}  # blocks of the levels that gave far too many
+
+    def hull(self, ship: Ship, armor: str) -> _Hull:
+        length = _length(ship)
+        for level, hull in self.hulls:
+            if level == armor and length >= self._SMALLEST * hull.length:
+                return hull.resized(ship)
+        self.hulls.append((armor, _Hull(ship, armor)))
+        return self.hulls[-1][1]
+
+    def note(self, number: int, blocks: int) -> None:
+        if blocks > self._CROWDED * MAX_BLOCKS:
+            self.crowded[number] = blocks
 
 
 class _Packing(Surface):
@@ -755,8 +799,17 @@ def _brightened(blocks: list, hull_material: int) -> list:
     ]
 
 
-def build_interior(ship: Ship, options: InteriorOptions) -> InteriorResult:
-    """The hull with armour and functional blocks; switched off it stays as it is."""
+def _coarser(number: int, blocks: int) -> int:
+    """The level to try after one that gave too many blocks."""
+    return number + (2 if blocks > 1.25 * MAX_BLOCKS and number + 2 < len(_LEVELS) else 1)
+
+
+def build_interior(ship: Ship, options: InteriorOptions,
+                   analysis: Analysis | None = None) -> InteriorResult:
+    """The hull with armour and functional blocks; switched off it stays as it is.
+
+    `analysis` is kept between builds of the same hull in other sizes, which saves time.
+    """
     if not ship.blocks:
         raise ValueError("Das Schiff hat keine Blöcke, ein Innenleben ist nicht möglich.")
     if not options.enabled:
@@ -767,7 +820,8 @@ def build_interior(ship: Ship, options: InteriorOptions) -> InteriorResult:
     armor_material = options.material
     if ARMOR[level] > 0:
         armor_material = _material("Armor", options.material, notes)
-    hull = _Hull(ship, level)
+    analysis = analysis or Analysis()
+    hull = analysis.hull(ship, level)
     shares = _wanted(options, notes)
 
     names = [n for n in shares if n != "Torpedoes"]
@@ -780,12 +834,15 @@ def build_interior(ship: Ship, options: InteriorOptions) -> InteriorResult:
     # a hull near the limit leaves no room for fine division
     spare = MAX_BLOCKS - len(ship.blocks)
     number = 4 if spare < 700 else 3 if spare < 1100 else 1 if spare < 1300 else 0
+    while number in analysis.crowded and number < len(_LEVELS) - 1:
+        number = _coarser(number, analysis.crowded[number])
     while True:
         level = _LEVELS[number]
         packing, blocks = _balanced(hull, options, dict(shares), found, armor_material, level)
         if len(blocks) <= MAX_BLOCKS or number == len(_LEVELS) - 1:
             break
-        number += 2 if len(blocks) > 1.25 * MAX_BLOCKS and number + 2 < len(_LEVELS) else 1
+        analysis.note(number, len(blocks))
+        number = _coarser(number, len(blocks))
     if len(blocks) > MAX_BLOCKS:
         notes.append(
             f"Die Hülle hat schon {len(ship.blocks)} Blöcke, für ein Innenleben ist kein Platz "

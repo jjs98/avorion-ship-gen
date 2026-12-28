@@ -10,9 +10,9 @@ import math
 from collections.abc import Callable
 from dataclasses import dataclass, field, replace
 
-from avogen.interior.layout import InteriorResult, build_interior
+from avogen.interior.layout import Analysis, InteriorResult, build_interior
 from avogen.interior.options import MATERIALS, InteriorOptions, buildable
-from avogen.interior.values import load_data, ship_values
+from avogen.interior.values import Resized, load_data, ship_values
 from avogen.shipfile import Ship
 
 # slots a player can use with the building knowledge of each material (buildingknowledgeutility.lua)
@@ -23,8 +23,8 @@ FIGHTER_SPACE = float(min(f["volume"] for f in load_data()["round_3"]["fighter_v
 AGILITY = {"low": 0.2, "medium": 0.5, "high": 1.0}
 AGILITY_WORDS = {"low": "träge", "medium": "mittel", "high": "wendig"}
 MAX_BUILDS = 4
-# the search does not go beyond this length, and not below this scale
-MAX_LENGTH, MIN_SCALE = 1000.0, 0.1
+# the search stays between these lengths, or at the chosen one if that is outside
+MIN_LENGTH, MAX_LENGTH = 5.0, 1000.0
 # what the search aims for above a minimum and below a limit, as the estimate is not exact
 _ABOVE = {"slots": 1.03, "fighters": 1.04, "torpedoes": 1.04, "speed": 1.005}
 _BELOW = 0.98
@@ -38,6 +38,9 @@ _FIELDS = {
     "torpedoes": ("min_torpedoes", "Torpedos", 1e7), "speed": ("min_speed", "Tempo", 1e5),
     "agility": ("min_agility", "Wendigkeit", 100),
 }
+_LIMITS = {"credits": "das Kostenlimit", "material": "die Materialgrenze"}
+# changes to the components that help with a goal
+_ADJUST = {"slots": ("ComputerCore",), "speed": ("Engine",), "agility": ("Gyro", "Thruster")}
 _PARTS = {"fighters": "Hangar", "torpedoes": "Torpedoes"}
 
 
@@ -191,11 +194,24 @@ def _length(ship: Ship) -> float:
     return max(b.upper[2] for b in ship.blocks) - min(b.lower[2] for b in ship.blocks)
 
 
+def _dots(number: float) -> str:
+    return f"{number:,.0f}".replace(",", ".")
+
+
 @dataclass
 class _Build:
     scale: float
     options: InteriorOptions
     result: InteriorResult
+    probe: str | None = None  # built at the end of the range to test this target
+    resized: Resized | None = None
+
+    def at(self, scale: float):
+        """Estimate of the ship built in another size."""
+        if scale == self.scale:
+            return self.result.values
+        self.resized = self.resized or Resized(self.result.ship)
+        return self.resized.at(scale / self.scale)
 
 
 class _Search:
@@ -203,51 +219,105 @@ class _Search:
                  check: Callable[[], None] | None = None):
         self.ship, self.options, self.check = ship, options, check
         wanted = targets.set()
-        self.limits = {n: wanted[n] for n in ("credits", "material") if n in wanted}
+        self.limits = {n: wanted[n] for n in _LIMITS if n in wanted}
         self.blocked = _impossible(options, targets)
         self.goals = {n: wanted[n] for n in _ORDER if n in wanted and n not in self.blocked}
-        self.largest = max(MAX_LENGTH / max(_length(ship), 1e-9), 1.0)
+        length = max(_length(ship), 1e-9)
+        self.smallest = min(MIN_LENGTH / length, 1.0)
+        self.largest = max(MAX_LENGTH / length, 1.0)
+        self.analysis = Analysis()
         self.builds: list[_Build] = []
-        self._estimates: dict = {}
-        self.tried: set[str] = set()  # adjustments of the components
-        self.unreachable: dict[str, str] = {}  # reason of goals that no size gives
+        self.count = 0
+        self.tried: set[str] = set()  # goals that components were adjusted for
+        self.unreachable: dict[str, str] = {}  # reason of targets that no size gives
+        self.broken: list[str] = []  # limits that no size keeps: the ship does not grow
 
-    def build(self, scale: float, options: InteriorOptions) -> _Build:
+    def build(self, scale: float, options: InteriorOptions, probe: str | None = None) -> _Build:
         if self.check:
             self.check()
-        result = build_interior(_scaled(self.ship, scale), options)
-        self.builds.append(_Build(scale, options, result))
+        result = build_interior(_scaled(self.ship, scale), options, self.analysis)
+        self.count += 1
+        self.builds.append(_Build(scale, options, result, probe))
         return self.builds[-1]
 
-    def estimate(self, source: _Build, scale: float):
-        key = id(source), scale
-        if key not in self._estimates:
-            self._estimates[key] = ship_values(_scaled(source.result.ship, scale / source.scale))
-        return self._estimates[key]
+    def nearest(self, scale: float, options: InteriorOptions) -> _Build | None:
+        """The build of these components that is nearest to the size."""
+        return min((b for b in self.builds if b.options == options),
+                   key=lambda b: abs(math.log(b.scale / scale)), default=None)
 
-    def drop_unreachable(self, source: _Build) -> None:
-        """A goal that even the largest size misses must not make the ship grow."""
-        if not source.result.placed:
-            return
+    def variants(self) -> list[InteriorOptions]:
+        """The sets of components built so far."""
+        found = []
+        for build in self.builds:
+            if build.options not in found:
+                found.append(build.options)
+        return found
+
+    def adjusted(self, options: InteriorOptions, goal: str) -> InteriorOptions:
+        """The components with more of what helps the goal, unless the user has decided."""
+        parts = _ADJUST.get(goal, ())
+        if goal == "slots":
+            parts = [n for n in parts if n not in options.select and buildable(n, options.material)]
+            return replace(options, select={**options.select, **dict.fromkeys(parts, True)})
+        parts = [n for n in parts if n not in options.amounts]
+        return replace(options, amounts={**options.amounts, **dict.fromkeys(parts, "more")})
+
+    def drop(self, name: str) -> None:
+        self.goals.pop(name, None)
+        self.limits.pop(name, None)
+        self.builds = [b for b in self.builds if b.probe != name]
+
+    def test_limits(self, final: bool = False) -> tuple | None:
+        """Give up limits that not even the smallest ship keeps. Returns (scale, options,
+        target) of a build that is needed to know, unless `final`."""
+        for name, limit in list(self.limits.items()):
+            source = self.nearest(self.smallest, self.start)
+            reached = _reached(name, limit, source.at(self.smallest), self.options.material)
+            if reached <= limit:
+                continue
+            if source.scale != self.smallest and not final:
+                return self.smallest, self.start, name
+            length = f"{_length(self.ship) * self.smallest:.3g}".replace(".", ",")
+            self.unreachable[name] = (
+                f"{_FIELDS[name][1]}: auch bei Länge {length} "
+                f"sind es noch {_dots(reached)}, das Schiff wird dafür nicht verkleinert.")
+            self.broken.append(name)
+            self.drop(name)
+        return None
+
+    def test_goals(self) -> tuple | None:
+        """Give up goals that even the largest size misses, they must not make the ship grow.
+        Returns like `test_limits`."""
         for name in [n for n in self.goals if n != "agility"]:
-            values = self.estimate(source, self.largest)
-            if self.ratio(name, values) >= 1 or name in _PARTS and not self.ratio(name, values):
+            sources = [b for b in (self.nearest(self.largest, o) for o in self.variants())
+                       if b.result.placed]
+            values = [b.at(self.largest) for b in sources]
+            ratios = [self.ratio(name, v) for v in values]
+            if not ratios or max(ratios) >= 1 or name in _PARTS and not max(ratios):
                 continue  # reachable, or the part is not in the ship yet
-            highest = _reached(name, self.goals[name], values, self.options.material)
-            if highest >= 100:  # two leading digits are as exact as this is
-                highest = round(highest, 1 - int(math.log10(highest)))
+            options = self.adjusted(self.start, name)
+            if options not in self.variants():
+                return self.largest, options, name
+            highest = max(_reached(name, self.goals[name], v, self.options.material)
+                          for v in values)
+            if highest >= 1000:  # three leading digits are as exact as this is
+                step = 10 ** (int(math.log10(highest)) - 2)
+                highest = highest // step * step
             unit = {"speed": " m/s", "torpedoes": " Lagerraum"}.get(name, "")
             self.unreachable[name] = (
-                f"{_FIELDS[name][1]}: höchstens etwa {highest:.0f}{unit} bei Länge "
+                f"{_FIELDS[name][1]}: höchstens etwa {int(highest)}{unit} bei Länge "
                 f"{_length(self.ship) * self.largest:.0f}.")
-            del self.goals[name]
+            self.drop(name)
+        return None
+
+    def needed(self, name: str, source: _Build) -> float:
+        """The scale from 1 on that a goal asks for."""
+        met = lambda s: self.ratio(name, source.at(s), above=True) >= 1
+        return 1.0 if met(1.0) else self.boundary(met, 1.0, self.largest)
 
     def cause(self, build: _Build) -> str | None:
         """The goal that asks for the largest ship."""
-        needed = {}
-        for name in (n for n in self.goals if n != "agility"):
-            met = lambda s: self.ratio(name, self.estimate(build, s), above=True) >= 1
-            needed[name] = 1.0 if met(1.0) else self.boundary(met, 1.0, self.largest)
+        needed = {n: self.needed(n, build) for n in self.goals if n != "agility"}
         return max(needed, key=needed.get, default=None)
 
     def fits(self, values, below: float = 1.0) -> bool:
@@ -267,18 +337,20 @@ class _Search:
             share = _reached(name, wanted, values, self.options.material) / wanted
         return 1.0 if share >= 1 else min(round(share, 2), 0.99)
 
-    def rank(self, build: _Build) -> tuple:
-        values = build.result.values
+    def rank(self, values, scale: float) -> tuple:
         if not self.fits(values):
             over = max(_reached(n, w, values, self.options.material) / max(w, 1e-9)
                        for n, w in self.limits.items())
             return (False, (-over,), 0.0)
         met = tuple(self.share(n, values) for n in self.goals)
         # of equally good ships the one nearest to the size of the hull
-        return (True, met, -abs(math.log(build.scale)))
+        return (True, met, -abs(math.log(scale)))
 
     def best(self) -> _Build:
-        return max(self.builds, key=self.rank)
+        # the smallest ship was only built to test a limit
+        return max(self.builds, key=lambda b: (
+            self.fits(b.result.values), b.probe not in _LIMITS,
+            self.rank(b.result.values, b.scale)))
 
     def boundary(self, holds, low: float, high: float) -> float:
         """The scale in [low, high] from which on `holds` is true; high if it never is."""
@@ -287,88 +359,113 @@ class _Search:
             low, high = (low, middle) if holds(middle) else (middle, high)
         return high
 
-    def cap(self, source: _Build, below: float) -> float:
+    def cap(self, source: _Build, below: float, limits=None) -> float:
         """The largest scale that keeps the limits."""
-        over = lambda s: not self.fits(self.estimate(source, s), below)
-        if not self.limits or not over(self.largest):
+        limits = self.limits if limits is None else limits
+        over = lambda s: any(
+            _reached(n, self.limits[n], source.at(s), self.options.material)
+            > self.limits[n] * below for n in limits)
+        if not limits or not over(self.largest):
             return self.largest
-        if over(MIN_SCALE):
-            return MIN_SCALE
-        return self.boundary(over, MIN_SCALE, self.largest) / 1.003
+        if over(self.smallest):
+            return self.smallest
+        return max(self.boundary(over, self.smallest, self.largest) / 1.003, self.smallest)
 
     def propose(self, source: _Build, below: float) -> float:
         """The scale that the estimate from this build asks for."""
         scale = 1.0
-        for name in self.goals:
+        for name in self.goals if not self.broken else ():
             if name == "agility":  # a ship is never shrunk for it
                 continue
-            met = lambda s: self.ratio(name, self.estimate(source, s), above=True) >= 1
-            if met(1.0):
-                continue
-            if name in _PARTS and not self.ratio(name, self.estimate(source, self.largest)):
+            if name in _PARTS and not self.ratio(name, source.at(self.largest)):
                 # the part is not in the ship at all: a larger one may have room for it
                 if source.scale < 2:
                     scale = max(scale, 2.0)
             elif source.result.placed or name == "slots":
-                scale = max(scale, self.boundary(met, 1.0, self.largest))
+                scale = max(scale, self.needed(name, source))
         return min(scale, self.cap(source, below), self.largest)
 
-    def adjustments(self, source: _Build, scale: float) -> dict:
-        """Changes to the components that may help what the size alone does not give."""
-        if not source.result.placed:
-            return {}
-        options, found = source.options, {}
-        values = self.estimate(source, scale)
-        missed = [n for n in self.goals if self.ratio(n, values) < 1]
-        if ("slots" in self.goals and self.ratio("slots", source.result.values) < 1
-                and "ComputerCore" not in options.select
-                and buildable("ComputerCore", options.material)
-                and "ComputerCore" not in source.result.placed):
-            found["core"] = {"select": {"ComputerCore": True}}
-        if "speed" in missed and "Engine" not in options.amounts:
-            found["engines"] = {"amounts": {"Engine": "more"}}
-        if "agility" in missed:
-            turning = {n: "more" for n in ("Gyro", "Thruster") if n not in options.amounts}
-            if turning:
-                found["turning"] = {"amounts": turning}
-        return {k: v for k, v in found.items() if k not in self.tried}
+    def plan(self) -> tuple[_Build, float]:
+        """The most promising components built so far: (build to estimate from, scale)."""
+        plans = []
+        # the last attempt keeps further away from a limit that was not kept yet
+        last = self.count == MAX_BUILDS - 1
+        for options in self.variants():
+            source = max((b for b in self.builds if b.options == options),
+                         key=lambda b: self.rank(b.result.values, b.scale))
+            below = 0.93 if last and not self.fits(source.result.values) else _BELOW
+            scale = self.propose(source, below)
+            # a build nearer to that size estimates it better
+            nearer = self.nearest(scale, options)
+            if nearer is not source:
+                source = nearer
+                scale = self.propose(source, below)
+            plans.append((source, scale))
+        return max(plans, key=lambda p: self.rank(p[0].at(p[1]), p[1]))
+
+    def adjustments(self, source: _Build, scale: float) -> list[str]:
+        """Goals that other components may help where the size alone does not."""
+        if not source.result.placed or self.broken:
+            return []
+        values = source.at(scale)
+        # the core is small: it helps before the ship has to grow
+        missed = [n for n in self.goals if n in _ADJUST and n not in self.tried
+                  and self.ratio(n, source.result.values if n == "slots" else values) < 1]
+        return [n for n in missed if self.adjusted(source.options, n) != source.options
+                and not (n == "slots" and "ComputerCore" in source.result.placed)]
 
     def run(self) -> _Build:
         switched = {part: True for name, part in _PARTS.items()
                     if self.goals.get(name, 0) > 0 and part not in self.options.select}
-        options = self.options
+        self.start = self.options
         if switched:
-            options = replace(options, select={**options.select, **switched})
-        self.build(1.0, options)
-        while len(self.builds) < MAX_BUILDS:
-            self.drop_unreachable(self.best())
-            source = self.best()
-            # the last attempt keeps further away from a limit that was not kept yet
-            last = len(self.builds) == MAX_BUILDS - 1
-            below = 0.93 if last and not self.fits(source.result.values) else _BELOW
-            scale = self.propose(source, below)
-            # a build of the same components nearer to that size estimates it better
-            nearer = min((b for b in self.builds if b.options == source.options),
-                         key=lambda b: abs(math.log(b.scale / scale)))
-            if nearer is not source:
-                source = nearer
-                scale = self.propose(source, below)
+            self.start = replace(self.options, select={**self.options.select, **switched})
+        first = self.build(1.0, self.start)
+        while self.count < MAX_BUILDS:
+            probe = self.test_limits() or not self.broken and self.test_goals()
+            if probe:
+                self.build(*probe)
+                continue
+            if self.broken and not self.limits:
+                return first
+            source, scale = self.plan()
             changes = self.adjustments(source, scale)
             options = source.options
-            for change in changes.values():
-                options = replace(options, **{
-                    key: {**getattr(options, key), **value} for key, value in change.items()})
+            for goal in changes:
+                options = self.adjusted(options, goal)
             done = self.fits(source.result.values) and all(
                 self.ratio(n, source.result.values) >= 1 for n in self.goals)
             built = any(b.options == options and abs(b.scale / scale - 1) < 0.01
                         for b in self.builds)
             # all met: only a clearly smaller ship is worth another build
-            if not changes and (built or done and scale >= source.scale * 0.95):
+            if built or not changes and done and scale >= source.scale * 0.95:
                 break
             self.tried |= set(changes)
             self.build(scale, options)
-        self.drop_unreachable(self.best())
-        return self.best()
+        self.test_limits(final=True)
+        if self.broken and not self.limits:
+            return first
+        if not self.broken:
+            self.test_goals()
+        build = self.best()
+        if self.fits(build.result.values):
+            return build
+        # no attempt kept the limits: shrink a built ship itself
+        build, scale = self.plan()
+        shrunk = _scaled(build.result.ship, scale / build.scale)
+        return _Build(scale, build.options,
+                      replace(build.result, ship=shrunk, values=ship_values(shrunk)))
+
+    def binding(self, name: str, build: _Build) -> str:
+        """The limits that keep the ship from the size for a goal, with their verb; empty if
+        none does."""
+        caps = {n: self.cap(build, _BELOW, [n]) for n in self.limits}
+        lowest = min(caps.values(), default=math.inf)
+        wanted = max(self.needed(name, build), build.scale * 1.05)
+        if lowest >= min(self.largest, wanted):
+            return ""
+        names = [_LIMITS[n] for n, cap in caps.items() if cap <= lowest * 1.01]
+        return f"{' und '.join(names)} {'lassen' if len(names) > 1 else 'lässt'}"
 
     def reason(self, name: str, build: _Build) -> str:
         label = _FIELDS[name][1]
@@ -377,21 +474,27 @@ class _Search:
         if name in self.unreachable:
             return self.unreachable[name]
         if name in self.limits:
-            return f"{label}: auch die kleinste mögliche Größe dieser Hülle liegt darüber."
+            return f"{label}: die kleinste mögliche Größe dieser Hülle liegt knapp darüber."
         if self.options.enabled and not build.result.placed and name != "slots":
             return f"{label}: die Hülle hat zu viele Blöcke, für ein Innenleben ist kein Platz."
+        if self.broken:
+            limit = _LIMITS[self.broken[0]]
+            return (f"{label}: {limit} ist nicht einzuhalten, "
+                    "das Schiff wird deshalb nicht vergrößert.")
         if name == "agility":
-            first = self.builds[0].result.values
-            if self.ratio(name, first) >= 1 or build.scale > 1.01:
+            met = lambda scale: any(self.ratio(name, b.at(scale)) >= 1 for b in self.builds
+                                    if b.probe is None)
+            if met(build.scale):
+                return (f"{label}: die nötigen Gyroskope und Steuerdüsen nehmen den höheren "
+                        "Vorgaben den Platz.")
+            if met(1.0):
                 return f"{label}: die für die höheren Vorgaben nötige Größe macht das Schiff träger."
-            more = "auch mit mehr Gyroskopen und Steuerdüsen " if "turning" in self.tried else ""
-            return (f"{label}: {more}dreht diese Form nicht schnell genug, "
-                    "und verkleinert wird dafür nicht.")
-        if self.limits and self.cap(build, _BELOW) < min(self.largest, build.scale * 1.05):
-            limit = " und ".join(
-                {"credits": "das Kostenlimit", "material": "die Materialgrenze"}[n]
-                for n in self.limits)
-            return f"{label}: {limit} lässt das Schiff dafür nicht groß genug werden."
+            more = "auch mit mehr Gyroskopen und Steuerdüsen " if name in self.tried else ""
+            return (f"{label}: {more}dreht diese Form schon in der gewählten Größe nicht schnell "
+                    "genug, und verkleinert wird dafür nicht.")
+        limit = self.binding(name, build)
+        if limit:
+            return f"{label}: {limit} das Schiff dafür nicht groß genug werden."
         if name in _PARTS and not _reached(name, self.goals[name], build.result.values, 0):
             part = "einen nutzbaren Hangar" if name == "fighters" else "nutzbare Torpedoräume"
             return f"{label}: in dieser Form ist kein Platz für {part}."
@@ -416,18 +519,11 @@ def build_with_targets(ship: Ship, options: InteriorOptions, targets: Targets,
     search = _Search(ship, options, targets, check)
     build = search.run()
     result, scale = build.result, build.scale
-    if not search.fits(result.values):
-        # no attempt kept the limit: shrink the built ship itself
-        smaller = search.cap(build, _BELOW)
-        if smaller < scale:
-            shrunk = _scaled(result.ship, smaller / scale)
-            result = replace(result, ship=shrunk, values=ship_values(shrunk))
-            build, scale = _Build(smaller, build.options, result), smaller
 
     checks = []
     for name, value in wanted.items():
         reached = _reached(name, value, result.values, options.material)
-        if name in search.limits:
+        if name in _LIMITS:
             met = reached <= value
         elif name == "agility":
             met = _ratio(name, value, result.values, options.material) >= 1
@@ -446,7 +542,7 @@ def build_with_targets(ship: Ship, options: InteriorOptions, targets: Targets,
         notes.append(
             f"Die Länge ändert sich durch die Zielvorgaben von {_length(ship):.0f} auf "
             f"{_length(result.ship):.0f}.")
-    if "core" in search.tried and build.options.select.get("ComputerCore"):
+    if (build.options.select.get("ComputerCore") and not options.select.get("ComputerCore")):
         notes.append("Für die Systemslots ist ein Computerkern eingebaut.")
     if any(build.options.amounts.get(n) != options.amounts.get(n)
            for n in ("Engine", "Gyro", "Thruster")):
@@ -456,4 +552,4 @@ def build_with_targets(ship: Ship, options: InteriorOptions, targets: Targets,
         notes.append(
             f"Fighter-Slots zählen kleine Jäger mit {FIGHTER_SPACE:g} Hangarraum, große brauchen "
             f"bis zu {largest:g}.")
-    return TargetResult(result, scale, checks, notes, len(search.builds))
+    return TargetResult(result, scale, checks, notes, search.count)

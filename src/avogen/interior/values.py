@@ -5,6 +5,8 @@ import json
 import math
 from dataclasses import dataclass
 
+import numpy as np
+
 from avogen.blockshapes import SHAPES_FILE
 from avogen.shipfile import Block, Ship
 
@@ -270,3 +272,66 @@ def ship_values(ship: Ship, data: dict | None = None) -> Values:
     }
     return Values(
         **fields, crew_needed=found["engineers"] + found["mechanics"], estimated=tuple(estimated))
+
+
+@dataclass
+class SizeValues:
+    """The values that targets are about."""
+
+    money: float
+    resources: float
+    processing_power: float
+    sockets: int
+    hangar: float
+    torpedoes: float
+    max_velocity: float
+    yaw: float
+    pitch: float
+    roll: float
+
+
+class Resized:
+    """The values of a ship in other sizes, much faster than `ship_values` of scaled copies."""
+
+    def __init__(self, ship: Ship):
+        self.data = data = load_data()
+        components, formulas = data["components"], data["formulas"]
+        parts = [part_of(block, data)[0] for block in ship.blocks]
+        self.costs = {
+            key: np.array([components[p.name][key][p.material] * p.volume for p in parts])
+            for key in ROUNDED_UP}
+        self.power = sum(
+            components[p.name]["processing_power"][p.material] * p.volume for p in parts)
+        self.boxes = {}
+        for name in ("Engine", "Hangar", "TorpedoStorage"):
+            own, entry = [p for p in parts if p.name == name], components[name]
+            self.boxes[name] = (
+                np.array([p.size for p in own]).reshape(-1, 3),
+                np.array([entry["t"][p.material] for p in own]).reshape(-1, 1),
+                np.array([entry["k"][p.material] * p.volume / math.prod(p.size) for p in own]))
+        # the two terms of the turn rate change differently with the size
+        self.turning = []
+        for term in ("thruster", "gyro"):
+            turn = {"cap": math.inf, "floor": 0.0, "thruster": 0.0, "gyro": 0.0,
+                    term: formulas["turn"][term]}
+            found = compute(parts, {**data, "formulas": {**formulas, "turn": turn}})
+            self.turning.append([found[axis] for axis in ("yaw", "pitch", "roll")])
+
+    def at(self, factor: float) -> SizeValues:
+        cube = factor ** 3
+        costs = {key: float(np.ceil(value * cube - _NOISE).sum())
+                 for key, value in self.costs.items()}
+        thrust, hangar, torpedoes = (
+            float((k * np.maximum(sizes * factor - t, 0).prod(1)).sum())
+            for sizes, t, k in self.boxes.values())
+        speed, turn = self.data["formulas"]["speed"], self.data["formulas"]["turn"]
+        rates = [
+            min(turn["cap"], max(turn["floor"], thruster / factor) + gyro / factor ** 2)
+            for thruster, gyro in zip(*self.turning)]
+        power = self.power * cube
+        return SizeValues(
+            **costs, processing_power=power,
+            sockets=1 + sum(power >= needed for needed in self.data["socket_thresholds"]),
+            hangar=hangar, torpedoes=torpedoes,
+            max_velocity=speed["base"] + speed["slope"] * math.log1p(thrust / speed["scale"]),
+            yaw=rates[0], pitch=rates[1], roll=rates[2])
