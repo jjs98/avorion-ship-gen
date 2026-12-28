@@ -875,7 +875,7 @@ _windows = _Windows() if os.name == "nt" else None
 
 def run_ship(
     store: JobStore, images: Path | Sequence[Path], ships_dir: Path, lay: str = "auto",
-    paint: str = "normal", interior: InteriorSettings | None = None,
+    paint: str = "normal", interior: InteriorSettings | None = InteriorSettings(),
 ) -> None:
     """Turn the images of one ship into <ships_dir>/<name of the first image>.xml."""
     images = [images] if isinstance(images, Path) else list(images)
@@ -1003,7 +1003,9 @@ def main(argv: list[str]) -> None:
             sys.exit(f"Die Bilddatei „{name}“ wurde nicht gefunden.")
     store = JobStore()
     try:
-        run_ship(store, [Path(name) for name in argv], SHIPS_DIR, lay, paint, interior)
+        # only what differs from the default of run_ship
+        changed = {} if interior == InteriorSettings() else {"interior": interior}
+        run_ship(store, [Path(name) for name in argv], SHIPS_DIR, lay, paint, **changed)
     except (JobError, ExportError, OSError) as error:
         sys.exit(str(error))
     except KeyboardInterrupt:

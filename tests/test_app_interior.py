@@ -193,7 +193,8 @@ def run_cli(tmp_path, monkeypatch, *words):
     (tmp_path / "a.png").write_bytes(b"x")
     seen = []
     monkeypatch.setattr(jobs, "JobStore", lambda: type("Store", (), {"close": lambda s: None})())
-    monkeypatch.setattr(jobs, "run_ship", lambda *a, **k: seen.append(k.get("interior", a[-1])))
+    monkeypatch.setattr(
+        jobs, "run_ship", lambda *a, **k: seen.append(k.get("interior", jobs.InteriorSettings())))
     jobs.main([*words, str(tmp_path / "a.png")])
     return seen[0]
 

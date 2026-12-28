@@ -24,10 +24,10 @@ from avogen.app.catalog import build_catalog
 from avogen.app.export import ExportError
 from avogen.app.interior import InteriorSettings, choices, values_json
 from avogen.app.jobs import (
-    MAX_TOTAL, MAX_UPLOAD, TOO_LARGE_TOGETHER, BuildOptions, JobError, JobStore, ShipResult,
-    check_count,
+    MAX_TOTAL, MAX_UPLOAD, TOO_LARGE_TOGETHER, BuildOptions, JobError, JobStore, check_count,
 )
 from avogen.app.textures import Textures
+from avogen.build.hull import BuildResult
 from avogen.shipfile import Block, ShipFormatError, read_ship
 
 PORT = 8770
@@ -244,13 +244,16 @@ def _field(location: tuple) -> str:
     return f"Innenleben ({location[2]})" if len(location) > 2 else "Innenleben"
 
 
-def _result_json(result: ShipResult) -> dict:
+def _result_json(result: BuildResult) -> dict:
+    # a plain BuildResult has no interior
+    values = getattr(result, "values", None)
+    placed = getattr(result, "placed", None)
     return _ship_json("Neues Schiff", result.ship.blocks) | {
         "iou": result.iou, "notes": result.notes, "symmetric": result.symmetric,
         "shape": result.shape, "best": result.best, "shapes": list(result.shapes),
         "images": result.images, "one_sided": result.parts,
-        "values": result.values and values_json(result.values, result.placed),
-        "placed": result.placed, "interior_notes": result.interior_notes}
+        "values": values and values_json(values, placed),
+        "placed": placed, "interior_notes": getattr(result, "interior_notes", [])}
 
 
 def _size(blocks: list[Block]) -> list[float]:
