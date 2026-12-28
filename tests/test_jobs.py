@@ -807,7 +807,23 @@ def test_a_job_goes_on_without_the_shape_of_all_images(
     assert "Form aus allen Ansichten" in caplog.text
     missing = api.post(f"/api/jobs/{job}/build", json={"shape": jobs.COMBINED})
     assert missing.status_code == 422
-    assert "Alle Ansichten" in missing.json()["detail"] and "Bild 7" not in missing.json()["detail"]
+    detail = missing.json()["detail"]
+    assert "Alle Ansichten" in detail and "Bild 7" not in detail
+    assert "konnte nicht berechnet werden" in detail and "erneut versuchen" in detail
+    # what went wrong may have passed by then: asking again computes it again
+    monkeypatch.setattr(jobs.visual_hull, "shape", lambda *args: box((2, 1, 5)))
+    again = api.post(f"/api/jobs/{job}/build", json={"shape": jobs.COMBINED})
+    assert again.status_code == 200 and api.store.result(job).shape == jobs.COMBINED
+
+
+def test_images_that_allow_no_combined_shape_are_said_so(
+        make, two_shapes, known_cameras, monkeypatch):
+    mesh, images = two_shapes
+    monkeypatch.setattr(jobs.visual_hull, "shape", lambda *args: None)
+    api = make(mesh=mesh)
+    job = several(api, images)
+    missing = api.post(f"/api/jobs/{job}/build", json={"shape": jobs.COMBINED})
+    assert missing.status_code == 422 and "gibt es für diese Bilder nicht" in missing.json()["detail"]
 
 
 def test_cancel_while_the_images_are_combined(make, two_shapes, known_cameras, monkeypatch):

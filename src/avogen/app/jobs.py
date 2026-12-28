@@ -66,6 +66,8 @@ _NO_COMBINED = (
     "Die Form „Alle Ansichten“ gibt es für diese Bilder nicht. Dafür müssen sie dasselbe Schiff "
     "gerade von der Seite, von oben oder unten und von vorn oder hinten zeigen und erkennbar "
     "zusammenpassen. Bitte die Form eines einzelnen Bildes wählen.")
+_COMBINE_FAILED = (
+    "Die Form „Alle Ansichten“ konnte nicht berechnet werden, bitte erneut versuchen.")
 _HULL_LIMITED = (
     f"Damit das Innenleben hineinpasst, hat die Hülle höchstens {HULL_WITH_INTERIOR} Blöcke. "
     "Farbfelder oder Details sind deshalb weggefallen.")
@@ -145,6 +147,7 @@ class Job:
     # of several images: compared once, and every camera of a pose searched once, by
     # (shape, laid flat, turned over)
     choice: "views.Choice | None" = None
+    combine_failed: bool = False  # with an error: the next request for that shape tries again
     cameras: dict[tuple, dict] = field(default_factory=dict)
     # and the colours of all images on such a pose, which any further turn keeps
     analyses: dict[tuple, object] = field(default_factory=dict)
@@ -453,6 +456,8 @@ class JobStore:
         """
         with self._lock:
             cache = self._cache
+        if options.shape == COMBINED and job.combine_failed:
+            job.choice = None
         choice = self._choose(job)  # it may add the shape made from all images
         shapes = tuple(
             n for n in range(1, COMBINED + 1)
@@ -462,7 +467,7 @@ class JobStore:
         images = sum(
             (job.folder / numbered("input.png", n)).is_file() for n in range(1, MAX_IMAGES + 1))
         if chosen == COMBINED and chosen not in shapes:
-            raise BuildError(_NO_COMBINED)
+            raise BuildError(_COMBINE_FAILED if job.combine_failed else _NO_COMBINED)
         if chosen not in shapes:
             raise BuildError(f"Für Bild {chosen} gibt es keine 3D-Form.")
         shape = (options.turn, options.align, options.lay, chosen)
@@ -578,6 +583,7 @@ class JobStore:
         """The file of the shape made from all images; empty if there is none. The job goes on
         without it whatever goes wrong here."""
         path = job.folder / numbered("mesh.glb", COMBINED)
+        job.combine_failed = False
         try:
             path.unlink(missing_ok=True)
             mesh = visual_hull.shape(masks, meshes, lambda: job.cancel)
@@ -590,6 +596,7 @@ class JobStore:
             raise
         except Exception:
             _log.exception("Form aus allen Ansichten von Auftrag %s", job.id)
+            job.combine_failed = True
             with contextlib.suppress(OSError):  # half a file is no shape
                 path.unlink(missing_ok=True)
             return {}

@@ -239,3 +239,32 @@ def test_the_camera_of_the_colours_turns_along_with_roll_and_pitch():
     found = orient.moved(analysis, matrix)
     for new, old in ((found.camera, camera), (found.camera.rivals[0], camera.rivals[0])):
         assert project(found.points, new, 5) == pytest.approx(project(points, old, 5))
+
+
+def wedge(nose_height, half_height, width, edge=0.0):
+    """Top and bottom slope towards the nose by the same angle: level as it is. With an edge,
+    the stern is a thin slab with a ridge, a flat dart."""
+    if edge:
+        points = [(0, 0, 10), (0, half_height, 0), (0, -half_height, 0)] + [
+            (x * width / 2, y * edge / 2, 0) for x in (-1, 1) for y in (-1, 1)]
+    else:
+        points = [(x * width / 2 * (1 if z == 0 else 0.5),
+                   y * (half_height if z == 0 else nose_height), z)
+                  for x in (-1, 1) for y in (-1, 1) for z in (0, 10)]
+    return trimesh.convex.convex_hull(np.array(points, float))
+
+
+WEDGES = [(0.3, 1.5, 5, 0), (0.1, 1, 4, 0), (0.5, 1, 4, 0), (0.2, 2, 5, 0), (0, 1, 6, 0.2)]
+
+
+@pytest.mark.parametrize("shape", WEDGES)
+def test_a_level_wedge_is_not_laid_on_one_of_its_faces(shape):
+    found = orient.align(wedge(*shape))
+    assert found.matrix[1] == pytest.approx((0, 1, 0, 0))
+
+
+@pytest.mark.parametrize("shape", WEDGES)
+def test_a_pitched_wedge_comes_back_level(shape):
+    mesh = wedge(*shape)
+    found = orient.align(tilted(mesh, 0, 15, 0))
+    assert left_over(found, 0, 15, 0) < 3

@@ -44,6 +44,10 @@ _TILT_BETTER = 0.03
 # shapes the tilted ones had 0.07 to 0.20 and 2 to 17 times more, level ones at most 1.6.
 # A rolled ship has a tilted image for sure and is turned anyway: then less is enough
 _FLAT_SPREAD, _FLAT_SHARE, _FLAT_GAIN, _ROLLED_GAIN = 4.0, 0.05, 1.8, 1.1
+# two peaks of nearly the same size, up to so many degrees apart, one made by surfaces facing
+# up and one by surfaces facing down, are a top and a bottom that slope towards each other:
+# then the middle between them is level, not one of the two
+_PARTNER, _PARTNERS_APART = 0.75, 45.0
 # and the ship must not get much higher by it; antennas make some higher when level
 _HIGHER = 1.2
 # 90 degrees about the up axis, (x, y, z) -> (z, y, -x): swaps length and width
@@ -236,9 +240,17 @@ class _Mirror:
         normals = normals[np.abs(normals[:, 0]) < 0.3]
         angles = np.degrees(np.arctan2(normals[:, 2], normals[:, 1]))
 
-        def level(pitch):
-            off = (angles + pitch + 45) % 90 - 45  # to up, down, front or back
+        def share(off):
             return float(np.exp(-(off / _FLAT_SPREAD) ** 2).sum() / len(self.normals))
+
+        def level(pitch):
+            return share((angles + pitch + 45) % 90 - 45)  # to up, down, front or back
+
+        def side(pitch):
+            """1 if mostly surfaces facing up make that peak, -1 if facing down, else 0."""
+            up = share((angles + pitch + 180) % 360 - 180)
+            down = share((angles + pitch) % 360 - 180)
+            return int(up > 3 * down) - int(down > 3 * up)
 
         vertices = self.vertices @ frame.T
 
@@ -247,11 +259,22 @@ class _Mirror:
             return float(np.ptp(
                 vertices[:, 1] * math.cos(angle) - vertices[:, 2] * math.sin(angle)))
 
-        best = max(np.arange(-_MAX_TILT, _MAX_TILT + 0.25, 0.5), key=level)
-        clear = (abs(best) >= _SMALL_TILT and level(best) >= _FLAT_SHARE
-                 and level(best) >= gain * level(0.0)
-                 and height(best) <= _HIGHER * height(0.0))
-        return float(best) if clear else 0.0
+        angles_tried = np.arange(-_MAX_TILT, _MAX_TILT + 0.25, 0.5)
+        levels = np.array([level(angle) for angle in angles_tried])
+        best = int(levels.argmax())
+        peaks = [
+            i for i in range(1, len(levels) - 1)
+            if levels[i - 1] < levels[i] >= levels[i + 1]
+            and levels[i] >= _PARTNER * levels[best]
+            and 0 < abs(angles_tried[i] - angles_tried[best]) <= _PARTNERS_APART
+            and side(angles_tried[i]) * side(angles_tried[best]) < 0]
+        target = angles_tried[best]
+        if peaks:
+            target = (target + angles_tried[max(peaks, key=levels.__getitem__)]) / 2
+        clear = (abs(target) >= _SMALL_TILT and levels[best] >= _FLAT_SHARE
+                 and levels[best] >= gain * level(0.0)
+                 and height(target) <= _HIGHER * height(0.0))
+        return float(target) if clear else 0.0
 
     def length(self, yaw: float) -> float:
         """Length along z relative to the width, after turning by yaw."""
