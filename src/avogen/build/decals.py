@@ -60,11 +60,13 @@ def place(
                 continue
             colour_of = _colours(views, colours, accents, exposed, low, axis, side)
             inner = ndimage.binary_erosion(exposed, np.ones((1, 3, 3), bool))
+            for colour in accents:
+                # few samples hit a small mark: give it a field of a visible size. Only into
+                # cells without another colour, or two fields would share them
+                grown = ndimage.binary_dilation(colour_of == colour, np.ones((1, 3, 3), bool))
+                colour_of[grown & (colour_of <= 0)] = colour
             for colour in range(1, colours):
                 like = colour_of == colour
-                if colour in accents:
-                    # few samples hit a small mark: give it a field of a visible size
-                    like = ndimage.binary_dilation(like, np.ones((1, 3, 3), bool))
                 wanted = like & inner & (owner != colour)
                 if not wanted.any():
                     continue

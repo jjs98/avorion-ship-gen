@@ -219,3 +219,45 @@ def test_fields_beside_wedges_and_bars_do_not_overlap():
 def test_a_grey_ship_gets_no_accent(monkeypatch):
     image = view(monkeypatch, 0)
     assert image.accents == () and len(image.palette) == 1
+
+
+def coloured(mesh, colours, accents, paint):
+    """As surface(), with a palette of its own."""
+    image = surface(mesh, paint)
+    return replace(image, palette=colours, accents=accents)
+
+
+@pytest.mark.parametrize("layers", ["vertical", "sideways", "lengthwise"])
+@pytest.mark.parametrize("symmetry", ["on", "off"])
+@pytest.mark.parametrize("neighbour", [DARK, (200, 180, 40)])
+def test_fields_of_two_colours_side_by_side_do_not_overlap(layers, symmetry, neighbour):
+    mesh = box((4, 1, 10))
+    accents = (1,) if neighbour == DARK else (1, 2)
+
+    def paint(p, n):
+        # red and the other colour share a border on the top, a side and the front
+        near = (np.abs(p[:, 2]) < 0.6) | (p[:, 2] > 4.9)
+        across = np.abs(p[:, 0])
+        return np.where(near & (across > 0.3) & (across < 0.8), 1,
+                        np.where(near & (across >= 0.8) & (across < 1.3), 2, 0))
+
+    image = coloured(mesh, [GREY, RED, neighbour], accents, paint)
+    ship = build(mesh, image, symmetry=symmetry, layers=layers).ship  # check_ship inside
+    assert len({b.color for b in fields(ship)}) == 2
+
+
+@pytest.mark.parametrize("count", [4, 5])
+def test_noisy_colours_never_make_blocks_overlap(count):
+    mesh = trimesh.util.concatenate([box((4, 1, 10)), box((2, 1, 3), (0, 1, -1))])
+    random = np.random.default_rng(count)
+    palette = [GREY, DARK, RED, (200, 180, 40), (40, 90, 200)][:count]
+
+    def paint(p, n):
+        # small random tiles, and single samples that are noise
+        tiles = random.integers(0, count, (64, 64, 64))
+        labels = tiles[tuple((np.floor(p * 2.5).astype(int) % 64).T)]
+        noise = random.random(len(p)) < 0.2
+        return np.where(noise, random.integers(0, count, len(p)), labels)
+
+    image = coloured(mesh, palette, tuple(range(2, count)), paint)
+    assert fields(build(mesh, image, symmetry="on").ship)

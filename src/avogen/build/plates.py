@@ -89,6 +89,8 @@ def build(mesh, image_rgba: Image.Image | None, options, analysis=None):
         shapes = [r for r in pool.map(lambda axis: model.fit(axis, compare, 0), axes) if r]
     top = max((r.score for r in shapes), default=0)
     best = next((r for r in shapes if r.score >= top - _AXIS_TIE), None)
+    for axis in [a for a in model._stacks if best is None or a != best.axis]:
+        del model._stacks[axis]  # large, and only the chosen axis is built on
     if best is not None:
         coloured = None
         uncoloured = False
