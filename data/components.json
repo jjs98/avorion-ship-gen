@@ -3656,5 +3656,147 @@
     "reason": "anything behind a face in exit direction gave no start position, but a plate beside the face led to one on a side face; one random sample per case"
    }
   ]
+ },
+ "round_3": {
+  "fighter_diameter_range": [
+   1,
+   2
+  ],
+  "fighter_volume": [
+   {
+    "diameter": 1,
+    "volume": 1
+   },
+   {
+    "diameter": 1,
+    "volume": 1
+   },
+   {
+    "diameter": 1.5,
+    "volume": 3.375
+   },
+   {
+    "diameter": 2,
+    "volume": 8
+   },
+   {
+    "diameter": 2,
+    "volume": 8
+   }
+  ],
+  "torpedo_size": {
+   "Orca": {
+    "Nuclear": 1,
+    "Neutron": 1,
+    "Fusion": 1,
+    "Tandem": 1.5,
+    "Kinetic": 1.5,
+    "Ion": 2,
+    "Plasma": 2,
+    "Sabot": 3,
+    "EMP": 3,
+    "Anti-Matter": 5
+   },
+   "Hammerhead": {
+    "Nuclear": 1.5,
+    "Neutron": 1.5,
+    "Fusion": 1.5,
+    "Tandem": 2.25,
+    "Kinetic": 2.25,
+    "Ion": 3,
+    "Plasma": 3,
+    "Sabot": 4.5,
+    "EMP": 4.5,
+    "Anti-Matter": 7.5
+   },
+   "Stingray": {
+    "Nuclear": 2.5,
+    "Neutron": 2.5,
+    "Fusion": 2.5,
+    "Tandem": 3.75,
+    "Kinetic": 3.75,
+    "Ion": 5,
+    "Plasma": 5,
+    "Sabot": 7.5,
+    "EMP": 7.5,
+    "Anti-Matter": 12.5
+   },
+   "Ocelot": {
+    "Nuclear": 1.5,
+    "Neutron": 1.5,
+    "Fusion": 1.5,
+    "Tandem": 2.25,
+    "Kinetic": 2.25,
+    "Ion": 3,
+    "Plasma": 3,
+    "Sabot": 4.5,
+    "EMP": 4.5,
+    "Anti-Matter": 7.5
+   },
+   "Lynx": {
+    "Nuclear": 2.5,
+    "Neutron": 2.5,
+    "Fusion": 2.5,
+    "Tandem": 3.75,
+    "Kinetic": 3.75,
+    "Ion": 5,
+    "Plasma": 5,
+    "Sabot": 7.5,
+    "EMP": 7.5,
+    "Anti-Matter": 12.5
+   },
+   "Panther": {
+    "Nuclear": 3.5,
+    "Neutron": 3.5,
+    "Fusion": 3.5,
+    "Tandem": 5.25,
+    "Kinetic": 5.25,
+    "Ion": 7,
+    "Plasma": 7,
+    "Sabot": 10.5,
+    "EMP": 10.5,
+    "Anti-Matter": 17.5
+   },
+   "Osprey": {
+    "Nuclear": 2.5,
+    "Neutron": 2.5,
+    "Fusion": 2.5,
+    "Tandem": 3.75,
+    "Kinetic": 3.75,
+    "Ion": 5,
+    "Plasma": 5,
+    "Sabot": 7.5,
+    "EMP": 7.5,
+    "Anti-Matter": 12.5
+   },
+   "Eagle": {
+    "Nuclear": 3.5,
+    "Neutron": 3.5,
+    "Fusion": 3.5,
+    "Tandem": 5.25,
+    "Kinetic": 5.25,
+    "Ion": 7,
+    "Plasma": 7,
+    "Sabot": 10.5,
+    "EMP": 10.5,
+    "Anti-Matter": 17.5
+   },
+   "Hawk": {
+    "Nuclear": 5,
+    "Neutron": 5,
+    "Fusion": 5,
+    "Tandem": 7.5,
+    "Kinetic": 7.5,
+    "Ion": 10,
+    "Plasma": 10,
+    "Sabot": 15,
+    "EMP": 15,
+    "Anti-Matter": 25
+   }
+  },
+  "confirmed": {
+   "hangar": true,
+   "torpedo_storage": true
+  }
  }
 }

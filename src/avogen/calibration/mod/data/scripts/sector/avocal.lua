@@ -34,7 +34,7 @@ local function create()
             ship.invincible = true
             -- without a crew the ship only reaches a fraction of its speed
             ship.crew = ship.idealCrew
-            list[#list + 1] = {id = entry.id, entity = ship, details = entry.details, drained = entry.drained, inspect = entry.inspect}
+            list[#list + 1] = {id = entry.id, entity = ship, details = entry.details, drained = entry.drained, inspect = entry.inspect, stores = entry.stores}
         end)
     end
     for _, entry in ipairs(input.ships or {}) do add(ships, entry) end
@@ -313,6 +313,45 @@ local function readFlown()
     end
 end
 
+-- A ship marked "stores": what fighters and torpedoes take of its hangar and torpedo storage
+local function stores(ship)
+    local TorpedoGenerator = include("torpedogenerator")
+    local utility = include("torpedoutility")
+    local e = ship.entity
+
+    local fighter = FighterTemplate()
+    local low, high = fighter.minFighterDiameter, fighter.maxFighterDiameter
+    local fighters = {}
+    for i, diameter in ipairs({low, 1, 1.5, 2, high}) do
+        fighter.diameter = diameter
+        fighters[i] = {diameter, fighter.volume}
+    end
+
+    local hangar = Hangar(e.id)
+    fighter.diameter = 1.5
+    local squad = hangar:addSquad("AvoCal")
+    local used = {space = hangar.space, free_before = hangar.freeSpace, volume = fighter.volume}
+    hangar:addFighter(squad, fighter)
+    used.free_after = hangar.freeSpace
+
+    local generator = TorpedoGenerator(1)
+    local torpedoes, last = {}, nil
+    for _, body in ipairs(utility.Bodies) do
+        for _, warhead in ipairs(utility.Warheads) do
+            last = generator:generate(0, 0, 0, Rarity(RarityType.Common), warhead.type, body.type)
+            torpedoes[#torpedoes + 1] = {body.name, warhead.name, last.size}
+        end
+    end
+
+    local launcher = TorpedoLauncher(e.id)
+    local storage = {free_before = launcher.freeStorage, size = last.size}
+    launcher:addTorpedo(last)
+    storage.free_after = launcher.freeStorage
+
+    records.emit("stores", {diameter_range = {low, high}, fighters = fighters, torpedoes = torpedoes,
+                            hangar = used, storage = storage})
+end
+
 function AvoCalSector.getUpdateInterval()
     return 0
 end
@@ -330,6 +369,9 @@ function AvoCalSector.update()
                 if ship.inspect and valid(ship.entity) then ship.start = ship.entity.translationf end
             end
             inspect()
+            for _, ship in ipairs(ships) do
+                if ship.stores then records.try(ship.id, stores, ship) end
+            end
             finished = not waiting
         elseif updates > read then
             boost()

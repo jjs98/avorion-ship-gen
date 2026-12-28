@@ -95,3 +95,12 @@ Ogonit (5) kann also weder Schild, Integritätsfeld, Hyperraumkern, Computerkern
 ## Unbekannt
 
 Siehe `unknown` und `round_2.unknown` in `data/components.json`: Transporter-Reichweite (braucht das Subsystem), aktive Torpedorohre, Turmplätze (kommen aus Systemen), Darstellung verdeckter Triebwerke im Client, Energie beim Boosten, Spielerschiffe, Slot-Grenze je Material, Dauer von Ausbildung und Klonen.
+
+## Jäger und Torpedos (`round_3`)
+
+- Jäger belegt Durchmesser³ Hangarraum; Durchmesser 1 bis 2, also 1 bis 8 (1,5: 3,375). Am Hangar bestätigt.
+- Torpedo belegt Rumpfgröße × Sprengkopfgröße; eine Probe am Lager bestätigt (25).
+- Rümpfe: Orca 1; Hammerhead, Ocelot 1,5; Stingray, Lynx, Osprey 2,5; Panther, Eagle 3,5; Hawk 5.
+- Sprengköpfe: Nuclear, Neutron, Fusion 1; Tandem, Kinetic 1,5; Ion, Plasma 2; Sabot, EMP 3; Anti-Matter 5.
+
+Neu messen: `mise exec -- uv run python -m avogen.calibration.stores`.
