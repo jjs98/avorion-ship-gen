@@ -79,6 +79,13 @@ _FILLERS = (
     "Engine", "Thruster", "Gyro", "Generator", "EnergyContainer", "Quarters", "InertiaDampener",
     "CargoBay", "ShieldGenerator", "ComputerCore", "HyperspaceCore", "TorpedoStorage",
 )
+# engines aim this much above their share: a few large ones replace the many small ones in the
+# gaps, which gave that much more than the share
+_ENGINES = 1.15
+# thinnest filler engine, as multiple of the thinnest layer: no slivers
+_FILLER_ENGINE = 4.0
+# how far the engines at the stern may reach forward, as a share of the ship's length
+_REACH = 0.35
 _GYRO_AXES = ((1, 3), (3, 5), (5, 1))
 
 
@@ -500,6 +507,10 @@ class _Packing(Surface):
             if min(size) < thin or volume < least:
                 continue
             eligible = [n for n in names if min(size) >= _LEAST_EDGE.get(n, 0)]
+            # engines only while thrust is missing, and no small ones
+            if min(size) < _FILLER_ENGINE * self.hull.skin or have.get("Engine", 0) >= targets.get(
+                    "Engine", 0):
+                eligible = [n for n in eligible if n != "Engine"]
             if not eligible:
                 continue
             name = min(eligible, key=lambda n: (have[n] / targets[n], -targets[n]))
@@ -583,6 +594,7 @@ def _pack(hull: _Hull, options: InteriorOptions, shares: dict, floors: dict, fou
     # amounts are relative: more of everything than fits would leave crumbs for the last ones
     scale = min(1.0, _FILL * interior / max(sum(targets.values()), 1e-9))
     targets = {n: max(v * scale, first.get(n, 0)) for n, v in targets.items()}
+    targets["Engine"] *= _ENGINES
     if modest:
         # a block may get larger than wanted
         targets |= {n: min(v, _KEEP / 1.3 * sizes[n]) for n, v in targets.items() if n not in first}
@@ -605,12 +617,13 @@ def _pack(hull: _Hull, options: InteriorOptions, shares: dict, floors: dict, fou
         packing.bay("TorpedoLauncher", min(0.3 * targets["Torpedoes"], 0.1 * interior), 2, 1,
                     0.15 * length, edge, look=5, up=3)
 
-    placed = packing.engines(targets["Engine"], 0.12 * length, level.engines)
+    placed = packing.engines(targets["Engine"], _REACH * length, level.engines)
     if "TurretBase" in targets:
         packing.turrets(max(0.04 * length, 2 * hull.skin), max(1, round(2 * amount("TurretBase"))))
     count = lambda n: 1 if level.single else n
-    if placed < 0.9 * first["Engine"]:
-        packing.place("Engine", first["Engine"] - placed, "rear", count(2))
+    # thrust that the stern has no room for: a few large engines inside, no slivers
+    if placed < 0.97 * targets["Engine"]:
+        packing.place("Engine", targets["Engine"] - placed, "rear", count(2), crumb=0.1)
 
     order = [("Generator", first["Generator"], "centre", 2),
              ("Quarters", first["Quarters"], "front", 2)]
@@ -635,7 +648,7 @@ def _pack(hull: _Hull, options: InteriorOptions, shares: dict, floors: dict, fou
         packing.place(name, target, where, count(pieces), **(kind[0] if kind else {}))
     # then the mandatory parts up to their full share
     for name, where, pieces in (
-            ("Engine", "rear", 2), ("Generator", "centre", 2), ("Quarters", "front", 2),
+            ("Generator", "centre", 2), ("Quarters", "front", 2),
             ("Thruster", "out", 4), ("EnergyContainer", "centre", 2)):
         missing = targets[name] - packing.volume(name)
         if missing > 0.3 * targets[name] and not level.single:
@@ -899,8 +912,8 @@ def _stern(hull: _Hull, packing: _Packing) -> float:
         if cube.name == "Engine":
             engines[_slices(cube.box)] = True
     occupied = hull.occupied.any(2)
-    first = hull.occupied.argmax(2)
-    seen = np.take_along_axis(engines, first[..., None], 2)[..., 0] & occupied
+    # an engine may stick out a little behind the hull
+    seen = occupied & engines.any(2) & (engines.argmax(2) <= hull.occupied.argmax(2))
     area = np.outer(hull.grid.widths[0], hull.grid.widths[1])
     total = area[occupied].sum()
     return float(area[seen].sum() / total) if total else 0.0

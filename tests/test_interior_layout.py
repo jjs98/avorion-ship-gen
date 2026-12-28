@@ -200,6 +200,45 @@ def test_engines_fill_a_quarter_of_the_stern(ship_class):
     assert result.stern == pytest.approx(shown / 80, abs=0.01)
 
 
+def nacelles():
+    """A body between two nacelles. Each stern has small steps and a second colour, the body's
+    in the middle of its face, a nacelle's around a deep mouth."""
+    specs = [box((-2, -2, -8), (2, 2, 10)), box((-1, -1, -8.25), (1, 1, -8), BLUE)]
+    for side in (-1, 1):
+        def beam(x0, x1, y0, y1, z0, z1, color=GREY):
+            low, high = sorted((side * x0, side * x1))
+            return box((low, y0, z0), (high, y1, z1), color)
+
+        specs += [
+            beam(2, 5, -0.5, 0.5, -6, -2), beam(5, 9, -2, 2, -9, 8),
+            # the rim around the mouth of the nacelle
+            beam(5, 6, -2, 2, -10, -9, RED), beam(8, 9, -2, 2, -10, -9),
+            beam(6, 8, -2, -1, -10, -9, RED), beam(6, 8, 1, 2, -10, -9),
+        ]
+    return ship_of(*specs)
+
+
+def test_each_housing_at_the_stern_gets_one_large_engine():
+    result = build_interior(nacelles(), InteriorOptions())
+    assert check_ship(result.ship) == []
+    engines = [b for b in result.ship.blocks if b.type == 3]
+    assert len(engines) <= 6
+    # most of the back of each nacelle (4 x 4) and of the body (4 x 4), seen from behind
+    for x, back in ((-7, -10), (0, -8.25), (7, -10)):
+        face = [b for b in engines if b.lower[0] < x < b.upper[0]
+                and b.lower[2] == pytest.approx(back, abs=0.01)]
+        assert len(face) == 1, x
+        width, height, deep = face[0].size
+        # the mouth of a nacelle is 2 x 2
+        assert width * height >= (8 if x == 0 else 3) and deep >= 1
+    # nothing sticks out of the outline, and both sides are the same
+    assert min(b.lower[2] for b in result.ship.blocks) == -10
+    sides = [sorted(tuple(round(v, 3) + 0 for v in (
+        sign * (b.lower[0] + b.upper[0]) / 2, *b.size, b.lower[2])) for b in engines)
+        for sign in (1, -1)]
+    assert sides[0] == sides[1]
+
+
 def test_turret_bases_sit_flush_on_top_and_below_in_pairs():
     result = build_interior(BLOCK, InteriorOptions(extras=frozenset({"TurretBase"})))
     bases = [b for b in result.ship.blocks if b.type == 20]
