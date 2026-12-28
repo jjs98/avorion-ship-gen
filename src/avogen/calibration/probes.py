@@ -177,7 +177,10 @@ def _probe(types=(), plans=(), ships=(), scans=(), rays=(), **run_options) -> li
 
     def entries(items):
         # Lua long brackets, so that neither XML nor ids need escaping
-        return ",".join(f"{{id=[==[{i['id']}]==],xml=[==[{i['xml']}]==]}}" for i in items)
+        return ",".join(
+            f"{{id=[==[{i['id']}]==],xml=[==[{i['xml']}]==]{',details=true' if i.get('details') else ''}}}"
+            for i in items
+        )
 
     names = ",".join(f"[==[{name}]==]" for name in types)
     lines = ",".join("{%s}" % ",".join(map(repr, (*origin, *direction))) for origin, direction in rays)

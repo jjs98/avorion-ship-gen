@@ -39,7 +39,18 @@ local function probePlan(entry)
             stats[name] = {value.x, value.y, value.z}
         end
     end
-    records.emit("plan", {id = entry.id, stats = stats, money = plan:getMoneyValue(), resources = {plan:getResourceValue()}})
+    local fields = {id = entry.id, stats = stats, money = plan:getMoneyValue(), resources = {plan:getResourceValue()}}
+    if entry.details then
+        fields.drain = statistics:getTotalEnergyDrain()
+        -- forceMaterial turns a block that does not exist in a material into another type
+        fields.allowed = {}
+        for material = 0, 6 do
+            local forced = LoadPlanFromString(entry.xml)
+            forced:forceMaterial(Material(material))
+            fields.allowed[material + 1] = forced:getBlockType(forced.rootIndex)
+        end
+    end
+    records.emit("plan", fields)
 end
 
 local function finish()

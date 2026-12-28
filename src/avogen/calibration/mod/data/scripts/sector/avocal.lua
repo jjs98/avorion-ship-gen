@@ -34,7 +34,7 @@ local function create()
             ship.invincible = true
             -- without a crew the ship only reaches a fraction of its speed
             ship.crew = ship.idealCrew
-            list[#list + 1] = {id = entry.id, entity = ship}
+            list[#list + 1] = {id = entry.id, entity = ship, details = entry.details}
         end)
     end
     for _, entry in ipairs(input.ships or {}) do add(ships, entry) end
@@ -73,6 +73,53 @@ local readers = {
     roll = function(id) return Thrusters(id).currentRoll end,
 }
 
+-- the values the game shows in the ship overview, in the units of the game's UI
+local craftNames = {
+    "MaxVelocity", "MainThrust", "BrakeThrust", "YawSpeed", "PitchSpeed", "RollSpeed", "Mass",
+    "SubsystemSockets", "ProcessingPower", "CargoHold", "CrewCapacities", "RequiredEnergy",
+    "ProducedEnergy", "StorableEnergy", "HangarSpace", "TorpedoSpace", "ProductionCapacity",
+    "CloningCapacity", "AcademyCapacity", "HyperspaceRange", "HyperspaceCooldown",
+    "HyperspaceEnergy", "EngineersRequired", "RepairersRequired", "Shield",
+}
+
+local function crewByProfession(crew)
+    local result = {}
+    for name, profession in pairs({engineers = CrewProfessionType.Engine, mechanics = CrewProfessionType.Repair,
+                                   gunners = CrewProfessionType.Gunner, miners = CrewProfessionType.Miner}) do
+        result[name] = crew:getMembersByProfession(profession)
+    end
+    result.size = crew.size
+    return result
+end
+
+local detailReaders = {
+    crew_min = function(e) return crewByProfession(e.minCrew) end,
+    crew_ideal = function(e) return crewByProfession(e.idealCrew) end,
+    quarters = function(e) return e.maxCrewSize end,
+    crew = function(e) return crewByProfession(e.crew) end,
+    craft = function(e)
+        local overview = CraftStatsOverview(e)
+        overview:update(e)
+        local result = {}
+        for _, name in ipairs(craftNames) do
+            result[name] = overview:getValue(CraftStatsOverviewStat[name])
+        end
+        return result
+    end,
+    protected = function(e) return {StructuralIntegrity(e.id):getProtectedBlocks()} end,
+    shafts = function(e)
+        local launcher = TorpedoLauncher(e.id)
+        local result = {}
+        for i, shaft in ipairs({launcher:getShafts()}) do result[i] = launcher:getMaxTorpedoes(shaft) end
+        return result
+    end,
+    hangar_start = function(e)
+        local position = Hangar(e.id):getRandomStartPosition().translation
+        local centre = e.translationf
+        return {position.x - centre.x, position.y - centre.y, position.z - centre.z}
+    end,
+}
+
 local function measure()
     for _, ship in ipairs(ships) do
         records.try(ship.id, function()
@@ -81,6 +128,12 @@ local function measure()
             for name, read in pairs(readers) do
                 local readable, value = pcall(read, ship.entity.id)
                 if readable then fields[name] = value end
+            end
+            if ship.details then
+                for name, read in pairs(detailReaders) do
+                    local readable, value = pcall(read, ship.entity)
+                    if readable then fields[name] = value end
+                end
             end
             records.emit("ship", fields)
         end)
