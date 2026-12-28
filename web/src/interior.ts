@@ -52,8 +52,9 @@ export function valueRows(v: InteriorValues): [string, string][] {
   return [
     ["Tempo", `${whole.format(v.max_velocity)} m/s${rough}`],
     ["Beschleunigung", `${whole.format(v.acceleration)} m/s²${rough}`],
-    ["Drehen (Gieren / Nicken / Rollen)",
-      `${[v.yaw, v.pitch, v.roll].map((r) => fine.format(r)).join(" / ")} rad/s${rough}`],
+    ["Gieren", `${fine.format(v.yaw)} rad/s${rough}`],
+    ["Nicken", `${fine.format(v.pitch)} rad/s${rough}`],
+    ["Rollen", `${fine.format(v.roll)} rad/s${rough}`],
     ["Slots", whole.format(v.sockets)],
     ["Strom erzeugt", power(v.energy_yield)],
     ["Strom verbraucht", power(v.energy_use)],
@@ -65,6 +66,7 @@ export function valueRows(v: InteriorValues): [string, string][] {
     ...(v.academy_places ? [["Akademieplätze", whole.format(v.academy_places)] as [string, string]] : []),
     ...(v.cloning_places ? [["Klonplätze", whole.format(v.cloning_places)] as [string, string]] : []),
     ["Masse", whole.format(v.mass)],
-    ["Kosten", `${whole.format(v.money)} Credits, ${whole.format(v.resources)} Material`],
+    ["Kosten (Credits)", whole.format(v.money)],
+    ["Kosten (Material)", whole.format(v.resources)],
   ];
 }

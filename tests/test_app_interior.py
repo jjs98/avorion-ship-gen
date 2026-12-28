@@ -1,5 +1,7 @@
 """The interior in the job system, the API and the command line."""
 
+from dataclasses import replace
+
 import pytest
 
 from avogen.app import jobs
@@ -150,6 +152,19 @@ def test_a_new_page_asks_for_the_interior_with_the_upload(make):
     other = upload(api).json()["id"]
     assert finish(api, other)["state"] == "done"
     assert api.get(f"/api/jobs/{other}/ship").json()["values"] is None
+
+
+def test_estimates_are_in_plain_words(make):
+    api = make()
+    job = done_job(api)
+    build(api, job, interior={})
+    result = api.store.result(job)
+    result.values = replace(result.values, estimated=(
+        "Blocktypen 150, 151 wie Hülle gerechnet", "Blocktypen 9 wie Hülle gerechnet",
+        "InertiaDampener: nicht baubar, Ersatzwerte"))
+    assert api.get(f"/api/jobs/{job}/ship").json()["values"]["estimated"] == [
+        "Leuchtblöcke sind wie Hülle gerechnet.", "Einige Blöcke sind wie Hülle gerechnet.",
+        "Trägheitsdämpfer: nicht baubar, Ersatzwerte"]
 
 
 def test_the_choices_come_from_the_options_and_the_measurements(make):

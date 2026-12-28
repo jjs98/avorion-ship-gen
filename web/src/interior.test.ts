@@ -74,12 +74,14 @@ describe("values", () => {
   it("writes them with units in German", () => {
     const found = rows();
     expect(found.get("Tempo")).toBe("362 m/s");
-    expect(found.get("Drehen (Gieren / Nicken / Rollen)")).toBe("0,35 / 0,45 / 0,67 rad/s");
+    expect(["Gieren", "Nicken", "Rollen"].map((name) => found.get(name)))
+      .toEqual(["0,35 rad/s", "0,45 rad/s", "0,67 rad/s"]);
     expect(found.get("Slots")).toBe("4");
     expect(found.get("Strom erzeugt")).toBe("1,93 GW");
     expect(found.get("Strom verbraucht")).toBe("460 MW");
     expect(found.get("Crew nötig / Plätze")).toBe("3 / 9");
-    expect(found.get("Kosten")).toBe("27.992 Credits, 13.419 Material");
+    expect(found.get("Kosten (Credits)")).toBe("27.992");
+    expect(found.get("Kosten (Material)")).toBe("13.419");
   });
 
   it("shows places of academy and clones only if there are any", () => {

@@ -1,6 +1,7 @@
 """The interior as the app sees it: settings, the choices for the page, the values to show."""
 
 import math
+import re
 from dataclasses import asdict
 from typing import Literal
 
@@ -106,5 +107,9 @@ def values_json(values: Values, placed: dict) -> dict:
 
 
 def _german(text: str) -> str:
+    if text.startswith("Blocktypen "):
+        numbers = [int(n) for n in re.findall(r"\d+", text)]
+        kind = "Leuchtblöcke" if all(150 <= n <= 157 for n in numbers) else "Einige Blöcke"
+        return f"{kind} sind wie Hülle gerechnet."
     name, found, rest = text.partition(" ")
     return f"{LABELS[name[:-1]]}: {rest}" if found and name[:-1] in LABELS else text

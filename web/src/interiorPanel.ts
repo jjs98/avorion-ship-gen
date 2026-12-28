@@ -118,7 +118,7 @@ export class InteriorPanel {
     this.shown = ship;
     element("values").replaceChildren(...(ship?.values ? valueRows(ship.values) : []).flatMap(
       ([term, value]) => [make("dt", { textContent: term }), make("dd", { textContent: value })]));
-    const estimates = (ship?.values?.estimated ?? []).map((text) => `Geschätzt: ${text}`);
+    const estimates = (ship?.values?.estimated ?? []).map((text) => `Geschätzt – ${text}`);
     element("interior-notes").replaceChildren(
       ...[...notes, ...estimates].map((note) => make("li", { textContent: note })));
   }

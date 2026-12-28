@@ -58,8 +58,8 @@ _AI_BUSY = (
 TOO_LARGE_TOGETHER = f"Die Bilder sind zusammen größer als {MAX_TOTAL // 1024 // 1024} MB."
 _STANDING_NOTE = "Falls das Schiff steht statt zu liegen: Lage auf „Hingelegt“ stellen."
 _HULL_LIMITED = (
-    f"Damit das Innenleben hineinpasst, hat die Hülle höchstens {HULL_WITH_INTERIOR} Blöcke. "
-    "Farbfelder oder Details können deshalb fehlen.")
+    f"Mit Innenleben hat die Hülle höchstens {HULL_WITH_INTERIOR} Blöcke. "
+    "Reicht das nicht, fallen zuerst die unwichtigsten Farbfelder weg.")
 _log = logging.getLogger(__name__)
 
 
