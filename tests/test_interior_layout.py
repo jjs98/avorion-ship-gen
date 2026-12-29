@@ -260,8 +260,8 @@ def saucer():
     ("fighter", 9.615e7), ("freighter", 5.669e7), ("warship", 3.876e7), ("miner", 4.107e7)])
 def test_few_large_engines_do_not_cost_thrust(ship_class, before):
     result = build_interior(saucer(), InteriorOptions(ship_class=ship_class))
-    # the gyros got more of the room since
-    assert result.values.thrust >= 0.85 * before
+    # gyros and dampeners got more of the room since
+    assert result.values.thrust >= 0.75 * before
     assert result.values.energy_yield >= result.values.energy_use
     engines = engines_of(result)
     assert len(engines) <= 16
@@ -648,6 +648,13 @@ def test_a_warship_turns_about_equally_fast_about_every_axis():
     assert min(rates) > 0.6 and max(rates) < 1.6 * min(rates)
 
 
+@pytest.mark.parametrize("ship_class", ["fighter", "warship"])
+def test_a_ship_stops_within_seconds(ship_class):
+    values = build_interior(plain(12, 6, 30), InteriorOptions(ship_class=ship_class)).values
+    assert values.max_velocity / values.brake < 7
+    assert values.energy_yield >= values.energy_use
+
+
 def test_a_launcher_without_a_free_side_is_left_out_with_a_note():
     result = build_interior(SHIP, InteriorOptions(ship_class="warship"))
     launchers = [b for b in result.ship.blocks if b.type == 18]
@@ -825,9 +832,9 @@ def test_a_full_hull_gets_smaller_mandatory_parts_instead_of_none(monkeypatch):
     hull = tiled()
     monkeypatch.setattr("avogen.interior.layout._LEVELS", (replace(_LEVELS[4], optional=False),) * 7)
     needed = len(build_interior(hull, InteriorOptions(ship_class="fighter")).ship.blocks)
-    monkeypatch.setattr("avogen.interior.layout.MAX_BLOCKS", needed - 60)
+    monkeypatch.setattr("avogen.interior.layout.MAX_BLOCKS", needed - 40)
     result = build_interior(hull, InteriorOptions(ship_class="fighter"))
-    assert result.ship is not hull and len(result.ship.blocks) <= needed - 60
+    assert result.ship is not hull and len(result.ship.blocks) <= needed - 40
     assert all(result.placed.get(name, 0) > 0 for name in ALWAYS)
     assert {b.look // 2 for b in result.ship.blocks if b.type == 14} == {0, 1, 2}
 

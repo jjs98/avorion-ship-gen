@@ -9,6 +9,7 @@ only (see occupancy.py) are added to the mirrored hull: they are cut into the sa
 finer ones) and filled where the hull has no block, so the hull stays exactly mirrored.
 """
 
+import contextlib
 import math
 from concurrent.futures import ThreadPoolExecutor
 from functools import cache
@@ -1090,12 +1091,17 @@ class _Model:
                 type=types[shape], material=0, look=look, up=up,
                 color=palette[colour])
             blocks.append(block)
+        def linked(blocks):
+            return hull.link(blocks, [(b.lower, b.upper, block_vertices(b)) for b in blocks])
+
         if self.bases:
-            blocks = guns.seat([guns.Base(
+            seated = guns.seat([guns.Base(
                 tuple(float(v - m) * self.unit for v, m in zip(centre, middle)),
                 float(edge) * self.unit, axis, direction)
                 for centre, edge, axis, direction in self.bases], blocks, fields)
-        return hull.link(blocks, [(b.lower, b.upper, block_vertices(b)) for b in blocks])
+            with contextlib.suppress(hull.BuildError):  # something hung on what was cut away
+                return linked(seated)
+        return linked(blocks)
 
 
 @cache

@@ -42,14 +42,41 @@ def test_a_gun_on_top_gives_way_to_a_base():
     result, (base,) = ship(mesh, [(0.5, (0, 3, 0.4), (0, 1, 0), 1.5)])
     assert base.lower[0] == pytest.approx(-base.upper[0])
     others = [b for b in result.ship.blocks if b is not base]
-    assert max(b.upper[1] for b in others) == pytest.approx(base.lower[1])
+    # let into the hull: flush with what is around it, and nothing in the same place
+    assert max(b.upper[1] for b in others) == pytest.approx(base.upper[1])
+    for b in others:
+        assert any(b.lower[a] >= base.upper[a] - 1e-6 or b.upper[a] <= base.lower[a] + 1e-6
+                   for a in range(3))
     assert any("1 Geschütz erkannt" in note for note in result.notes)
+
+
+def test_a_box_keeps_everything_around_the_base():
+    block = ship(mesh_of(BODY), [])[0].ship.blocks[0]
+    block = bases.replace(block, lower=(-6, -2, -15), upper=(6, 2, 15))
+    rest = bases._without(block, (-1, 1, -1), (1, 2, 1))
+    assert sum(np.prod(b.size) for b in rest) == pytest.approx(12 * 4 * 30 - 4)
+    assert not any(bases._meet(b, (-1, 1, -1), (1, 2, 1)) for b in rest)
+    assert bases._without(block, (7, 0, 0), (8, 1, 1)) == [block]
+
+
+def test_ramps_on_the_seat_make_way_and_no_slivers_are_left():
+    def block(lower, upper, kind=1):
+        return bases.Block(id=0, parent=-1, lower=lower, upper=upper, type=kind, material=0,
+                           look=1, up=3, color="ff808080")
+
+    hull = [block((-5, -2, -5), (5, 2, 1.01)), block((-5, -2, 1.01), (5, 2, 5)),
+            block((-2, 2, -1), (0, 2.5, 1), 100)]
+    result = bases.seat([bases.Base((0, 2, 0), 2, 1, 1)], hull, 0)
+    base = result[-1]
+    assert base.type == bases.TURRET_BASE and base.upper[1] == 2 and base.upper[2] == 1.01
+    assert not any(b.type == 100 for b in result)
+    assert min(min(b.size) for b in result) > 0.1
 
 
 def test_a_gun_below_faces_down():
     mesh = mesh_of(BODY, ((-0.4, -3.4, -0.4), (0.4, -1.9, 0.4)))
     result, (base,) = ship(mesh, [(0.5, (0, -3, 0), (0, -1, 0), 1.5)])
-    assert base.lower[1] == min(b.lower[1] for b in result.ship.blocks)
+    assert base.lower[1] == pytest.approx(min(b.lower[1] for b in result.ship.blocks))
 
 
 @pytest.mark.parametrize("found, count", [

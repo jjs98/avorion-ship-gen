@@ -1,7 +1,7 @@
 """Turret bases in place of the guns that the pictures show.
 
 A gun cannot be built from hull blocks so that it looks like one, and it would be in the way
-of a real turret: its shape is taken off the raster, and a turret base sits on the hull there.
+of a real turret: its shape is taken off the raster, and a turret base is let into the hull there.
 """
 
 from dataclasses import dataclass, replace
@@ -17,13 +17,15 @@ _BOXES = (1, 150)  # hull and glowing blocks
 # the gun must also be seen on both sides (a dish or a cockpit is not)
 _SURE, _SURE_PAIR = 0.4, 0.5
 _MOST = 12
-# edge of a base as a share of the length of the ship, and its height as a share of the edge
-_SMALLEST, _LARGEST, _HEIGHT = 0.035, 0.09, 0.3
+# edge of a base as a share of the length of the ship
+_SMALLEST, _LARGEST = 0.035, 0.07
 _CENTRAL = 0.6  # edges from the mirror plane that still are the middle
 _NEAR = 1.0  # finds closer than this many edges are one gun
 _FINE = 10  # steps of the raster per edge that are enough for the search
 _SEATED = 0.5  # share of the base that needs hull below
-_CONTACT = 0.3  # share of the base that touches the blocks as built
+_FLAT = 0.85, 0.3  # share of the base that is flush with the hull: wanted, needed
+_SNAP = 0.05  # a face of a block this close (in edges) is taken as the face of the base
+_DEPTHS = 0.3, 0.15  # how deep it is let in, as shares of the edge
 
 
 @dataclass
@@ -204,46 +206,94 @@ def _apart(one: tuple, other: tuple) -> bool:
 
 
 def seat(bases: list[Base], blocks: list[Block], loose: int) -> list[Block]:
-    """The blocks with the turret bases. The last `loose` blocks are thin colour fields, which
-    make way: a base has to sit on one flat face."""
-    firm = len(blocks) - loose
+    """The blocks with the turret bases let into the hull: flush with it, so that only the
+    turret stands out. The last `loose` blocks are thin colour fields around them."""
+    firm, fields = blocks[:len(blocks) - loose], blocks[len(blocks) - loose:]
     placed = []
     for base in bases:
-        for edge in (base.edge, 0.8 * base.edge, 0.6 * base.edge):
-            block = _on_hull(replace(base, edge=edge), blocks[:firm])
-            if block:
-                placed.append(block)
-                break
-    lower = np.array([b.lower for b in placed]).reshape(-1, 3)
-    upper = np.array([b.upper for b in placed]).reshape(-1, 3)
-    small = 1e-6 * max(b.edge for b in bases) if bases else 0
-    kept = [b for b in blocks[firm:] if not (
-        (np.minimum(upper, b.upper) - np.maximum(lower, b.lower)) > small).all(1).any()]
-    return blocks[:firm] + kept + placed
+        block = next(filter(None, (
+            _in_hull(replace(base, edge=size * base.edge), firm, depth, flat)
+            for flat in _FLAT for size in (1, 0.8, 0.6) for depth in _DEPTHS)), None)
+        if block is None:
+            continue
+        # nothing may lie on it: ramps go, boxes keep what is beside it
+        axis, lower, upper = base.axis, list(block.lower), list(block.upper)
+        if base.direction > 0:
+            upper[axis] += base.edge
+        else:
+            lower[axis] -= base.edge
+        firm, fields = (
+            [rest for b in group if b.type in _BOXES or not _meet(b, lower, upper)
+             for rest in _without(b, lower, upper)] for group in (firm, fields))
+        placed.append(block)
+    return firm + fields + placed
 
 
-def _on_hull(base: Base, blocks: list[Block]) -> Block | None:
-    """The turret base on the plates as they were built; None if there is no room for it."""
+def _meet(block: Block, lower, upper) -> bool:
+    small = 1e-6 * max(block.size)
+    return all(min(a, b) - max(c, d) > small
+               for a, b, c, d in zip(block.upper, upper, block.lower, lower))
+
+
+def _without(block: Block, lower, upper) -> list[Block]:
+    """What is left of a box outside of this region."""
+    if not _meet(block, lower, upper):
+        return [block]
+    result = []
+    low, high = list(block.lower), list(block.upper)
+    small = 1e-6 * max(block.size)
+    # across the smallest side last, so that the parts stay large
+    for axis in sorted(range(3), key=lambda a: -block.size[a]):
+        if lower[axis] - low[axis] > small:
+            end = high.copy()
+            end[axis] = lower[axis]
+            result.append(replace(block, lower=tuple(low), upper=tuple(end)))
+            low[axis] = lower[axis]
+        if high[axis] - upper[axis] > small:
+            start = low.copy()
+            start[axis] = upper[axis]
+            result.append(replace(block, lower=tuple(start), upper=tuple(high)))
+            high[axis] = upper[axis]
+    return result
+
+
+def _in_hull(base: Base, blocks: list[Block], depth: float, least: float) -> Block | None:
+    """The turret base in the plates as they were built, `depth` edges deep; None if less than
+    the share `least` of it would be flush, or if it cuts a wedge."""
     axis, out = base.axis, base.direction
     others = [a for a in range(3) if a != axis]
     half = base.edge / 2
     low = np.array([b.lower for b in blocks])
     high = np.array([b.upper for b in blocks])
+    boxes = np.array([b.type in _BOXES for b in blocks])
     wide = (np.minimum(high, np.add(base.centre, half))
             - np.maximum(low, np.subtract(base.centre, half)))
     over = (wide[:, others] > 1e-6 * base.edge).all(1)
     if not over.any():
         return None
     ends = out * (high if out > 0 else low)[:, axis]
-    level = ends[over].max()
-    if abs(level - out * base.centre[axis]) > base.edge:
+    small = 1e-6 * base.edge
+    for level in sorted(set(ends[over & boxes].tolist()), reverse=True):
+        if abs(level - out * base.centre[axis]) > base.edge / 2:
+            continue
+        flat = over & (np.abs(ends - level) < small) & boxes
+        if wide[flat][:, others].prod(1).sum() >= least * base.edge**2:
+            break
+    else:
         return None
-    flat = over & (ends > level - 1e-6) & np.array([b.type in _BOXES for b in blocks])
-    if wide[flat][:, others].prod(1).sum() < _CONTACT * base.edge**2:
+    starts = out * (low if out > 0 else high)[:, axis]
+    if (over & ~boxes & (ends > level - depth * base.edge + small) & (starts < level - small)).any():
         return None
     lower, upper = np.subtract(base.centre, half), np.add(base.centre, half)
-    ends = sorted((out * level, out * (level + _HEIGHT * base.edge)))
-    lower[axis], upper[axis] = ends
+    lower[axis], upper[axis] = sorted((out * level, out * (level - depth * base.edge)))
+    # to the faces of the blocks close by, without the ramps that go: no slivers are left
+    stays = over & (boxes | (starts < level - small))
+    for side in (lower, upper):
+        for a in range(3):
+            faces = np.concatenate([low[stays, a], high[stays, a]])
+            nearest = faces[np.abs(faces - side[a]).argmin()]
+            if abs(nearest - side[a]) < _SNAP * base.edge:
+                side[a] = nearest
     below = max(np.flatnonzero(flat), key=lambda k: wide[k][others].prod())
     return Block(
         id=0, parent=-1, lower=tuple(map(float, lower)), upper=tuple(map(float, upper)),
