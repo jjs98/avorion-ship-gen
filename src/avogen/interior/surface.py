@@ -6,6 +6,8 @@ A mixin of the packing in layout.py. The face that shows keeps its colour.
 import numpy as np
 from scipy import ndimage
 
+from avogen.interior.lights import Light
+
 # tried sizes of a bay face, as shares of the wanted edge
 _SHRINK = (1.0, 0.85, 0.7, 0.55)
 # how far an engine may stick out of a recess of the stern, as a share of the ship's length
@@ -26,6 +28,15 @@ _LIT = 0.04
 # all of that light is made of engines then: many small ones, down to this share of the largest,
 # with edges of at least this many times the skin
 _LIT_HOUSINGS, _LEAST_LIT, _LIT_EDGE = 24, 0.02, 1.5
+# thickness of the strip of light over these engines, as a share of the ship's length
+_STRIP = 0.008
+# engines of a nozzle: together at most so many times as wide as high, or the other way round;
+# its plate loses this share of the shorter side at each corner
+_ROUND, _CORNER = 1.8, 0.29
+# engines this close count as side by side, as a share of the ship's length
+_BESIDE = 0.015
+# and the share of a plate that has to be engine, else each engine gets its own light
+_PLATE = 0.3
 # a face longer than this many times its height counts as smaller: a bar is no housing
 _LONG = 3.0
 # least depth of an engine as a share of the shorter edge of its face
@@ -214,7 +225,130 @@ class Surface:
             middle = (low + high) / 2
             wanted = np.clip(middle, least, runs)
             low, high = (middle, high) if np.dot(faces, wanted) < target else (low, middle)
-        return sum(self._engine(stern, patch, deep) for patch, deep in zip(patches, wanted))
+        placed = sum(self._engine(stern, patch, deep) for patch, deep in zip(patches, wanted))
+        return placed - self._bar() if lit else placed
+
+    def _bar(self) -> float:
+        """Light over the engines of a glowing stern: those side by side get one strip of the
+        same height, whatever their sizes, and those of a round nozzle one plate. Returns the
+        volume it takes from the engines."""
+        lines, volumes, lost = self.grid.lines[2], self.hull.volumes, 0.0
+        engines = sorted((c for c in self.cubes if c.name == "Engine"), key=lambda c: c.box)
+        gap = _BESIDE * self.hull.length
+        # how far two of them are apart along an axis
+        apart = lambda a, b, axis: max(
+            self.grid.lines[axis][max(a.box[0][axis], b.box[0][axis])]
+            - self.grid.lines[axis][min(a.box[1][axis], b.box[1][axis])], 0)
+        beside = lambda a, b: max(apart(a, b, 0), apart(a, b, 1)) <= gap
+        for group in _groups(engines, beside):
+            low = min(c.box[0][1] for c in group)
+            high = max(c.box[1][1] for c in group)
+            least = min(c.box[0][2] for c in group)
+            size = lambda c, axis: self.grid.lines[axis][c.box[1][axis]] - (
+                self.grid.lines[axis][c.box[0][axis]])
+            covered = sum(size(c, 0) * size(c, 1) for c in group) / (
+                (self.grid.lines[0][max(c.box[1][0] for c in group)]
+                 - self.grid.lines[0][min(c.box[0][0] for c in group)])
+                * (self.grid.lines[1][high] - self.grid.lines[1][low]))
+            span = [self.grid.lines[a][max(c.box[1][a] for c in group)]
+                    - self.grid.lines[a][min(c.box[0][a] for c in group)] for a in (0, 1)]
+            nozzle = (len(group) > 1 and max(span) <= _ROUND * min(span) and covered >= _PLATE)
+            columns = [group] if nozzle else _groups(group, lambda a, b: (
+                a.box[0][0] < b.box[1][0] and b.box[0][0] < a.box[1][0]))
+            plates, whole = [], covered >= _PLATE
+            for column in columns:
+                x0, x1 = min(c.box[0][0] for c in column), max(c.box[1][0] for c in column)
+                start = max(c.box[0][2] for c in column)
+                end = min(c.box[1][2] for c in column)
+                front = int(np.searchsorted(lines, lines[start] + _STRIP * self.hull.length - 1e-9))
+                front = min(max(front, start + 1), end - 1)
+                if any(front <= c.box[0][2] or lines[front] - lines[c.box[0][2]]
+                       > (lines[c.box[1][2]] - lines[c.box[0][2]]) / 2 for c in column):
+                    whole = False
+                    continue
+                # hull above and below that sticks out further is replaced, no other parts
+                rear = min(c.box[0][2] for c in column)
+                ends = self.hull.back()[0][x0:x1, low:high, least:rear].any((0, 1))
+                if ends.any():
+                    rear = least + int(ends.argmax())
+                boxes = [((x0, low, rear), (x1, high, front))]
+                faces = np.zeros((x1 - x0, high - low), bool)
+                for cube in column:
+                    (a0, b0, _), (a1, b1, _) = cube.box
+                    faces[a0 - x0:a1 - x0, b0 - low:b1 - low] = True
+                if (self.taken[x0:x1, low:high, rear:front].any(2) & ~faces).any() or (
+                        covered < _PLATE):
+                    boxes, whole = [(c.box[0], (*c.box[1][:2], front)) for c in column], False
+                for cube in column:
+                    (a0, b0, c0), (a1, b1, c1) = cube.box
+                    cube.box = (a0, b0, front), (a1, b1, c1)
+                    lost += float(volumes[a0:a1, b0:b1, c0:front].sum())
+                plates += boxes
+            light = None
+            if whole and nozzle:
+                light = self._octagon(plates[0], group[0].color)
+            elif whole:
+                plates, light = self._rounded(sorted(plates), group[0].color)
+            if light:
+                self.lights.append(light)
+            for box in plates:
+                self.free[_slices(box)] = False
+                self.taken[_slices(box)] = True
+                self.cubes.append(self.cube("Glow", box, color=group[0].color, drawn=bool(light)))
+        return lost
+
+    def _octagon(self, box: tuple, color: str) -> Light:
+        """The plate of a nozzle, with the hull that is around its corners."""
+        lower, upper = self.grid.bounds(box)
+        size = _CORNER * min(b - a for a, b in zip(lower[:2], upper[:2]))
+        body, _, _, paint = self.hull.back()
+        region = _slices(box)
+        x, y = (np.array(self.centres[a][region[a]]) for a in (0, 1))
+        around = {}
+        for right in (False, True):
+            for top in (False, True):
+                near = np.ix_(x > upper[0] - size if right else x < lower[0] + size,
+                              y > upper[1] - size if top else y < lower[1] + size)
+                solid = body[region][near]
+                shades = paint[region][near][solid]
+                shades = shades[shades >= 0]
+                if len(shades) and solid.mean() > 0.5:
+                    around[right, top] = self.hull.colors[int(np.bincount(shades).argmax())]
+        return Light("nozzle", color, lower[1], upper[1],
+                     [(lower[0], upper[0], lower[2], lower[2], upper[2])], size, around)
+
+    def _rounded(self, plates: list, color: str) -> tuple:
+        """(boxes that it takes, light) of a strip whose steps towards both ends are slopes."""
+        if any(p[1][0] != q[0][0] or p[0][1] != q[0][1] for p, q in zip(plates, plates[1:])):
+            return plates, None
+        bounds = [self.grid.bounds(box) for box in plates]
+        parts = [[low[0], up[0], low[2], low[2], up[2]] for low, up in bounds]
+        rears = [box[0][2] for box in plates]
+        rear = min(rears)
+        first = rears.index(rear)
+        last = len(rears) - 1 - rears[::-1].index(rear)
+        boxes = list(plates)
+        for span, right in ((range(first), False), (range(last + 1, len(plates)), True)):
+            side = [plates[i] for i in span]
+            if not side:
+                continue
+            x0, x1 = side[0][0][0], side[-1][1][0]
+            outer = side[-1 if right else 0][0][2]
+            corner = (x0, side[0][0][1], rear), (x1, side[0][1][1], outer)
+            blocked = (self.hull.back()[0] | self.taken)[_slices(corner)]
+            for (a, _, c), (b, _, _) in side:  # what the strip has there gives way
+                blocked[a - x0:b - x0, :, max(c - rear, 0):] = False
+            if outer <= rear or blocked.any() or any(box[1][2] <= outer for box in side):
+                continue
+            left, end = parts[span[0]][0], parts[span[-1]][1]
+            back, tip = self.grid.lines[2][rear], self.grid.lines[2][outer]
+            slope = lambda x: back + (tip - back) * (
+                (x - left) if right else (end - x)) / (end - left)
+            for i in span:
+                parts[i][2:4] = slope(parts[i][0]), slope(parts[i][1])
+                boxes[i] = (*plates[i][0][:2], rear), plates[i][1]
+        bottom, top = bounds[0][0][1], bounds[0][1][1]
+        return boxes, Light("strip", color, bottom, top, [tuple(map(float, p)) for p in parts])
 
     def _find_housings(self, smallest: float, limit: int | None) -> tuple:
         """(columns of the stern, engine faces with the largest first, whether they glow)."""
@@ -347,6 +481,16 @@ class Surface:
                 if done == pairs:
                     break
         return placed
+
+
+def _groups(items: list, linked) -> list:
+    """The items in groups that hang together."""
+    groups: list[list] = []
+    for item in items:
+        own = [g for g in groups if any(linked(item, other) for other in g)]
+        groups = [g for g in groups if all(g is not o for o in own)]
+        groups.append([*(i for g in own for i in g), item])
+    return groups
 
 
 def _slices(box) -> tuple:

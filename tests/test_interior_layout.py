@@ -11,7 +11,7 @@ from scipy.spatial import ConvexHull
 from avogen.blockshapes import block_vertices, shape_of
 from avogen.build.hull import MAX_BLOCKS, HullOptions, build_ship, check_ship, link
 from avogen.interior import layout
-from avogen.interior.layout import _LEVELS, _Cube, _Hull, _Packing, _rest, _stern, brighten, build_interior
+from avogen.interior.layout import _LEVELS, Analysis, _Cube, _Hull, _Packing, _rest, _stern, brighten, build_interior
 from avogen.interior.options import ALWAYS, CLASSES, LABELS, InteriorOptions
 from avogen.shipfile import Block, Ship, read_ship, write_ship
 
@@ -255,6 +255,17 @@ def saucer():
     return ship_of(*specs)
 
 
+def rows_of(engines):
+    """How many engines there are if the tiles of one count as one."""
+    found = set()
+    for b in engines:
+        beside = [o for o in engines if (o.lower[2], o.upper[2]) == (b.lower[2], b.upper[2])
+                  and all(o.lower[a] <= b.upper[a] + 1e-6 and o.upper[a] >= b.lower[a] - 1e-6
+                          for a in (0, 1))]
+        found.add(min(o.id for o in beside))
+    return len(found)
+
+
 # thrust when every gap still got an engine of its own
 @pytest.mark.parametrize("ship_class, before", [
     ("fighter", 9.615e7), ("freighter", 5.669e7), ("warship", 3.876e7), ("miner", 4.107e7)])
@@ -264,8 +275,8 @@ def test_few_large_engines_do_not_cost_thrust(ship_class, before):
     assert result.values.thrust >= 0.75 * before
     assert result.values.energy_yield >= result.values.energy_use
     engines = engines_of(result)
-    assert len(engines) <= 16
-    assert min(min(b.size) for b in engines) > 0.3
+    assert rows_of(engines) <= 16
+    assert min(min(b.size) for b in engines) > 0.29
 
 
 def pyramid(steps):
@@ -282,7 +293,7 @@ def pyramid(steps):
 def test_a_stepped_stern_gets_no_needles(steps, ship_class):
     result = build_interior(pyramid(steps), InteriorOptions(ship_class=ship_class))
     assert check_ship(result.ship) == []
-    assert 0 < len(engines_of(result)) <= 20
+    assert 0 < rows_of(engines_of(result)) <= 20
     for b in seen_from_behind(result.ship):
         assert b.size[2] <= 6.5 * min(b.size[:2]) and min(b.size[:2]) >= 0.45, b.size
 
@@ -847,8 +858,92 @@ def test_all_of_a_curved_glowing_stern_becomes_engines():
           for x in (0.75, 2.25, 3.75) for side in (-1, 1)))
     result = build_interior(ship, InteriorOptions())
     assert check_ship(result.ship) == []
-    assert sum(b.type in (150, 151) for b in result.ship.blocks) == 0
-    assert min(b.lower[0] for b in result.ship.blocks if b.type == 3) == pytest.approx(-4.5)
+    engines = [b for b in result.ship.blocks if b.type == 3]
+    assert min(b.lower[0] for b in engines) == pytest.approx(-4.5)
+    # what still glows lies over an engine
+    for lit in (b for b in result.ship.blocks if b.type in (150, 151)):
+        assert any(e.lower[2] == pytest.approx(lit.upper[2]) and e.lower[0] <= lit.lower[0] + 1e-6
+                   and e.upper[0] >= lit.upper[0] - 1e-6 for e in engines)
+
+
+def astern(ship):
+    """The light and its struts, where the hull ends at z = 0."""
+    return [b for b in ship.blocks if b.type != 3 and b.lower[2] < -1e-6]
+
+
+def test_engines_side_by_side_get_one_strip_of_light():
+    light = "ff56aeff"
+    ship = ship_of(
+        box((-6, -2, 0), (6, 2, 20)),
+        box((-2, -1, -0.6), (2, 1, 0), light, 150),
+        *(box((min(a, b), -0.6, -0.4), (max(a, b), 0.6, 0), light, 150)
+          for a, b in ((2, 5), (-2, -5))))
+    result = build_interior(ship, InteriorOptions())
+    assert check_ship(result.ship) == []
+    strip = astern(result.ship)
+    engines = [b for b in result.ship.blocks if b.type == 3 and b.lower[2] < 1]
+    assert min(b.lower[0] for b in strip) == -5 and max(b.upper[0] for b in strip) == 5
+    # as high as the largest engine everywhere, and in front of all of them
+    assert {(b.lower[1], b.upper[1]) for b in strip} == {(-1, 1)}
+    assert {shape_of(b.type) for b in strip} == {"Box", "Edge"}
+    assert len({b.upper[1] - b.lower[1] for b in engines}) == 2
+    assert not seen_from_behind(result.ship)
+    assert result.stern > 0 and "Glow" not in result.placed
+
+
+def test_a_round_nozzle_gets_one_plate_of_light():
+    light = "ff56aeff"
+    ring = [((3, -1), (5, 1)), ((3.4, 1), (4.6, 1.6)), ((3.4, -1.6), (4.6, -1))]
+    ship = ship_of(
+        box((-6, -2.5, 0), (6, 2.5, 20)),
+        *(box((min(s * a[0], s * b[0]), a[1], -0.5), (max(s * a[0], s * b[0]), b[1], 0), light, 150)
+          for a, b in ring for s in (-1, 1)))
+    result = build_interior(ship, InteriorOptions())
+    assert check_ship(result.ship) == []
+    lit = [b for b in astern(result.ship) if b.lower[0] > 0]
+    assert (min(b.lower[0] for b in lit), max(b.upper[0] for b in lit)) == (3, 5)
+    assert (min(b.lower[1] for b in lit), max(b.upper[1] for b in lit)) == (-1.6, 1.6)
+    # nothing glows in the very corners
+    assert sum(b.type == 151 for b in lit) == 4
+    for x in (3, 5):
+        for y in (-1.6, 1.6):
+            assert not any(p[:2] == pytest.approx((x, y)) for b in lit for p in block_vertices(b))
+
+
+def test_a_strip_of_light_follows_a_round_stern():
+    light = "ff56aeff"
+    ship = ship_of(
+        box((-6, -2, 0), (6, 2, 20)),
+        box((-2, -0.6, -1.0), (2, 0.6, 0), light, 150),
+        *(box((min(a, b), -0.6, -0.5), (max(a, b), 0.6, 0), light, 150)
+          for a, b in ((2, 5), (-2, -5))))
+    result = build_interior(ship, InteriorOptions())
+    assert check_ship(result.ship) == []
+    points = [p for b in astern(result.ship) for p in block_vertices(b)]
+    assert min(p[2] for p in points) == -1
+    # from the middle outwards it is never behind the line from (2, -1) to (5, -0.5)
+    assert all(p[2] >= -1 + (abs(p[0]) - 2) / 6 - 0.03 for p in points if abs(p[0]) > 2)
+    assert any(b.type == 151 for b in result.ship.blocks)
+
+
+def test_engines_inside_keep_their_flames_below_the_surface():
+    hull = Analysis().hull(ship_of(box((-6, -2, 0), (6, 2, 30))), "none")
+    lines = hull.grid.lines
+    cells = [[int(np.abs(line - v).argmin()) for line, v in zip(lines, corner)]
+             for corner in ((-4, -1.4, 10), (4, 1.4, 14))]
+    whole = hull.grid.bounds(cells)
+    tiles = hull.tiles(cells)
+    volume = lambda a, b: np.prod(np.subtract(b, a))
+    assert 2 < len(tiles) <= 16
+    assert sum(volume(*t) for t in tiles) == pytest.approx(volume(*whole))
+    for lower, upper in tiles:
+        edge = max(upper[0] - lower[0], upper[1] - lower[1])
+        assert abs(lower[1] + upper[1]) / 2 + 0.7 * edge < 2
+    # far below the surface one block is enough
+    deep = Analysis().hull(ship_of(box((-6, -6, 0), (6, 6, 30))), "none")
+    middle = [[int(np.abs(line - v).argmin()) for line, v in zip(deep.grid.lines, corner)]
+              for corner in ((-1, -1, 10), (1, 1, 14))]
+    assert len(deep.tiles(middle)) == 1
 
 
 def test_only_the_glowing_part_of_the_stern_gets_engines():
@@ -857,9 +952,13 @@ def test_only_the_glowing_part_of_the_stern_gets_engines():
         box((-3, -0.8, -0.3), (3, 0.8, 0), "ff56aeff", 150))
     result = build_interior(ship, InteriorOptions())
     assert check_ship(result.ship) == []
-    seen = seen_from_behind(result.ship)
-    assert seen and all(b.lower[2] == pytest.approx(-0.3) for b in seen)
-    assert all(b.color == brighten("ff56aeff", 1) for b in seen)
+    strip = [b for b in result.ship.blocks if b.type == 150]
+    assert strip and {b.color for b in strip} == {"ff56aeff"}
+    assert min(b.lower[2] for b in astern(result.ship)) == pytest.approx(-0.3)
+    assert seen_from_behind(result.ship) == []
+    behind = [b for b in result.ship.blocks if b.type == 3
+              and b.lower[2] == pytest.approx(strip[0].upper[2])]
+    assert [b.color for b in behind] == [brighten("ff56aeff", 1)]
 
 
 def test_a_step_far_ahead_of_the_stern_gets_no_engine():

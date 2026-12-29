@@ -13,11 +13,13 @@ from collections import Counter
 from dataclasses import dataclass, field, replace
 
 import numpy as np
-from scipy import ndimage
+from scipy import ndimage, spatial
 from scipy.spatial import ConvexHull
 
 from avogen.blockshapes import block_vertices, shape_of
+from avogen.build import merge
 from avogen.build.hull import GLOW_TYPES, MAX_BLOCKS, MAX_COLORS, BuildError, link
+from avogen.interior import lights
 from avogen.interior.grid import (
     Grid, decompose, eroded, grow, join, split_zone, subtract, thickness,
 )
@@ -100,6 +102,14 @@ _LACKING = 0.1
 _AGAIN = 0.92
 # thinnest filler engine, as multiple of the thinnest layer: no slivers
 _FILLER_ENGINE = 4.0
+# the game draws the flame of an engine about as large as its face, even inside the ship. An
+# engine in there is made of tiles whose flames, this many times the longer edge from the centre,
+# stay below the surface; at most so many tiles
+_FLAME, _TILES = 0.75, 16
+# struts over the light have the darkest colour of the hull with at least this share
+_FRAME = 0.01
+# most blocks, as a share of all, that may be dropped because they hung on the stern there
+_CRUMBS = 0.02
 # how far the engines at the stern may reach forward, as a share of the ship's length
 _REACH = 0.35
 # a piece of a cut wedge is dropped up to the first solid share, a box from the second on
@@ -131,6 +141,10 @@ def _median(values: np.ndarray, weights: np.ndarray) -> float:
     return float(values[order][np.searchsorted(total, total[-1] / 2)])
 
 
+def _brightness(color: str) -> int:
+    return sum(int(color[i:i + 2], 16) * w for i, w in ((2, 3), (4, 6), (6, 1)))
+
+
 def brighten(color: str, material: int) -> str:
     """The colour that looks like `color` under the material's plate texture in the game."""
     channels = [int(color[i:i + 2], 16) for i in (2, 4, 6)]
@@ -149,6 +163,7 @@ class _Cube:
     color: str | None = None  # None: hidden, takes the main colour
     look: int = 1
     up: int = 3
+    drawn: bool = False  # light whose blocks are in `lights` of the packing
 
 
 class _Hull:
@@ -212,6 +227,7 @@ class _Hull:
         self.interior = float(self.volumes[self.inner_usable].sum())
         self._exposed = {}
         self.housings = {}  # engine faces found, by what was taken before
+        self._surface = None
 
     def resized(self, ship: Ship) -> "_Hull":
         """The same analysis for the same hull in another size."""
@@ -220,6 +236,7 @@ class _Hull:
         factor = other.length / self.length
         other.blocks = ship.blocks
         other.housings = {}
+        other._surface = None
         other.grid = copy.copy(self.grid)
         other.grid.lines = [line * factor for line in self.grid.lines]
         other.grid.widths = [width * factor for width in self.grid.widths]
@@ -290,6 +307,38 @@ class _Hull:
             usable = eroded(self.grid, own, 0.5 * self.skin, (2, -1))
             self._exposed["back", self.cut] = body, own, usable, color
         return self._exposed["back", self.cut]
+
+    def cover(self, points: np.ndarray) -> np.ndarray:
+        """How far these points inside the ship are from the space around it."""
+        if self._surface is None:
+            body = np.pad(self.back()[0], 1)
+            around = np.argwhere(ndimage.binary_dilation(body) & ~body)
+            centres = [np.concatenate([line[:1], (line[1:] + line[:-1]) / 2, line[-1:]])
+                       for line in self.grid.lines]
+            self._surface = spatial.cKDTree(
+                np.stack([c[around[:, a]] for a, c in enumerate(centres)], 1))
+        return self._surface.query(points)[0]
+
+    def tiles(self, box: tuple) -> list:
+        """The (lower, upper) of the engines that fill a box inside the ship."""
+        low, up = (np.array(side, float) for side in self.grid.bounds(box))
+        size = up - low
+        best = None
+        for number in range(1, _TILES + 1):
+            edge = max(size[:2]) / number
+            split = np.maximum(np.ceil(size[:2] / edge - 1e-6), 1).astype(int)
+            if split.prod() > _TILES or edge < 2 * self.skin and best:
+                break
+            step = np.array([*(size[:2] / split), size[2]])
+            tiles = [(low + step * (i, j, 0), low + step * (i + 1, j + 1, 1))
+                     for i in range(split[0]) for j in range(split[1])]
+            rear = np.array([[*(a + b)[:2] / 2, a[2]] for a, b in tiles])
+            spare = float((self.cover(rear) - _FLAME * max(step[:2])).min())
+            if best is None or spare > best[0]:
+                best = spare, tiles
+            if spare >= 0:
+                break
+        return [(tuple(map(float, a)), tuple(map(float, b))) for a, b in best[1]]
 
     def turns(self) -> tuple:
         """Per axis the share of the gyros that turns the ship equally fast about each."""
@@ -366,6 +415,7 @@ class _Packing(Surface):
         self.taken = np.zeros(hull.grid.shape, bool)  # by any functional block
         self.cubes: list[_Cube] = []
         self.plugs: list[tuple] = []  # (box, colour) of hull behind engines in a deep mouth
+        self.lights: list = []  # over the engines of a glowing stern
         self.engines_wanted = self.lacking = 0.0  # volume, and the share of it that is missing
         self.covered = True  # by the integrity field, if there is one
         self.keep: dict[str, float] = {}  # volume per component that trimming leaves
@@ -674,7 +724,8 @@ class _Packing(Surface):
                 break
             kind = key[0]
             if (left[kind] > 1 and spare[kind] >= volumes[key] * (1 - 1e-9)
-                    and kind[0] not in ("Hangar", "TorpedoLauncher", "IntegrityGenerator")
+                    and kind[0] not in (
+                        "Hangar", "TorpedoLauncher", "IntegrityGenerator", "Glow")
                     and not (kind[0] == "Engine" and shown(key) and seen == 1)):
                 seen -= kind[0] == "Engine" and shown(key)
                 left[kind] -= 1
@@ -959,7 +1010,8 @@ def _blocks(hull: _Hull, packing: _Packing, options: InteriorOptions, materials:
     blocks, pieces = [], []
     lows, ups = (np.array([c[side] for c in cubes]).reshape(-1, 3) for side in (0, 1))
     # wedges give way to the engines at the stern, and nothing of them stays behind these
-    shown = [c.box for c in packing.cubes if c.name == "Engine" and c.color is not None]
+    shown = [c.box for c in packing.cubes
+             if c.name in ("Engine", "Glow") and c.color is not None]
     mouths = [((*box[0][:2], 0), box[1]) for box in shown + plugs]
     for block, plain, region in zip(hull.blocks, hull.plain, hull.regions):
         box = tuple(s.start for s in region), tuple(s.stop for s in region)
@@ -986,7 +1038,11 @@ def _blocks(hull: _Hull, packing: _Packing, options: InteriorOptions, materials:
     main = Counter()
     for block in hull.blocks:
         main[block.color] += float(np.prod(block.size))
+    total = sum(main.values())
+    frame = min((c for c, v in main.items() if v >= _FRAME * total), key=_brightness)
     main = main.most_common(1)[0][0]
+    for light in packing.lights:
+        blocks += lights.build(light, frame, options.material)
     for lower, upper, kind, colour in join(pieces):
         blocks.append(Block(
             0, -1, *grid.bounds((lower, upper)), ARMOR_TYPE if kind else 1,
@@ -996,9 +1052,16 @@ def _blocks(hull: _Hull, packing: _Packing, options: InteriorOptions, materials:
         blocks.append(Block(0, -1, *grid.bounds(box), 1, options.material, 1, 3, colour or main))
     types = load_data()["components"]
     for cube in packing.cubes:
-        blocks.append(Block(
-            0, -1, *grid.bounds(cube.box), types[cube.name]["type"], materials[cube.name],
-            cube.look, cube.up, cube.color or main))
+        if cube.name == "Glow":
+            if cube.drawn:
+                continue
+            type_id, material = GLOW_TYPES["Box"], options.material
+        else:
+            type_id, material = types[cube.name]["type"], materials[cube.name]
+        hidden_engine = cube.name == "Engine" and cube.color is None
+        for bounds in hull.tiles(cube.box) if hidden_engine else [grid.bounds(cube.box)]:
+            blocks.append(Block(
+                0, -1, *bounds, type_id, material, cube.look, cube.up, cube.color or main))
     return blocks
 
 
@@ -1158,7 +1221,8 @@ def build_interior(ship: Ship, options: InteriorOptions,
 
     placed = {}
     for cube in packing.cubes:
-        placed[cube.name] = packing.volume(cube.name)
+        if cube.name != "Glow":
+            placed[cube.name] = packing.volume(cube.name)
     for name, reason in packing.hollow.items():
         notes.append(f"{LABELS[name]}: {reason}, weggelassen.")
     for name in names:
@@ -1184,8 +1248,18 @@ def build_interior(ship: Ship, options: InteriorOptions,
     if values.crew_places < values.crew_needed:
         notes.append("Nicht genug Quartiere für die nötige Crew.")
     blocks = _brightened(blocks, options.material)
+    shapes = [(b.lower, b.upper, block_vertices(b)) for b in blocks]
+    if packing.lights:
+        # crumbs of the hull that only touched the stern where the light now lies deeper
+        held = {k for k, _ in merge.spanning_tree(shapes)}
+        loose = [b for k, b in enumerate(blocks) if k not in held]
+        if loose and len(loose) <= _CRUMBS * len(blocks) and all(
+                b.type == 1 or b.type in _ARMOR_TYPES or b.type in ARMOR_OF or b.type in GLOW_IDS
+                for b in loose):
+            blocks, shapes = ([v for k, v in enumerate(items) if k in held]
+                              for items in (blocks, shapes))
     try:
-        result = link(blocks, [(b.lower, b.upper, block_vertices(b)) for b in blocks])
+        result = link(blocks, shapes)
     except BuildError:
         if analysis.cut:  # a cut wedge may have held something
             analysis.cut = False
@@ -1203,7 +1277,7 @@ def _stern(hull: _Hull, packing: _Packing) -> float:
     """Share of the ship seen from behind that is engine."""
     engines = np.zeros(hull.grid.shape, bool)
     for cube in packing.cubes:
-        if cube.name == "Engine":
+        if cube.name in ("Engine", "Glow"):
             engines[_slices(cube.box)] = True
     body = hull.back()[0]
     occupied = body.any(2)
