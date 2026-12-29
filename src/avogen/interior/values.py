@@ -66,6 +66,9 @@ GLOW_IDS = range(150, 158)
 # price and resources are the same
 _GLOW = {"density": 1 / 3, "durability": 1 / 4, "processing_power": 0, "energy_required": 0,
          "energy_drain": 0}
+GLASS_IDS = range(170, 178)
+# of glass only the density is measured, as a share of the hull; else it is taken for hull
+_GLASS_DENSITY = 1 / 3
 
 
 @dataclass
@@ -95,7 +98,10 @@ def load_data() -> dict:
     glow = {**hull, "type": GLOW_IDS[0], **{
         key: {material: share * value for material, value in hull[key].items()}
         for key, share in _GLOW.items()}}
-    return {**data, "components": {**data["components"], "Glow": glow}, "formulas": {
+    glass = {**hull, "type": GLASS_IDS[0], "density": {
+        material: _GLASS_DENSITY * value for material, value in hull["density"].items()}}
+    return {**data, "components": {
+        **data["components"], "Glow": glow, "Glass": glass}, "formulas": {
         **formulas, "turn": {**formulas["turn"], "floor": 0.0},
         "brake": {**formulas["brake"], "minimum_damping": 0.0}}}
 
@@ -117,6 +123,8 @@ def component_of(type_id: int, data: dict) -> tuple[str, bool]:
         return "Hull", False
     if type_id in GLOW_IDS and "Glow" in data["components"]:
         return "Glow", False
+    if type_id in GLASS_IDS and "Glass" in data["components"]:
+        return "Glass", True
     if type_id in QUARTERS_IDS:
         return "Quarters", False
     for name, entry in data["components"].items():

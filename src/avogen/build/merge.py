@@ -126,13 +126,16 @@ def touches(first, second, tolerance: float = 0.0) -> bool:
 
 
 def spanning_tree(blocks: list) -> list[tuple[int, int]]:
-    """(block, parent) pairs breadth first from the largest block; parents come first.
+    """(block, parent) pairs breadth first from the largest block in the middle (at x = 0),
+    or the largest of all; parents come first.
 
     Blocks are (lower, upper, vertices). Blocks that do not reach the root are missing.
     """
     lower = np.array([b[0] for b in blocks])
     upper = np.array([b[1] for b in blocks])
-    root = int(np.argmax(np.prod(upper - lower, axis=1)))
+    volumes = np.prod(upper - lower, axis=1)
+    middle = np.abs(lower[:, 0] + upper[:, 0]) <= 1e-6 * np.abs(upper - lower).max()
+    root = int(np.argmax(np.where(middle, volumes, 0) if middle.any() else volumes))
     order = [(root, -1)]
     free = np.ones(len(blocks), bool)
     free[root] = False

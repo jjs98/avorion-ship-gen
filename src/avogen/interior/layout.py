@@ -21,6 +21,7 @@ from avogen.blockshapes import block_vertices, shape_of
 from avogen.build import merge
 from avogen.build.hull import GLOW_TYPES, MAX_BLOCKS, MAX_COLORS, BuildError, link, overlap
 from avogen.interior import lights
+from avogen.interior.balance import centred
 from avogen.interior.grid import (
     Grid, decompose, eroded, grow, join, split_zone, subtract, thickness,
 )
@@ -1292,6 +1293,7 @@ def build_interior(ship: Ship, options: InteriorOptions,
     if placed.get("Engine") and not stern:
         notes.append("Kein Triebwerk ist von hinten zu sehen: das Heck hat keine ebene Fläche dafür.")
 
+    blocks = centred(blocks, {1: ARMOR_TYPE, **ARMOR_OF} if options.armor != "none" else {})
     values = ship_values(Ship(blocks))
     if values.energy_yield < values.energy_use * (1 + spec.reserve):
         notes.append("Die Energie reicht nicht mit der geplanten Reserve.")
