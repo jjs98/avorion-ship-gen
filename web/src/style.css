@@ -183,6 +183,7 @@ dl { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 3px 10px; m
 dt { color: var(--muted); }
 dd { margin: 0; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
 
+#legend { margin-top: 8px; }
 #legend button { display: flex; align-items: center; gap: 8px; width: 100%; margin-bottom: 3px; text-align: left; }
 #legend button[aria-pressed="true"] { background: var(--panel); border-color: var(--line); color: var(--text); font-weight: normal; }
 #legend button[aria-pressed="false"] { opacity: 0.45; text-decoration: line-through; }

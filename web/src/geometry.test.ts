@@ -4,7 +4,7 @@ import shapes from "../../data/block_shapes.json";
 import fixture from "../../tests/fixtures/block_vertices.json";
 import {
   buildEdges, buildGeometry, choosePick, isCutAway, materialName, MIRROR_X, orientation, parseColor,
-  pickBlock, typeInfo,
+  countTypes, pickBlock, typeInfo,
   type Catalog, type ShipBlock,
 } from "./geometry";
 
@@ -233,6 +233,22 @@ describe("isCutAway", () => {
   });
 });
 
+describe("countTypes", () => {
+  it("lists every block type on its own, by group and name", () => {
+    const types = {
+      "3": { name: "Triebwerk", shape: "Box", group: "antrieb" },
+      "14": { name: "Gyroskop", shape: "Box", group: "antrieb" },
+      "100": { name: "Hülle, Schräge", shape: "Edge", group: "huelle" },
+      "1": { name: "Hülle", shape: "Box", group: "huelle" },
+    };
+    const blocks = [3, 14, 100, 1, 999, 3].map((type) => block({ type }));
+    expect(countTypes(blocks, { ...catalog, types }).map((t) => [t.type, t.name, t.count])).toEqual([
+      [1, "Hülle", 1], [100, "Hülle, Schräge", 1], [14, "Gyroskop", 1], [3, "Triebwerk", 2],
+      [999, "Unbekannt (Typ 999)", 1],
+    ]);
+  });
+});
+
 describe("pickBlock", () => {
   const groups: Catalog = {
     ...catalog,
@@ -247,14 +263,14 @@ describe("pickBlock", () => {
     ({ distance, inside: false, point: { x: 0, y: 0, z }, block: of });
   const hits = [hit(1, hull), hit(2, engine)];
 
-  it("takes the nearest block, in the hull view even of a hidden group", () => {
+  it("takes the nearest block, in the hull view even of a hidden type", () => {
     expect(pickBlock(hits, groups, "types", new Set())).toBe(hull);
-    expect(pickBlock(hits, groups, "hull", new Set(["huelle"]))).toBe(hull);
+    expect(pickBlock(hits, groups, "hull", new Set([1]))).toBe(hull);
   });
 
-  it("ignores hidden groups", () => {
-    expect(pickBlock(hits, groups, "types", new Set(["huelle"]))).toBe(engine);
-    expect(pickBlock(hits, groups, "types", new Set(["huelle", "antrieb"]))).toBeUndefined();
+  it("ignores hidden types", () => {
+    expect(pickBlock(hits, groups, "types", new Set([1]))).toBe(engine);
+    expect(pickBlock(hits, groups, "types", new Set([1, 2]))).toBeUndefined();
   });
 
   it("looks through translucent groups in the interior view", () => {

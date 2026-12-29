@@ -12,7 +12,7 @@ import { Pictures, picturesBusy } from "./pictures";
 import { PicturesPanel } from "./picturesPanel";
 import { impossibleLoader } from "./targets";
 import { TargetsPanel } from "./targetsPanel";
-import { GROUPS, materialName, orientation, typeInfo, groupOf, type Catalog, type ShipBlock } from "./geometry";
+import { countTypes, materialName, orientation, typeInfo, groupOf, type Catalog, type ShipBlock } from "./geometry";
 import { TextureSwitch, type SwitchState } from "./textureSwitch";
 import { Viewer, type Axis, type Direction, type Display, type Pose, type View } from "./viewer";
 
@@ -39,10 +39,10 @@ const dimensions = (size: number[]) => size.map((v) => number.format(v)).join(" 
 
 type Tab = "create" | "library";
 
-// hidden block groups per tab, and the ship they were chosen for
-const hiddenGroups: Record<Tab, Set<string>> = { create: new Set(), library: new Set() };
+// hidden block types per tab, and the ship they were chosen for
+const hiddenTypes: Record<Tab, Set<number>> = { create: new Set(), library: new Set() };
 const hiddenFor: Partial<Record<Tab, string>> = {};
-const display: Display = { view: "hull", edges: true, textures: true, hidden: hiddenGroups.create, axis: 2, cut: 0.5 };
+const display: Display = { view: "hull", edges: true, textures: true, hidden: hiddenTypes.create, axis: 2, cut: 0.5 };
 
 let list: ShipList | undefined;
 let catalog: Catalog | undefined;
@@ -179,35 +179,47 @@ function showLegend(): void {
   const blocks = shownShip()?.blocks ?? [];
   element("legend-box").hidden = display.view === "hull" || !blocks.length;
   if (!catalog) return;
-  const hidden = hiddenGroups[tab];
-  const counts = new Map<string, number>();
-  for (const block of blocks) {
-    const group = groupOf(typeInfo(block.type, catalog).group).id;
-    counts.set(group, (counts.get(group) ?? 0) + 1);
-  }
-  element("legend").replaceChildren(...GROUPS.filter((g) => counts.has(g.id)).map((group) => {
+  const hidden = hiddenTypes[tab];
+  const rows = countTypes(blocks, catalog);
+  const buttons = rows.map(({ type, name, color, count }) => {
     const button = document.createElement("button");
     button.type = "button";
-    button.setAttribute("aria-pressed", String(!hidden.has(group.id)));
     const swatch = document.createElement("span");
     swatch.className = "swatch";
-    swatch.style.background = group.color;
+    swatch.style.background = color;
     const label = document.createElement("span");
-    label.textContent = group.label;
-    const count = document.createElement("span");
-    count.className = "count";
-    count.textContent = number.format(counts.get(group.id)!);
-    button.append(swatch, label, count);
+    label.textContent = name;
+    const amount = document.createElement("span");
+    amount.className = "count";
+    amount.textContent = number.format(count);
+    button.append(swatch, label, amount);
     button.addEventListener("click", () => {
-      if (!hidden.delete(group.id)) hidden.add(group.id);
-      // keep the button, and with it the keyboard focus
-      button.setAttribute("aria-pressed", String(!hidden.has(group.id)));
-      viewer?.update(display);
+      if (!hidden.delete(type)) hidden.add(type);
+      update();
     });
+    return button;
+  });
+  // keeps the buttons, and with them the keyboard focus
+  const mark = () => buttons.forEach((button, i) =>
+    button.setAttribute("aria-pressed", String(!hidden.has(rows[i].type))));
+  const update = () => {
+    mark();
+    viewer?.update(display);
+  };
+  mark();
+  element("legend").replaceChildren(...buttons.map((button) => {
     const item = document.createElement("li");
     item.append(button);
     return item;
   }));
+  element("legend-all").onclick = () => {
+    hidden.clear();
+    update();
+  };
+  element("legend-none").onclick = () => {
+    for (const { type } of rows) hidden.add(type);
+    update();
+  };
 }
 
 function stageMessage(): string {
@@ -239,9 +251,9 @@ function drawStage(): void {
     drawn = next;
     if (next) {
       retryTextures();
-      if (hiddenFor[next.tab] !== next.key) hiddenGroups[next.tab].clear();
+      if (hiddenFor[next.tab] !== next.key) hiddenTypes[next.tab].clear();
       hiddenFor[next.tab] = next.key;
-      display.hidden = hiddenGroups[next.tab];
+      display.hidden = hiddenTypes[next.tab];
       // the same ship keeps its camera, a new one is framed
       const kept = poses[next.tab];
       viewer?.setShip(next.ship.blocks, catalog!, display, kept?.key === next.key ? kept.pose : undefined);

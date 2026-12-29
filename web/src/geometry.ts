@@ -283,11 +283,30 @@ export interface Cut {
 
 const TRANSLUCENT_GROUPS = new Set(["huelle", "panzerung", "licht", "sonstiges"]);
 
-/** Hidden block groups apply to every view but the hull view. */
+/** Hidden block types apply to every view but the hull view. */
 export function isHidden(
-  block: ShipBlock, catalog: Catalog, view: View, hidden: ReadonlySet<string>,
+  block: ShipBlock, view: View, hidden: ReadonlySet<number>,
 ): boolean {
-  return view !== "hull" && hidden.has(typeInfo(block.type, catalog).group);
+  return view !== "hull" && hidden.has(block.type);
+}
+
+export interface TypeCount {
+  type: number;
+  name: string;
+  color: string; // of the group, as in the view
+  count: number;
+}
+
+/** The block types of a ship, in the order of the groups and by name within a group. */
+export function countTypes(blocks: ShipBlock[], catalog: Catalog): TypeCount[] {
+  const counts = new Map<number, number>();
+  for (const { type } of blocks) counts.set(type, (counts.get(type) ?? 0) + 1);
+  return [...counts].map(([type, count]) => {
+    const { name, group } = typeInfo(type, catalog);
+    const found = groupOf(group);
+    return { type, name, count, color: found.color, order: GROUPS.indexOf(found) };
+  }).sort((a, b) => a.order - b.order || a.name.localeCompare(b.name, "de") || a.type - b.type)
+    .map(({ order: _, ...row }) => row);
 }
 
 export function isTranslucent(block: ShipBlock, catalog: Catalog, view: View): boolean {
@@ -307,13 +326,13 @@ export interface BlockHit {
   block: ShipBlock;
 }
 
-/** The block a click means: cut off parts and hidden groups cannot be picked. */
+/** The block a click means: cut off parts and hidden types cannot be picked. */
 export function pickBlock(
-  hits: BlockHit[], catalog: Catalog, view: View, hidden: ReadonlySet<string>, cut?: Cut,
+  hits: BlockHit[], catalog: Catalog, view: View, hidden: ReadonlySet<number>, cut?: Cut,
 ): ShipBlock | undefined {
   const visible = hits
     .filter((h) => !cut || [h.point.x, h.point.y, h.point.z][cut.axis] <= cut.position)
-    .filter((h) => !isHidden(h.block, catalog, view, hidden))
+    .filter((h) => !isHidden(h.block, view, hidden))
     .map((h) => ({ ...h, translucent: isTranslucent(h.block, catalog, view) }));
   return choosePick(visible)?.block;
 }

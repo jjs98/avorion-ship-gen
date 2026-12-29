@@ -89,4 +89,4 @@ Ohne Oberfläche baut `mise run ship` ebenfalls ein Innenleben: `--innen aus` sc
 - **Ansichten:** Hülle, Innenleben (Hülle durchsichtig), Blocktypen, Schnitt (Achse und Regler).
 - **Maus:** Ziehen dreht, rechte Taste verschiebt, Mausrad zoomt, Klick zeigt Angaben zum Block.
 - **Tastatur** (3D-Ansicht im Fokus): Pfeiltasten drehen, `+`/`-` zoomen, Eingabe wählt den Block in der Mitte, Escape hebt die Wahl auf.
-- **Blockgruppen:** rechts anklicken zum Aus- und Einblenden (nicht in der Ansicht „Hülle“).
+- **Blöcke filtern:** rechts jede Blockart einzeln aus- und einblenden, oder alle auf einmal (nicht in der Ansicht „Hülle“).

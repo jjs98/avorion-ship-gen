@@ -23,7 +23,7 @@ export interface Display {
   view: View;
   edges: boolean;
   textures: boolean; // the game's textures, if the server has them
-  hidden: ReadonlySet<string>; // groups; ignored in the hull view
+  hidden: ReadonlySet<number>; // block types; ignored in the hull view
   axis: Axis;
   cut: number; // 0..1, share of the ship kept along the axis
 }
@@ -161,7 +161,7 @@ export class Viewer {
     };
   }
 
-  /** Rebuilds the meshes for the view, the edges and the hidden groups. */
+  /** Rebuilds the meshes for the view, the edges and the hidden block types. */
   update(display: Display): void {
     this.display = display;
     const catalog = this.catalog;
@@ -173,7 +173,7 @@ export class Viewer {
     const section = display.view === "section";
     const clippingPlanes = section ? [this.plane] : [];
     const groupColors = display.view !== "hull";
-    this.shown = this.blocks.filter((b) => !isHidden(b, catalog, display.view, display.hidden));
+    this.shown = this.blocks.filter((b) => !isHidden(b, display.view, display.hidden));
     const translucent = (b: ShipBlock) => isTranslucent(b, catalog, display.view);
 
     const info = display.textures ? this.info : undefined;
