@@ -68,8 +68,19 @@ export function valueRows(v: InteriorValues): [string, string][] {
     ...(v.academy_places ? [["Akademieplätze", whole.format(v.academy_places)] as [string, string]] : []),
     ...(v.cloning_places ? [["Klonplätze", whole.format(v.cloning_places)] as [string, string]] : []),
     ["Masse", whole.format(v.mass)],
-    ["Kosten (Credits)", whole.format(v.money)],
-    ["Kosten (Material)", whole.format(v.resources)],
+  ];
+}
+
+const RESOURCES = ["Eisen", "Titan", "Naonit", "Trinium", "Xanion", "Ogonit", "Avorion"];
+
+/** The rows of the table of costs: every resource that the ship needs. */
+export function costRows(v: InteriorValues): [string, string][] {
+  const needed = (v.by_material ?? []).flatMap((amount, n): [string, string][] =>
+    (amount > 0 ? [[RESOURCES[n], whole.format(amount)]] : []));
+  return [
+    ["Credits", whole.format(v.money)],
+    ...needed,
+    ...(needed.length === 1 ? [] : [["Material gesamt", whole.format(v.resources)] as [string, string]]),
   ];
 }
 

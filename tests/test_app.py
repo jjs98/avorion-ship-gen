@@ -68,7 +68,10 @@ def test_ship_with_umlaut_and_space(ships):
     response = client(ships).get("/api/ships/Schöner Frachter")
 
     assert response.status_code == 200
-    assert response.json() == {
+    values = response.json().pop("values")
+    assert values["by_material"][0] > 0 < values["by_material"][3]
+    assert sum(values["by_material"]) == values["resources"] and values["money"] > 0
+    assert {k: v for k, v in response.json().items() if k != "values"} == {
         "name": "Schöner Frachter",
         "size": [5, 7, 6],
         "blocks": [
@@ -82,7 +85,8 @@ def test_ship_with_umlaut_and_space(ships):
 
 def test_ship_without_blocks(ships):
     (ships / "leer.xml").write_text("<ship_design><plan/></ship_design>", encoding="utf-8")
-    assert client(ships).get("/api/ships/leer").json() == {"name": "leer", "size": [0, 0, 0], "blocks": []}
+    assert client(ships).get("/api/ships/leer").json() == {
+        "name": "leer", "size": [0, 0, 0], "blocks": [], "values": None}
 
 
 @pytest.mark.parametrize("path", [

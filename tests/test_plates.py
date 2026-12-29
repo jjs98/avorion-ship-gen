@@ -22,7 +22,7 @@ def build(mesh, image=None, analysis=None, **options):
     assert check_ship(result.ship) == []
     sizes = np.array([b.size for b in result.ship.blocks])
     # no splinters
-    assert sizes.min() >= 0.005 * options.length
+    assert sizes.min() >= 0.0011 * options.length
     assert {shape_of(b.type) for b in result.ship.blocks} <= {
         "Box", "Edge", "Corner", "InnerCorner", "OuterCorner"}
     return result

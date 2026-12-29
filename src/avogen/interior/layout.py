@@ -16,7 +16,7 @@ from scipy import ndimage
 from scipy.spatial import ConvexHull
 
 from avogen.blockshapes import block_vertices, shape_of
-from avogen.build.hull import MAX_BLOCKS, MAX_COLORS, BuildError, link
+from avogen.build.hull import GLOW_TYPES, MAX_BLOCKS, MAX_COLORS, BuildError, link
 from avogen.interior.grid import (
     Grid, decompose, eroded, grow, join, split_zone, subtract, thickness,
 )
@@ -32,6 +32,8 @@ from avogen.shipfile import Block, Ship
 ARMOR_TYPE = 8
 # hull shapes and their armour
 ARMOR_OF = {100: 104, 101: 105, 102: 106, 103: 107, 108: 110, 109: 111, 112: 113}
+# glowing blocks that the hull is made of: at the stern they are where the engines are
+LIGHTS = frozenset(GLOW_TYPES.values())
 _ARMOR_TYPES = {ARMOR_TYPE, *ARMOR_OF.values()}
 GLOW_IDS = range(150, 158)
 BRIGHTNESS = {0: 1.12, 1: 1.12, 2: 1.08}
@@ -160,10 +162,12 @@ class _Hull:
         self.full = np.zeros(self.grid.shape, bool)
         self.occupied = np.zeros(self.grid.shape, bool)
         self.wedges = np.zeros(self.grid.shape, bool)
+        self.lights = np.zeros(self.grid.shape, bool)
         self.color = np.full(self.grid.shape, -1, np.int16)
         for block, plain, region in zip(self.blocks, self.plain, self.regions):
             self.occupied[region] = True
             self.wedges[region] = block.type in ARMOR_OF
+            self.lights[region] = block.type in LIGHTS
             if plain:
                 self.full[region] = True
                 self.color[region] = self.colors.index(block.color)
@@ -265,7 +269,7 @@ class _Hull:
         if ("back", self.cut) not in self._exposed:
             body, own, color = self.occupied.copy(), self.full.copy(), self.color.copy()
             for block, region in zip(self.blocks, self.regions):
-                if block.type not in ARMOR_OF:
+                if block.type not in ARMOR_OF and block.type not in LIGHTS:
                     continue
                 solid = _inside(block, [c[r] for c, r in zip(self.centres(), region)])
                 body[region] = solid
@@ -861,7 +865,7 @@ def _blocks(hull: _Hull, packing: _Packing, options: InteriorOptions, materials:
 def _rest(hull: _Hull, block: Block, box: tuple, mouths: list) -> list:
     """(box, type) of what engines leave of a wedge or glowing block."""
     near = [m for m in mouths if all(m[1][a] > box[0][a] and m[0][a] < box[1][a] for a in range(3))]
-    if not near or block.type not in ARMOR_OF:
+    if not near or block.type not in ARMOR_OF and block.type not in LIGHTS:
         return [(box, block.type)]
     result, body = [], hull.back()[0]
     for part in subtract(box, near):

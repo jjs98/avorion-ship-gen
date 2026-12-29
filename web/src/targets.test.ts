@@ -75,7 +75,7 @@ describe("values", () => {
   // a number field hands over "1.234567" for a typed "1.234.567"
   it("types into text fields, which hand over what was typed", () => {
     const fields = [...html.matchAll(/<input [^>]*id="target-[^>]*>/g)].map((m) => m[0]);
-    expect(fields).toHaveLength(6);
+    expect(fields).toHaveLength(13);
     for (const field of fields) expect(field).toMatch(/type="text" .*inputmode="(decimal|numeric)"/);
   });
 
@@ -110,6 +110,11 @@ describe("results", () => {
       { met: false, mark: "✗", text: "Verfehlt – Slots mindestens: gewünscht 10, erreicht 5. Mehr geht nicht." },
       { met: false, mark: "✗", text: "Verfehlt – Wendigkeit mindestens: gewünscht wendig, erreicht 0,41 rad/s. Zu träge." },
     ]);
+  });
+
+  it("treats a resource as a limit", () => {
+    expect(checkRows([{ name: "titanium", wanted: 9000, reached: 8900.2, met: true, reason: null }])[0].text)
+      .toBe("Erfüllt – Höchstmenge Titan: gewünscht 9.000, erreicht 8.901");
   });
 
   it("never lets a miss look met", () => {
@@ -210,7 +215,7 @@ describe("panel", () => {
     const { panel } = shown(undefined);
     expect(at("length-note").textContent).toBe("");
     panel.draw({ min_speed: 1 }, true, true);
-    expect(at("length-note").textContent).toBe("Die Zielvorgaben können die Länge ändern.");
+    expect(at("length-note").textContent).toBe("Höchstkosten und Zielvorgaben können die Länge ändern.");
   });
 
   it("changes a target, rejects nonsense and clears them all", () => {
@@ -225,6 +230,16 @@ describe("panel", () => {
     expect(at("error-min_slots").textContent).toBe("Bitte eine ganze Zahl ab 0 angeben, oder leer lassen.");
     at("targets-clear").listeners.click();
     expect(changed).toHaveBeenLastCalledWith(undefined);
+  });
+
+  it("keeps costs and other targets apart", () => {
+    const { changed } = shown({ min_speed: 450, max_titanium: 9000, max_credits: 5 });
+    expect(at("costs-count").textContent).toBe("2 gesetzt");
+    expect(at("targets-count").textContent).toBe("1 gesetzt");
+    at("costs-clear").listeners.click();
+    expect(changed).toHaveBeenLastCalledWith({ min_speed: 450 });
+    at("targets-clear").listeners.click();
+    expect(changed).toHaveBeenLastCalledWith({ max_titanium: 9000, max_credits: 5 });
   });
 
   it("shows a fraction with a comma and reads it back", () => {

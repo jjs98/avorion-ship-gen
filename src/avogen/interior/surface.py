@@ -18,6 +18,11 @@ _RIM = 0.03
 # most engine faces (a mirrored pair is one), and the smallest as a share of the largest
 _HOUSINGS = 8
 _LEAST_HOUSING = 0.2
+# engines belong to the stern: a face further forward than this share of the ship's length is one
+# only if it is about as large as the largest, and never beyond the second share
+_ASTERN, _AHEAD, _LARGE = 0.1, 0.35, 0.5
+# where the stern glows on at least this share of its area, only the light is made of engines
+_LIT = 0.04
 # a face longer than this many times its height counts as smaller: a bar is no housing
 _LONG = 3.0
 # least depth of an engine as a share of the shorter edge of its face
@@ -215,6 +220,15 @@ class Surface:
         if _housing(stern) is None:
             stern.least = smallest
         most = _HOUSINGS if limit is None else min(limit, _HOUSINGS)
+        rear = float(self.grid.lines[2][stern.end[stern.end >= 0].min()])
+        lit = self._lit(stern, rear)
+        if lit is not None:
+            stern.open &= lit
+            if _housing(stern) is None:
+                stern.least = 0.0
+            if _housing(stern) is None:
+                stern.open[:] = True
+                stern.least, lit = smallest, None
         while len(patches) < most:
             found = _housing(stern)
             if found is None or patches and found[0] < _LEAST_HOUSING / 2 * patches[0][0]:
@@ -222,10 +236,25 @@ class Surface:
             # a pair of small nacelles that end behind the rest counts with both faces
             nacelles = self.half and found[3][0] > self.half and patches and found[1] < patches[0][1]
             shown = found[0] * (2 if nacelles else 1)
-            if not patches or shown >= _LEAST_HOUSING * patches[0][0]:
+            forward = (float(self.grid.lines[2][found[1]]) - rear) / self.hull.length
+            share = _LARGE if forward > _ASTERN else _LEAST_HOUSING
+            if not patches or shown >= share * patches[0][0] and forward <= _AHEAD:
                 patches.append(found)
             stern.close(found)
         return stern, patches
+
+    def _lit(self, stern: "_Stern", rear: float) -> np.ndarray | None:
+        """The columns (of the right half) whose end glows at the stern, None if that is only a
+        small part of it."""
+        index = np.indices(stern.end.shape)
+        ends = np.maximum(stern.end, 0)
+        astern = (stern.end >= 0) & (
+            self.grid.lines[2][ends] - rear <= 2 * _ASTERN * self.hull.length)
+        lit = astern & self.hull.lights[index[0], index[1], ends]
+        area = np.outer(self.grid.widths[0], self.grid.widths[1])
+        if not lit.any() or area[lit].sum() < _LIT * area[astern].sum():
+            return None
+        return lit[self.half:]
 
     def _stern_columns(self) -> "_Stern | None":
         hull, half = self.hull, self.half
@@ -237,7 +266,7 @@ class Surface:
         # doors
         bad = self.taken | hull.occupied & ~hull.full
         if hull.cut:
-            bad &= ~hull.wedges | self.taken
+            bad &= ~(hull.wedges | hull.lights) | self.taken
         for cube in self.cubes:
             lower, upper = cube.box
             if cube.name == "Hangar" and cube.look // 2 == 2:  # its door looks to the side

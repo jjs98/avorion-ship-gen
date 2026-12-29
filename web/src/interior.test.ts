@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { jobApi, type InteriorChoices, type InteriorValues } from "./api";
 import { DEFAULT_SETTINGS, Generator, type GeneratorApi, type Store } from "./generate";
 import {
-  armorLabel, buildingText, choicesLoader, groupNotes, isOn, materialHint, setAmount, setOn, valueRows,
+  armorLabel, buildingText, choicesLoader, costRows, groupNotes, isOn, materialHint, setAmount, setOn, valueRows,
 } from "./interior";
 
 const choices: InteriorChoices = {
@@ -80,8 +80,14 @@ describe("values", () => {
     expect(found.get("Strom erzeugt")).toBe("1,93 GW");
     expect(found.get("Strom verbraucht")).toBe("460 MW");
     expect(found.get("Crew nötig / Plätze")).toBe("3 / 9");
-    expect(found.get("Kosten (Credits)")).toBe("27.992");
-    expect(found.get("Kosten (Material)")).toBe("13.419");
+  });
+
+  it("lists the costs by resource, with a sum if there are several", () => {
+    const costs = (by_material?: number[]) => costRows({ ...values, by_material });
+    expect(costs([0, 13419, 0, 0, 0, 0, 0])).toEqual([["Credits", "27.992"], ["Titan", "13.419"]]);
+    expect(costs([400, 13019, 0, 0, 0, 0, 0])).toEqual([
+      ["Credits", "27.992"], ["Eisen", "400"], ["Titan", "13.019"], ["Material gesamt", "13.419"]]);
+    expect(costs()).toEqual([["Credits", "27.992"], ["Material gesamt", "13.419"]]);
   });
 
   it("shows places of academy and clones only if there are any", () => {

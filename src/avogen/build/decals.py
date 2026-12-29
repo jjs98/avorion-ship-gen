@@ -19,7 +19,7 @@ _BLUR = 0.8
 # entries (a head-on look counts 1) per face cell: fewer and a square is unseen
 _SEEN = 0.5
 # share of the entries of a square that must be of an accent, so that it becomes one
-_ACCENT_SHARE = 0.35
+_ACCENT_SHARE = 0.25
 # a square gets another colour than its box only if that is this much closer (CIELAB),
 # without and with fine detail
 _MARGIN = {False: 6.0, True: 4.0}

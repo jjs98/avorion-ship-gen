@@ -18,7 +18,7 @@ from avogen.build import grid, merge, occupancy, solver
 from avogen.build.camera import Camera
 from avogen.shipfile import Block, Ship
 
-MAX_BLOCKS = 2000
+MAX_BLOCKS = 4000
 MAX_COLORS = coloring.MAX_COLORS  # of a ship
 # paints of the plates and cells; colour fields may add tones
 _PAINTS = 5

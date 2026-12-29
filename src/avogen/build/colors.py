@@ -80,6 +80,8 @@ _ACCENT_MOST, _ACCENT_LARGE = 0.25, 0.02
 _ACCENT_SPOT, _ACCENT_SPOT_SHARE = 4, 1e-4  # pixels that hang together
 # accents look pale on a ship: their distance from grey grows by this, at the same brightness
 _ACCENT_BOOST = 1.5
+# no light is a colour of nearly the hue of a main colour that is this saturated
+_SHEEN = 0.08, 0.4
 # a colour glows if it is rare, this bright and saturated, this much more colourful
 # (saturation * value) than the dull colours and this much brighter than the main colour
 _GLOW_VALUE, _GLOW_SATURATION, _GLOW_SHARE = 0.85, 0.5, 0.2
@@ -411,10 +413,13 @@ def _lights(palette: list, pixels) -> tuple[list, list[int]]:
     far brighter in an image than the ship around them, such as engines."""
     lights = []
     palette = list(palette)
+    main_hue, main_saturation, _ = colorsys.rgb_to_hsv(*(v / 255 for v in palette[0]))
     for k in range(1, len(palette)):  # never the main colour
         hue, saturation, _ = colorsys.rgb_to_hsv(*(v / 255 for v in palette[k]))
         if not _LIGHT_HUES[0] <= hue <= _LIGHT_HUES[1] or saturation < 0.3:
             continue
+        if main_saturation >= _SHEEN[1] and abs(hue - main_hue) <= _SHEEN[0]:
+            continue  # the sheen of a ship of this colour
         for image, core in pixels:
             own = image[core]
             mine = own[accent_of(own, [palette[k]]) == 0]

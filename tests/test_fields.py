@@ -40,7 +40,7 @@ def build(mesh, image, **options):
     options = HullOptions(**{"resolution": 128, "symmetry": "off", **options})
     result = build_ship(mesh, Image.new("RGBA", (8, 8)), options, image)
     assert check_ship(result.ship) == []
-    assert min(min(b.size) for b in result.ship.blocks) >= 0.0045 * options.length
+    assert min(min(b.size) for b in result.ship.blocks) >= 0.0011 * options.length
     return result
 
 
@@ -63,7 +63,7 @@ def test_a_small_patch_becomes_one_thin_block_on_the_face():
     [field] = fields(ship)
     assert field.color == "ff3c3c3c"
     top = max(b.upper[1] for b in ship.blocks if b is not field)
-    assert field.lower[1] == pytest.approx(top) and field.size[1] == pytest.approx(0.153, rel=0.01)
+    assert field.lower[1] == pytest.approx(top) and field.size[1] == pytest.approx(0.036, rel=0.01)
     # within the face, not over its edges
     assert -6 < field.lower[0] < 3 < field.upper[0] < 6
     assert len({b.color for b in ship.blocks}) == 2 and len(ship.blocks) <= 3

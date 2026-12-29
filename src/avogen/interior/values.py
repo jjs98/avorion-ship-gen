@@ -57,6 +57,8 @@ class Values:
     resources: float
     durability: float
     estimated: tuple[str, ...] = ()
+    # the resources by material number, from iron to avorion
+    by_material: tuple[float, ...] = (0.0,) * 7
 
 
 @dataclass
@@ -139,13 +141,17 @@ def compute(parts: list[Part], data: dict) -> dict[str, float]:
     total = dict.fromkeys(
         ("money", "resources", "durability", "processing_power", "energy_required"), 0.0)
     volume_by_type, masses = {}, []
+    by_material = [0.0] * 7
     for part in parts:
         entry = components[part.name]
         volume_by_type[part.name] = volume_by_type.get(part.name, 0) + part.volume
         for key in total:
             if not (key == "energy_required" and part.name in PLACE_ENERGY):
                 value = entry[key][part.material] * part.volume
-                total[key] += math.ceil(value - _NOISE) if key in ROUNDED_UP else value
+                value = math.ceil(value - _NOISE) if key in ROUNDED_UP else value
+                total[key] += value
+                if key == "resources":
+                    by_material[int(part.material)] += value
         masses.append(entry["density"][part.material] * part.volume)
 
     mass = sum(masses)
@@ -217,6 +223,7 @@ def compute(parts: list[Part], data: dict) -> dict[str, float]:
     return {
         **total,
         **crew,
+        "by_material": tuple(by_material),
         "mass": mass,
         "thrust": thrust,
         "max_velocity": speed["base"] + speed["slope"] * math.log1p(thrust / speed["scale"]),
@@ -288,6 +295,7 @@ class SizeValues:
     yaw: float
     pitch: float
     roll: float
+    by_material: tuple[float, ...] = (0.0,) * 7
 
 
 class Resized:
@@ -300,6 +308,7 @@ class Resized:
         self.costs = {
             key: np.array([components[p.name][key][p.material] * p.volume for p in parts])
             for key in ROUNDED_UP}
+        self.materials = np.array([int(p.material) for p in parts])
         self.power = sum(
             components[p.name]["processing_power"][p.material] * p.volume for p in parts)
         self.boxes = {}
@@ -319,8 +328,9 @@ class Resized:
 
     def at(self, factor: float) -> SizeValues:
         cube = factor ** 3
-        costs = {key: float(np.ceil(value * cube - _NOISE).sum())
-                 for key, value in self.costs.items()}
+        each = {key: np.ceil(value * cube - _NOISE) for key, value in self.costs.items()}
+        costs = {key: float(value.sum()) for key, value in each.items()}
+        by_material = tuple(np.bincount(self.materials, each["resources"], 7).tolist())
         thrust, hangar, torpedoes = (
             float((k * np.maximum(sizes * factor - t, 0).prod(1)).sum())
             for sizes, t, k in self.boxes.values())
@@ -334,4 +344,4 @@ class Resized:
             sockets=1 + sum(power >= needed for needed in self.data["socket_thresholds"]),
             hangar=hangar, torpedoes=torpedoes,
             max_velocity=speed["base"] + speed["slope"] * math.log1p(thrust / speed["scale"]),
-            yaw=rates[0], pitch=rates[1], roll=rates[2])
+            yaw=rates[0], pitch=rates[1], roll=rates[2], by_material=by_material)

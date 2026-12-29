@@ -92,6 +92,10 @@ textarea { resize: vertical; min-height: 4.5em; }
 .error { color: #ff9a8f; }
 .warn { margin: 0; color: #ffc53d; font-size: 12px; overflow-wrap: anywhere; }
 .warn:empty { display: none; }
+.panel .resources { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+.resources legend { padding: 0; margin-bottom: 4px; font-weight: 600; }
+.resources div { display: flex; flex-direction: column; gap: 4px; }
+.resources input { width: 100%; min-width: 0; }
 summary { cursor: pointer; padding: 2px 0; }
 summary h2 { display: inline; }
 #interior-box[open] { display: flex; flex-direction: column; gap: 8px; }
@@ -99,9 +103,10 @@ summary h2 { display: inline; }
 .parts li { display: grid; grid-template-columns: minmax(0, 1fr) 100px; align-items: center; gap: 2px 8px; min-height: 30px; }
 .parts li + li { margin-top: 4px; }
 .parts p { grid-column: 1 / -1; font-size: 12px; }
+#values-box h3 { margin: 12px 0 4px; font-size: 1em; }
 #values-box .notes { margin-top: 10px; }
 #more-notes { margin-top: 8px; }
-#targets-box[open] { display: flex; flex-direction: column; gap: 8px; }
+#targets-box[open], #costs-box[open] { display: flex; flex-direction: column; gap: 8px; }
 /* greyed out once, not once per nested fieldset */
 .panel fieldset:disabled fieldset { opacity: 1; }
 .checks li { display: flex; gap: 8px; padding: 4px 0; overflow-wrap: anywhere; }

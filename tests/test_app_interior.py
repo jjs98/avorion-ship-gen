@@ -117,9 +117,14 @@ def test_the_engines_stay_at_the_stern_when_bow_and_stern_are_swapped(make):
     job = done_job(api)
     for flipped in (False, True):
         ship = build(api, job, flip_front=flipped, interior={})
-        centre = lambda blocks: sum(b["lower"][2] + b["upper"][2] for b in blocks) / len(blocks)
+        stern = min(b["lower"][2] for b in ship["blocks"])
         engines = [b for b in ship["blocks"] if b["type"] == ENGINE]
-        assert centre(engines) < centre(ship["blocks"])
+        # the others are hidden inside
+        seen = [e for e in engines if not any(
+            b["upper"][2] <= e["lower"][2] + 1e-6 and all(
+                b["lower"][a] < e["upper"][a] - 1e-6 and b["upper"][a] > e["lower"][a] + 1e-6
+                for a in (0, 1)) for b in ship["blocks"])]
+        assert seen and all(e["lower"][2] - stern < 3 for e in seen)  # of 30
 
 
 def limit_notes(ship):
@@ -146,7 +151,7 @@ def test_the_hint_about_the_block_limit_only_when_something_was_dropped(make, mo
     ship = build(api, job, detail=2000, interior={})
     assert bool(limit_notes(ship)) == bool(dropped)
     if dropped:
-        assert "1100" in limit_notes(ship)[0]
+        assert "2600" in limit_notes(ship)[0]
     # from the cache the same, and never without an interior
     assert build(api, job, detail=2000, interior={}) == ship
     assert not limit_notes(build(api, job, detail=2000))
@@ -166,7 +171,7 @@ def test_a_hull_that_does_not_keep_the_limit_is_built_without_it(make, monkeypat
     ship = build(api, job, detail=500, interior={})
     assert ship["values"]
     note = ship["interior_notes"][0]
-    assert "Hülle" in note and "1100" not in note
+    assert "Hülle" in note and "2600" not in note
     assert build(api, job, detail=500, interior={}) == ship
     assert build(api, job, detail=500, interior={"ship_class": "miner"})["interior_notes"][0] == note
 

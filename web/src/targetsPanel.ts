@@ -1,6 +1,6 @@
-// Draws the section "Zielvorgaben"; its fields are in index.html.
+// Draws the sections "Höchstkosten" and "Zielvorgaben"; their fields are in index.html.
 import type { InteriorChoices, TargetSettings } from "./api";
-import { parseTarget, setTarget, TARGET_LABELS, WHOLE, type TargetName } from "./targets";
+import { isLimit, parseTarget, setTarget, TARGET_LABELS, WHOLE, type TargetName } from "./targets";
 
 const element = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 const names = Object.keys(TARGET_LABELS) as TargetName[];
@@ -19,13 +19,17 @@ export class TargetsPanel {
     for (const name of names) {
       field(name).addEventListener("input", () => this.read(name));
     }
-    element("targets-clear").addEventListener("click", () => {
-      for (const name of names) {
-        field(name).value = "";
-        write(`error-${name}`, "");
-      }
-      this.change(undefined);
-    });
+    for (const [id, limits] of [["costs-clear", true], ["targets-clear", false]] as const) {
+      element(id).addEventListener("click", () => {
+        let left = this.targets;
+        for (const name of names.filter((n) => isLimit(n) === limits)) {
+          field(name).value = "";
+          write(`error-${name}`, "");
+          left = setTarget(left, name, undefined);
+        }
+        this.change(left);
+      });
+    }
   }
 
   private read(name: TargetName): void {
@@ -48,13 +52,16 @@ export class TargetsPanel {
 
   draw(targets: TargetSettings | undefined, enabled: boolean, usable: boolean): void {
     this.targets = targets;
-    element("targets-box").hidden = !this.offered;
+    element("targets-box").hidden = element("costs-box").hidden = !this.offered;
     const set = this.offered ? Object.keys(targets ?? {}).length : 0;
-    write("length-note", set && enabled ? "Die Zielvorgaben können die Länge ändern." : "");
+    write("length-note", set && enabled ? "Höchstkosten und Zielvorgaben können die Länge ändern." : "");
     if (!this.offered) return;
-    write("targets-count", set ? `${set} gesetzt` : "");
-    element<HTMLFieldSetElement>("targets").disabled = !usable || !enabled;
-    element("targets-off").hidden = enabled;
+    for (const [id, limits] of [["costs", true], ["targets", false]] as const) {
+      const own = Object.keys(targets ?? {}).filter((name) => isLimit(name) === limits).length;
+      write(`${id}-count`, own ? `${own} gesetzt` : "");
+      element<HTMLFieldSetElement>(id).disabled = !usable || !enabled;
+      element(`${id}-off`).hidden = enabled;
+    }
     for (const name of names) {
       const input = field(name);
       // not while typing

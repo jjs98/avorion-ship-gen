@@ -36,7 +36,7 @@ from avogen.build import colors as coloring
 from avogen.build.hull import BuildError, BuildResult, HullOptions, build_ship
 from avogen.interior.layout import build_interior
 from avogen.interior.options import CLASSES, EXTRAS, MATERIALS, OPTIONAL
-from avogen.interior.targets import AGILITY_WORDS, build_with_targets
+from avogen.interior.targets import AGILITY_WORDS, RESOURCES, build_with_targets
 from avogen.interior.values import Values
 from avogen.shape.cutout import COMBINED, MAX_IMAGES, numbered
 from avogen.shape.setup import REPO_DIR
@@ -48,7 +48,7 @@ KEEP_JOBS = 20
 MAX_UPLOAD = 20 * 1024 * 1024
 MAX_TOTAL = 60 * 1024 * 1024  # of all images of a job
 # blocks of hull and colour fields if an interior has to fit in as well
-HULL_WITH_INTERIOR = 1100
+HULL_WITH_INTERIOR = 2600
 MAX_PIXELS = 40_000_000
 AI_TIMEOUT = 600  # seconds for one step; it normally takes less than one minute
 IMAGE_FORMATS = ("PNG", "JPEG", "WEBP", "BMP")
@@ -89,7 +89,7 @@ class BuildOptions(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
-    detail: int = Field(800, ge=300, le=2000)
+    detail: int = Field(1200, ge=300, le=2000)
     symmetry: Literal["auto", "on", "off"] = "auto"
     # length along the long axis in the units of the game
     length: float = Field(30.0, ge=5, le=2000, allow_inf_nan=False)
@@ -876,6 +876,7 @@ _TARGET_SWITCHES = {
     "--kosten": "max_credits", "--materialmenge": "max_material", "--slots": "min_slots",
     "--jaeger": "min_fighters", "--torpedos": "min_torpedoes", "--tempo": "min_speed",
     "--wendigkeit": "min_agility",
+    **{f"--max-{label.lower()}": f"max_{name}" for name, label in zip(RESOURCES, MATERIALS)},
 }
 
 
@@ -913,7 +914,8 @@ _USAGE = f"""Aufruf: mise run ship -- [Schalter] <Bild> [weitere Bilder desselbe
   --ohne Teil,...              weglassen
 Zielvorgaben (nur mit Innenleben, sie können die Länge ändern):
   --kosten Zahl                höchstens so viele Credits
-  --materialmenge Zahl         höchstens so viel Material
+  --materialmenge Zahl         höchstens so viel Material insgesamt
+  --max-eisen Zahl, --max-titan Zahl, --max-naonit ... höchstens so viel von diesem Rohstoff
   --slots Zahl                 mindestens so viele Systemslots
   --jaeger Zahl                Platz für mindestens so viele kleine Jäger (große brauchen bis zu 8-mal so viel)
   --torpedos Zahl              mindestens so viel Torpedo-Lagerplatz (ein Torpedo braucht 1 bis 25)

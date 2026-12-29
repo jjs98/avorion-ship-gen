@@ -16,7 +16,7 @@ from avogen.interior.options import CLASSES, InteriorOptions
 from avogen.interior.targets import (
     AGILITY, FIGHTER_SPACE, KNOWLEDGE, Targets, build_with_targets, impossible,
 )
-from avogen.interior.values import ship_values
+from avogen.interior.values import Resized, ship_values
 from avogen.shipfile import Block, Ship
 
 GREY, RED = "ff808080", "ffc03020"
@@ -224,10 +224,10 @@ def test_a_tiny_ship_grows():
 
 def test_a_hull_at_the_block_limit_has_no_room():
     boxes = [((x, y, z), (x + 1, y + 1, z + 1), GREY)
-             for x in range(10) for y in range(10) for z in range(20)]
-    # glowing blocks keep their place: nothing can be merged or filled
+             for x in range(10) for y in range(10) for z in range(MAX_BLOCKS // 100)]
+    # blocks that are neither hull nor light keep their place: nothing can be merged or filled
     full = ship_of(*boxes)
-    full.blocks = [replace(b, type=150) for b in full.blocks]
+    full.blocks = [replace(b, type=5) for b in full.blocks]
     result = build_with_targets(full, InteriorOptions(), Targets(min_speed=300))
     found = check(result, "speed")
     assert not found.met and "Blöcke" in found.reason
@@ -478,3 +478,24 @@ def test_a_limit_that_leaves_room_without_any_gain_is_still_the_reason():
     found = check(result, "slots")
     assert check(result, "material").met and not found.met
     assert "die Materialgrenze lässt" in found.reason
+
+
+def test_the_resources_add_up_and_scale_with_the_ship():
+    values = plain().values
+    assert values.by_material[1] > 0 and values.by_material[0] > 0  # dampeners are of iron
+    assert sum(values.by_material) == values.resources
+    ship = plain().ship
+    assert Resized(ship).at(1.5).by_material == ship_values(scaled(ship, 1.5)).by_material
+
+
+def test_a_limit_for_one_resource_shrinks_the_ship():
+    titanium = plain().values.by_material[1]
+    result = aimed(max_titanium=titanium / 2, max_iron=1e6)
+    assert all(c.met for c in result.checks) and result.scale < 1
+    assert check(result, "titanium").reached == result.result.values.by_material[1] <= titanium / 2
+
+
+def test_a_resource_that_the_ship_needs_cannot_be_forbidden():
+    found = check(aimed(max_titanium=0), "titanium")
+    assert not found.met and "Titan" in found.reason
+    assert check(aimed(max_avorion=0), "avorion").met

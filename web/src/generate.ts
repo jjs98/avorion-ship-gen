@@ -39,7 +39,7 @@ export interface GeneratorState {
 }
 
 export const DEFAULT_SETTINGS: BuildSettings = {
-  detail: 800, symmetry: "auto", length: 30, flip_front: false, flip_up: false, glow: true, turn: false,
+  detail: 1200, symmetry: "auto", length: 30, flip_front: false, flip_up: false, glow: true, turn: false,
   layers: "auto", align: "auto", shape: 0, lay: "auto", paint: "normal",
 };
 export const MAX_IMAGES = 6;

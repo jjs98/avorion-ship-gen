@@ -11,6 +11,7 @@ export interface Ship {
   name: string;
   size: number[];
   blocks: ShipBlock[];
+  values?: InteriorValues | null; // missing from older servers
 }
 
 export interface JobStatus {
@@ -38,7 +39,14 @@ export interface BuildSettings {
 
 export interface TargetSettings {
   max_credits?: number;
-  max_material?: number;
+  max_material?: number; // all resources together
+  max_iron?: number;
+  max_titanium?: number;
+  max_naonite?: number;
+  max_trinium?: number;
+  max_xanion?: number;
+  max_ogonite?: number;
+  max_avorion?: number;
   min_slots?: number;
   min_fighters?: number;
   min_torpedoes?: number;
@@ -47,7 +55,7 @@ export interface TargetSettings {
 }
 
 export interface Check {
-  name: string; // credits, material, slots, fighters, torpedoes, speed or agility
+  name: string; // credits, material, a resource, slots, fighters, torpedoes, speed or agility
   wanted: number | string;
   reached: number;
   met: boolean;
@@ -88,6 +96,7 @@ export interface InteriorValues {
   stored_energy: number; shield: number; cargo: number; hangar: number; torpedoes: number;
   sockets: number; crew_needed: number; crew_places: number; academy_places: number;
   cloning_places: number; money: number; resources: number; estimated: string[];
+  by_material?: number[]; // resources by material number
 }
 
 export interface GeneratedShip extends Ship {
@@ -99,7 +108,6 @@ export interface GeneratedShip extends Ship {
   shapes?: number[]; // images that have a shape
   images?: number; // of the job
   one_sided?: number; // parts of a symmetric ship that are on one side only
-  values?: InteriorValues | null;
   interior_notes?: string[]; // those of the notes that are about the interior
   interior?: InteriorSettings | null; // built with; missing from older servers
   checks?: Check[];

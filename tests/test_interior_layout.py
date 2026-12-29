@@ -10,6 +10,7 @@ from scipy.spatial import ConvexHull
 
 from avogen.blockshapes import block_vertices, shape_of
 from avogen.build.hull import MAX_BLOCKS, HullOptions, build_ship, check_ship, link
+from avogen.interior import layout
 from avogen.interior.layout import _LEVELS, _Cube, _Hull, _Packing, _rest, _stern, brighten, build_interior
 from avogen.interior.options import ALWAYS, CLASSES, LABELS, InteriorOptions
 from avogen.shipfile import Block, Ship, read_ship, write_ship
@@ -280,9 +281,8 @@ def pyramid(steps):
 def test_a_stepped_stern_gets_no_needles(steps, ship_class):
     result = build_interior(pyramid(steps), InteriorOptions(ship_class=ship_class))
     assert check_ship(result.ship) == []
-    engines = engines_of(result)
-    assert 0 < len(engines) <= 20
-    for b in engines:
+    assert 0 < len(engines_of(result)) <= 20
+    for b in seen_from_behind(result.ship):
         assert b.size[2] <= 6.5 * min(b.size[:2]) and min(b.size[:2]) >= 0.45, b.size
 
 
@@ -630,8 +630,8 @@ def test_a_launcher_that_cannot_look_forward_is_left_out_with_a_note():
 
 
 def test_engines_that_cannot_be_seen_are_noted():
-    # glowing blocks keep their place
-    ship = ship_of(box((-4, -3, -12), (4, 3, 12)), box((-4, -3, -16), (4, 3, -12), BLUE, 150))
+    # blocks that are neither hull nor light keep their place
+    ship = ship_of(box((-4, -3, -12), (4, 3, 12)), box((-4, -3, -16), (4, 3, -12), BLUE, 5))
     result = build_interior(ship, InteriorOptions())
     assert result.stern == 0 and result.placed["Engine"] > 0
     assert any("von hinten" in note for note in result.notes)
@@ -667,7 +667,8 @@ def test_a_hull_with_many_blocks_still_gets_an_interior(options):
     assert check_ship(result.ship) == []
 
 
-def test_a_hull_without_room_for_blocks_says_what_to_do():
+def test_a_hull_without_room_for_blocks_says_what_to_do(monkeypatch):
+    monkeypatch.setattr(layout, "MAX_BLOCKS", 2000)
     hull = tiled()
     filler = [
         box((-6 + i / 4, -4 + j / 2, 18), (-5.75 + i / 4, -3.5 + j / 2, 18.25), BLUE if (i + j) % 2 else RED)
@@ -801,3 +802,28 @@ def test_a_full_hull_gets_smaller_mandatory_parts_instead_of_none(monkeypatch):
     assert result.ship is not hull and len(result.ship.blocks) <= needed - 60
     assert all(result.placed.get(name, 0) > 0 for name in ALWAYS)
     assert {b.look // 2 for b in result.ship.blocks if b.type == 14} == {0, 1, 2}
+
+
+def test_only_the_glowing_part_of_the_stern_gets_engines():
+    ship = ship_of(
+        box((-6, -1, 0), (6, 1, 20)), box((-3, 1, 7), (3, 3, 18)),
+        box((-3, -0.8, -0.3), (3, 0.8, 0), "ff56aeff", 150))
+    result = build_interior(ship, InteriorOptions())
+    assert check_ship(result.ship) == []
+    seen = seen_from_behind(result.ship)
+    assert seen and all(b.lower[2] == pytest.approx(-0.3) for b in seen)
+    assert all(b.color == brighten("ff56aeff", 1) for b in seen)
+
+
+def test_a_step_far_ahead_of_the_stern_gets_no_engine():
+    ship = ship_of(box((-6, -3, 0), (6, 3, 24)), box((-2, 3, 12), (2, 5, 20)))
+    seen = seen_from_behind(build_interior(ship, InteriorOptions()).ship)
+    assert seen and all(b.lower[2] < 2.4 for b in seen)
+
+
+def seen_from_behind(ship):
+    """The engines with nothing behind them."""
+    return [e for e in ship.blocks if e.type == 3 and not any(
+        o is not e and o.upper[2] <= e.lower[2] + 1e-6
+        and all(o.lower[a] < e.upper[a] - 1e-6 and o.upper[a] > e.lower[a] + 1e-6 for a in (0, 1))
+        for o in ship.blocks)]

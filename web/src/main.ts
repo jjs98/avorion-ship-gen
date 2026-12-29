@@ -228,7 +228,7 @@ function drawStage(): void {
   const key = (tab === "create" ? state.shipJob : current) ?? "";
   write("rebuilding", tab === "create" && state.building && ship
     ? buildingText(state.ship, state.settings.interior) : "");
-  interior.showValues(tab === "create" ? state.ship : undefined);
+  interior.showValues(ship);
 
   // a failure is shown by stageMessage
   if (ship && !catalog) loadCatalog().catch(() => {});

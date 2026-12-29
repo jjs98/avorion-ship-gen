@@ -10,8 +10,9 @@ from pydantic import BaseModel, ConfigDict, Field
 from avogen.interior.options import (
     ALWAYS, ARMOR, CLASSES, EXTRAS, LABELS, MATERIALS, OPTIONAL, InteriorOptions, buildable,
 )
-from avogen.interior.targets import AGILITY, AGILITY_WORDS, Targets, impossible
-from avogen.interior.values import Values, load_data, usable_material
+from avogen.interior.targets import AGILITY, AGILITY_WORDS, RESOURCES, Targets, impossible
+from avogen.interior.values import Values, load_data, part_of, ship_values, usable_material
+from avogen.shipfile import Ship
 
 ARMOR_LABELS = {"none": "Keine", "low": "Wenig", "medium": "Mittel", "high": "Viel"}
 HELP = {
@@ -41,7 +42,8 @@ FIELD_LABELS = {
     "amounts": "Mengen", "select": "Wählbare Teile", "extras": "Extras",
 }
 TARGET_LABELS = {
-    "max_credits": "Höchstkosten (Credits)", "max_material": "Höchstmenge Material",
+    "max_credits": "Höchstkosten (Credits)", "max_material": "Höchstmenge Material (gesamt)",
+    **{f"max_{name}": f"Höchstmenge {label}" for name, label in zip(RESOURCES, MATERIALS)},
     "min_slots": "Slots mindestens", "min_fighters": "Kleine Jäger mindestens",
     "min_torpedoes": "Torpedo-Lagerplatz mindestens", "min_speed": "Tempo mindestens (m/s)",
     "min_agility": "Wendigkeit mindestens",
@@ -86,6 +88,13 @@ class TargetSettings(BaseModel):
 
     max_credits: float | None = _target(1e15)
     max_material: float | None = _target(1e15)
+    max_iron: float | None = _target(1e15)
+    max_titanium: float | None = _target(1e15)
+    max_naonite: float | None = _target(1e15)
+    max_trinium: float | None = _target(1e15)
+    max_xanion: float | None = _target(1e15)
+    max_ogonite: float | None = _target(1e15)
+    max_avorion: float | None = _target(1e15)
     min_slots: int | None = _target(1000)
     min_fighters: int | None = _target(1e5)
     min_torpedoes: float | None = _target(1e7)
@@ -150,6 +159,17 @@ def values_json(values: Values, placed: dict) -> dict:
     # the model names components as the data file does
     found["estimated"] = german(values.estimated)
     return found
+
+
+def file_values(ship: Ship) -> dict | None:
+    """The values of a ship from a file, None if it has no blocks."""
+    if not ship.blocks:
+        return None
+    data, placed = load_data(), {}
+    for block in ship.blocks:
+        part = part_of(block, data)[0]
+        placed[part.name] = placed.get(part.name, 0.0) + part.volume
+    return values_json(ship_values(ship), placed)
 
 
 def german(estimated: tuple) -> list[str]:

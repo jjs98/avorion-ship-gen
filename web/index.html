@@ -113,6 +113,67 @@
         <p id="build-error" class="error" role="alert"></p>
         <button type="button" id="rebuild" hidden>Erneut bauen</button>
 
+        <details id="costs-box" open hidden>
+          <summary><h2>Höchstkosten</h2> <span id="costs-count" class="note"></span></summary>
+          <p id="costs-off" class="note" hidden>Ohne Innenleben wirken die Höchstkosten nicht.</p>
+          <fieldset id="costs">
+            <p class="note">Ist das Schiff zu teuer, wird es kleiner gebaut.</p>
+            <label for="target-max_credits">Credits</label>
+            <input type="text" id="target-max_credits" inputmode="decimal" placeholder="egal" autocomplete="off" aria-describedby="impossible-max_credits error-max_credits">
+            <p id="impossible-max_credits" class="warn" role="status"></p>
+            <p id="error-max_credits" class="error" role="alert"></p>
+            <label for="target-max_material">Material gesamt</label>
+            <input type="text" id="target-max_material" inputmode="decimal" placeholder="egal" autocomplete="off" aria-describedby="impossible-max_material error-max_material">
+            <p id="impossible-max_material" class="warn" role="status"></p>
+            <p id="error-max_material" class="error" role="alert"></p>
+            <fieldset class="resources"><legend>Je Rohstoff</legend>
+              <div>
+                <label for="target-max_iron">Eisen</label>
+                <input type="text" id="target-max_iron" inputmode="decimal" placeholder="egal" autocomplete="off" aria-describedby="impossible-max_iron error-max_iron">
+                <p id="impossible-max_iron" class="warn" role="status"></p>
+                <p id="error-max_iron" class="error" role="alert"></p>
+              </div>
+              <div>
+                <label for="target-max_titanium">Titan</label>
+                <input type="text" id="target-max_titanium" inputmode="decimal" placeholder="egal" autocomplete="off" aria-describedby="impossible-max_titanium error-max_titanium">
+                <p id="impossible-max_titanium" class="warn" role="status"></p>
+                <p id="error-max_titanium" class="error" role="alert"></p>
+              </div>
+              <div>
+                <label for="target-max_naonite">Naonit</label>
+                <input type="text" id="target-max_naonite" inputmode="decimal" placeholder="egal" autocomplete="off" aria-describedby="impossible-max_naonite error-max_naonite">
+                <p id="impossible-max_naonite" class="warn" role="status"></p>
+                <p id="error-max_naonite" class="error" role="alert"></p>
+              </div>
+              <div>
+                <label for="target-max_trinium">Trinium</label>
+                <input type="text" id="target-max_trinium" inputmode="decimal" placeholder="egal" autocomplete="off" aria-describedby="impossible-max_trinium error-max_trinium">
+                <p id="impossible-max_trinium" class="warn" role="status"></p>
+                <p id="error-max_trinium" class="error" role="alert"></p>
+              </div>
+              <div>
+                <label for="target-max_xanion">Xanion</label>
+                <input type="text" id="target-max_xanion" inputmode="decimal" placeholder="egal" autocomplete="off" aria-describedby="impossible-max_xanion error-max_xanion">
+                <p id="impossible-max_xanion" class="warn" role="status"></p>
+                <p id="error-max_xanion" class="error" role="alert"></p>
+              </div>
+              <div>
+                <label for="target-max_ogonite">Ogonit</label>
+                <input type="text" id="target-max_ogonite" inputmode="decimal" placeholder="egal" autocomplete="off" aria-describedby="impossible-max_ogonite error-max_ogonite">
+                <p id="impossible-max_ogonite" class="warn" role="status"></p>
+                <p id="error-max_ogonite" class="error" role="alert"></p>
+              </div>
+              <div>
+                <label for="target-max_avorion">Avorion</label>
+                <input type="text" id="target-max_avorion" inputmode="decimal" placeholder="egal" autocomplete="off" aria-describedby="impossible-max_avorion error-max_avorion">
+                <p id="impossible-max_avorion" class="warn" role="status"></p>
+                <p id="error-max_avorion" class="error" role="alert"></p>
+              </div>
+            </fieldset>
+            <button type="button" id="costs-clear">Höchstkosten löschen</button>
+          </fieldset>
+        </details>
+
         <details id="interior-box" hidden>
           <summary><h2>Innenleben</h2> <span id="interior-state" class="note"></span></summary>
           <label><input type="checkbox" id="interior-on"> Innenleben einbauen</label>
@@ -123,14 +184,6 @@
               <summary>Zielvorgaben <span id="targets-count" class="note"></span></summary>
               <p id="targets-off" class="note" hidden>Ohne Innenleben wirken die Zielvorgaben nicht.</p>
               <fieldset id="targets">
-              <label for="target-max_credits">Höchstkosten (Credits)</label>
-              <input type="text" id="target-max_credits" inputmode="decimal" placeholder="egal" autocomplete="off" aria-describedby="impossible-max_credits error-max_credits">
-              <p id="impossible-max_credits" class="warn" role="status"></p>
-              <p id="error-max_credits" class="error" role="alert"></p>
-              <label for="target-max_material">Höchstmenge Material</label>
-              <input type="text" id="target-max_material" inputmode="decimal" placeholder="egal" autocomplete="off" aria-describedby="impossible-max_material error-max_material">
-              <p id="impossible-max_material" class="warn" role="status"></p>
-              <p id="error-max_material" class="error" role="alert"></p>
               <label for="target-min_slots">Slots mindestens</label>
               <input type="text" id="target-min_slots" inputmode="numeric" placeholder="egal" autocomplete="off" aria-describedby="impossible-min_slots error-min_slots">
               <p id="impossible-min_slots" class="warn" role="status"></p>
@@ -152,7 +205,7 @@
               <label for="target-min_agility">Wendigkeit mindestens</label>
               <select id="target-min_agility" aria-describedby="impossible-min_agility"></select>
               <p id="impossible-min_agility" class="warn" role="status"></p>
-              <button type="button" id="targets-clear">Alle Vorgaben löschen</button>
+              <button type="button" id="targets-clear">Zielvorgaben löschen</button>
               </fieldset>
             </details>
             <label for="material">Material</label>
@@ -232,6 +285,8 @@
       <ul id="checks" class="checks" aria-label="Zielvorgaben"></ul>
       <p id="length-result" class="note"></p>
       <dl id="values"></dl>
+      <h3 id="costs-title">Kosten</h3>
+      <dl id="cost-values" aria-labelledby="costs-title"></dl>
       <ul id="interior-notes" class="notes" aria-label="Hinweise zum Innenleben"></ul>
       <details id="more-notes" hidden>
         <summary>Weitere Hinweise</summary>

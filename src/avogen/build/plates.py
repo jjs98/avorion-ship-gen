@@ -51,7 +51,7 @@ _UNDECIDED = 0.15
 _CLOSE = 0.15
 # colour fields: thickness as a share of the length, and their number by setting as a share of
 # the blocks of the hull
-_FIELD = 0.0051
+_FIELD = 0.0012  # nearly flush: thicker ones look like lumps
 _FIELDS = {"off": 0.0, "normal": 0.4, "fine": 1.0}
 # a hull of few blocks counts as this many for its fields
 _FIELD_BASE = 60
@@ -87,6 +87,11 @@ _MAST, _MAST_HEIGHT, _MAST_APART = 0.04, 0.02, 0.05
 # whole blocks take a tone of the paint that is this much closer (CIELAB) if they are seen by
 # this many samples
 _TONE_GAIN, _TONE_SEEN = 3.0, 5.0
+# slopes cannot carry fields: they become an accent that this share of what they show has
+_MARKED = 0.4
+# a colourful main colour (CIELAB) takes the place of a tone of its hue, about as bright and more
+# colourful: side by side they look like stains
+_VIVID, _VIVID_HUE, _VIVID_LIGHT = 25.0, 20.0, 12.0
 # side in lattice units of the regions whose mean colours give the main colour
 _REGION = 2
 # accents on less than this share of the surface get twice the votes
@@ -140,6 +145,8 @@ def build(mesh, image_rgba: Image.Image | None, options, analysis=None):
     pieces, best.layout = model.smoothed(
         pieces, best.pitch, best.layout,
         min(round(_RAMPS * len(pieces)), spare - min(cap, round(_KEPT * spare))))
+    if image is not None and options.paint != "off":
+        pieces, best.layout = model.toned(pieces, best.pitch, best.layout, slopes=True)
     room = min(cap, options.block_limit - len(pieces))
     limited = False
     if image is not None and len(image.palette) + len(image.tones) > 1 and cap > 0:
@@ -734,11 +741,24 @@ class _Model:
             covered = np.cumsum(total[order])
             middle.append(int(round(means[order][np.searchsorted(covered, covered[-1] / 2)])))
         self.palette[0] = tuple(middle)
+        lab = coloring._lab(np.array(self.palette, float))
+        chroma, hue = np.hypot(lab[:, 1], lab[:, 2]), np.degrees(np.arctan2(lab[:, 2], lab[:, 1]))
+        alike = [k for k in range(1, len(lab))
+                 if k not in self.accents and k not in self.glowing and chroma[k] > chroma[0]
+                 and abs((hue[k] - hue[0] + 180) % 360 - 180) <= _VIVID_HUE
+                 and abs(lab[k, 0] - lab[0, 0]) <= _VIVID_LIGHT]
+        if chroma[0] > _VIVID and alike:
+            vivid = self.palette[max(alike, key=lambda k: chroma[k])]
+            for k in (0, *alike):  # of equal colours the main one is chosen
+                self.palette[k] = vivid
 
-    def toned(self, pieces: list, pitch: int, layout: tuple | None) -> tuple:
+    def toned(self, pieces: list, pitch: int, layout: tuple | None, slopes: bool = False) -> tuple:
         """(pieces, layout) with the steps of the paints, such as lighter and darker grey, on
         whole blocks where most of what shows of a block is closer to one. This costs no
-        blocks, unlike a field. Both sides of a symmetric ship stay alike."""
+        blocks, unlike a field. Both sides of a symmetric ship stay alike.
+
+        slopes: only the slopes, which may become accents as well, and a slope that was an
+        accent without showing it takes a plain colour."""
         if not self.samples or len(self.palette) < 2:
             return pieces, layout
         plain = [k for k in range(len(self.palette))
@@ -754,14 +774,17 @@ class _Model:
 
         # what every block shows: weights and the sum of its colours
         seen, shown = np.zeros(len(pieces)), np.zeros((len(pieces), 3))
+        marked = np.zeros((len(pieces), len(self.accents)))
+        dark = [n for n, k in enumerate(self.accents) if k not in self.glowing]
         views = [self.field_samples]
         for side, (points, normals, *rest) in self.part_fields.items():
             views.append((points * (side, 1, 1), normals * (side, 1, 1), *rest))
         if self.unseen_fields:
             views.append(self.unseen_fields)
         for number, (points, normals, colours, weights) in enumerate(views):
-            use = coloring.accent_of(colours, [self.palette[k] for k in self.accents]) < 0
-            points, normals, colours, weights = (v[use] for v in (points, normals, colours, weights))
+            mark = coloring.accent_of(colours, [self.palette[k] for k in self.accents])
+            if slopes:  # a light has the hue of its reflections: slopes do not light up
+                mark = np.where(np.isin(mark, dark), mark, -1)
             lab = coloring._lab(colours)
             block = np.full(len(points), -1)
             for depth in (0, 1):  # the block may lie a little behind the surface
@@ -772,7 +795,12 @@ class _Model:
                 block = np.where(block < 0, here, block)
             hit = block >= 0
             if self.unseen_fields and number == len(views) - 1:
-                hit &= seen[block] == 0  # the mirrored side only where nothing else is seen
+                # the mirrored side only where nothing else is seen
+                hit &= (seen + marked.sum(1))[block] == 0
+            for k in range(len(self.accents)):
+                own = hit & (mark == k)
+                marked[:, k] += np.bincount(block[own], weights[own], len(pieces))
+            hit &= mark < 0
             seen += np.bincount(block[hit], weights[hit], len(pieces))
             for k in range(3):
                 shown[:, k] += np.bincount(block[hit], (weights * lab[:, k])[hit], len(pieces))
@@ -785,6 +813,7 @@ class _Model:
             pairs = twins != np.arange(len(pieces))
             seen = seen + np.where(pairs, seen[twins], 0)
             shown = shown + np.where(pairs[:, None], shown[twins], 0)
+            marked = marked + np.where(pairs[:, None], marked[twins], 0)
         # the mean colour: see decals._decide
         mean = shown / np.maximum(seen, 1e-9)[:, None]
         error = np.linalg.norm(mean[:, None] - paints, axis=2)
@@ -792,7 +821,16 @@ class _Model:
         result, changed = [], {}
         for number, piece in enumerate(pieces):
             colour = piece[3]
-            if colour in plain and seen[number] >= _TONE_SEEN:
+            every = seen[number] + marked[number].sum()
+            if slopes and piece[2] and every >= _TONE_SEEN:
+                share = marked[number] / every
+                if len(share) and share.max() >= _MARKED:
+                    colour = self.accents[int(share.argmax())]
+                elif colour in self.accents and colour not in self.glowing:
+                    colour = plain[best[number]]
+            if slopes and not piece[2]:
+                pass
+            elif colour in plain and seen[number] >= _TONE_SEEN:
                 gain = error[number, plain.index(colour)] - error[number, best[number]]
                 if gain >= _TONE_GAIN:
                     colour = plain[best[number]]
@@ -859,7 +897,8 @@ class _Model:
         views = [(p / sizes, *rest) for p, *rest in views]
         if side < 0:
             views = [(p * (-1, 1, 1), n * (-1, 1, 1), *rest) for p, n, *rest in views]
-        thickness = np.minimum(_FIELD * length / (self.unit * sizes), 0.9)
+        # a binary fraction: both sides of a symmetric ship round the same way
+        thickness = np.minimum(np.ceil(_FIELD * length / (self.unit * sizes) * 4096) / 4096, 0.9)
         return decals.place(
             pieces, views, self.palette, self.accents, self.symmetric and not side,
             tuple(sizes), tuple(thickness.tolist()), fine, limit, blockers)
@@ -1229,7 +1268,7 @@ def _cells(piece, centres: bool = False) -> np.ndarray:
     lower, upper, wedge, _ = piece
     size = np.array(upper) - np.array(lower)
     cells = np.ones(size, bool)
-    if wedge:
+    if wedge and not ramps.is_corner(wedge):
         axis, *signs = wedge
         u, v = (k for k in range(3) if k != axis)
         # distance of each cell from the solid corner, as shares of the sides

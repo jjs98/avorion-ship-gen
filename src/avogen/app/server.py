@@ -5,6 +5,7 @@ Only the export of a job writes into the ships folder, and it never overwrites.
 
 import base64
 import io
+import logging
 import mimetypes
 import os
 import socket
@@ -26,7 +27,7 @@ from avogen.app.catalog import build_catalog
 from avogen.app.export import ExportError
 from avogen.app.interior import (
     FIELD_LABELS, TARGET_LABELS, InteriorSettings, TargetSettings, choices, impossible_targets,
-    values_json,
+    values_json, file_values,
 )
 from avogen.app.jobs import (
     MAX_TOTAL, MAX_UPLOAD, TOO_LARGE_TOGETHER, BuildOptions, JobError, JobStore, check_count, read_image,
@@ -35,7 +36,9 @@ from avogen.app.pictures import PictureStore
 from avogen.app.textures import Textures
 from avogen.build.hull import BuildResult
 from avogen.shape import sheet
-from avogen.shipfile import Block, ShipFormatError, read_ship
+from avogen.shipfile import Block, Ship, ShipFormatError, read_ship
+
+_log = logging.getLogger(__name__)
 
 PORT = 8770
 STATIC_DIR = Path(__file__).resolve().parents[3] / "web" / "dist"
@@ -209,12 +212,12 @@ def create_app(
         if path is None:
             raise HTTPException(404, f"Schiff „{name}“ nicht gefunden.")
         try:
-            blocks = read_ship(path).blocks
+            found = read_ship(path)
         except ShipFormatError as error:
             raise HTTPException(422, f"Die Schiffsdatei „{name}“ ist fehlerhaft.") from error
         except OSError as error:
             raise HTTPException(422, f"Die Schiffsdatei „{name}“ kann nicht gelesen werden.") from error
-        return _ship_json(name, blocks)
+        return _ship_json(name, found.blocks) | {"values": _file_values(name, found)}
 
     @app.get("/api/interior/options")
     def interior_options() -> dict:
@@ -297,6 +300,15 @@ async def _read_body(request: Request, limit: int, message: str) -> bytes:
 
 def _ship_json(name: str, blocks: list[Block]) -> dict:
     return {"name": name, "size": _size(blocks), "blocks": [_block_json(b) for b in blocks]}
+
+
+def _file_values(name: str, ship: Ship) -> dict | None:
+    """The values of a saved ship; one that they cannot be computed for is still shown."""
+    try:
+        return file_values(ship)
+    except (ArithmeticError, LookupError, ValueError):
+        _log.exception("Werte von %s", name)
+        return None
 
 
 def _field(location: tuple) -> str:

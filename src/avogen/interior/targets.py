@@ -38,7 +38,14 @@ _FIELDS = {
     "torpedoes": ("min_torpedoes", "Torpedos", 1e7), "speed": ("min_speed", "Tempo", 1e5),
     "agility": ("min_agility", "Wendigkeit", 100),
 }
-_LIMITS = {"credits": "das Kostenlimit", "material": "die Materialgrenze"}
+# one limit per resource, in the order of the material numbers
+RESOURCES = ("iron", "titanium", "naonite", "trinium", "xanion", "ogonite", "avorion")
+_FIELDS |= {name: (f"max_{name}", f"Menge {label}", 1e15)
+            for name, label in zip(RESOURCES, MATERIALS)}
+_LIMITS = {
+    "credits": "das Kostenlimit", "material": "die Materialgrenze",
+    **{name: f"die Grenze für {label}" for name, label in zip(RESOURCES, MATERIALS)},
+}
 # changes to the components that help with a goal
 _ADJUST = {"slots": ("ComputerCore",), "speed": ("Engine",), "agility": ("Gyro", "Thruster")}
 _PARTS = {"fighters": "Hangar", "torpedoes": "Torpedoes"}
@@ -56,7 +63,14 @@ class Targets:
     """What the ship should reach; None: does not matter."""
 
     max_credits: float | None = None
-    max_material: float | None = None
+    max_material: float | None = None  # all resources together
+    max_iron: float | None = None
+    max_titanium: float | None = None
+    max_naonite: float | None = None
+    max_trinium: float | None = None
+    max_xanion: float | None = None
+    max_ogonite: float | None = None
+    max_avorion: float | None = None
     min_slots: int | None = None
     min_fighters: int | None = None  # small fighters
     min_torpedoes: float | None = None  # storage space
@@ -91,7 +105,7 @@ class Targets:
 
 @dataclass
 class Check:
-    name: str  # credits, material, slots, fighters, torpedoes, speed or agility
+    name: str  # credits, material, one of RESOURCES, slots, fighters, torpedoes, speed or agility
     wanted: object
     reached: object
     met: bool
@@ -151,6 +165,8 @@ def _reached(name: str, wanted, values, material: int):
         return values.money
     if name == "material":
         return values.resources
+    if name in RESOURCES:
+        return values.by_material[RESOURCES.index(name)]
     if name == "slots":
         return min(values.sockets, KNOWLEDGE[material])
     if name == "fighters":

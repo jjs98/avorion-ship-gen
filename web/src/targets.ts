@@ -5,13 +5,22 @@ export type TargetName = keyof TargetSettings;
 
 export const TARGET_LABELS: Record<TargetName, string> = {
   max_credits: "Höchstkosten (Credits)",
-  max_material: "Höchstmenge Material",
+  max_material: "Höchstmenge Material (gesamt)",
+  max_iron: "Höchstmenge Eisen",
+  max_titanium: "Höchstmenge Titan",
+  max_naonite: "Höchstmenge Naonit",
+  max_trinium: "Höchstmenge Trinium",
+  max_xanion: "Höchstmenge Xanion",
+  max_ogonite: "Höchstmenge Ogonit",
+  max_avorion: "Höchstmenge Avorion",
   min_slots: "Slots mindestens",
   min_fighters: "Kleine Jäger mindestens",
   min_torpedoes: "Torpedo-Lagerplatz mindestens",
   min_speed: "Tempo mindestens (m/s)",
   min_agility: "Wendigkeit mindestens",
 };
+/** What the ship may cost; the others are "Zielvorgaben". */
+export const isLimit = (name: string) => name.startsWith("max_");
 export const WHOLE: ReadonlySet<TargetName> = new Set(["min_slots", "min_fighters"]);
 
 /** A number field: undefined if empty (egal), null if it cannot be a target. */
@@ -53,7 +62,7 @@ function compared(wanted: number, reached: number, met: boolean, minimum: boolea
 
 export function checkRows(checks: Check[]): { met: boolean; mark: string; text: string }[] {
   return checks.map(({ name, wanted, reached, met, reason }) => {
-    const minimum = name !== "credits" && name !== "material";
+    const minimum = !(`max_${name}` in TARGET_LABELS);
     const target = `${minimum ? "min" : "max"}_${name}` as TargetName;
     // agility is wished in words, only the reached value is a number
     const [asked, got] = typeof wanted === "string"

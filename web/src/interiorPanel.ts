@@ -1,7 +1,7 @@
 // Draws the section "Innenleben" and the table of values.
-import type { GeneratedShip, InteriorChoices, InteriorComponent, InteriorSettings } from "./api";
+import type { GeneratedShip, InteriorChoices, InteriorComponent, InteriorSettings, Ship } from "./api";
 import {
-  AMOUNTS, armorLabel, groupNotes, isOn, materialHint, setAmount, setOn, valueRows, type Amount,
+  AMOUNTS, armorLabel, groupNotes, isOn, materialHint, setAmount, setOn, costRows, valueRows, type Amount,
 } from "./interior";
 import { checkRows, lengthText } from "./targets";
 
@@ -57,7 +57,7 @@ export class InteriorPanel {
   private settings?: InteriorSettings;
   private rows: ReturnType<typeof row>[] = [];
   private choices?: InteriorChoices;
-  private shown?: GeneratedShip;
+  private shown?: Ship;
 
   constructor(private change: (settings: InteriorSettings) => void) {
     const on = (id: string, apply: (control: HTMLSelectElement & HTMLInputElement) => Partial<InteriorSettings>) => {
@@ -114,7 +114,7 @@ export class InteriorPanel {
   }
 
   /** The values and hints of the shown ship, on the right. */
-  showValues(ship: GeneratedShip | undefined): void {
+  showValues(ship: (Ship & Partial<GeneratedShip>) | undefined): void {
     const notes = ship?.interior_notes ?? [];
     const checks = checkRows(ship?.checks ?? []);
     element("values-box").hidden = !ship?.values && !notes.length && !checks.length;
@@ -126,8 +126,11 @@ export class InteriorPanel {
       return make("li", { className: met ? "met" : "missed" }, sign, text);
     }));
     write(element("length-result"), checks.length ? lengthText(ship?.length) : "");
-    element("values").replaceChildren(...(ship?.values ? valueRows(ship.values) : []).flatMap(
+    const table = (id: string, rows: [string, string][]) => element(id).replaceChildren(...rows.flatMap(
       ([term, value]) => [make("dt", { textContent: term }), make("dd", { textContent: value })]));
+    table("values", ship?.values ? valueRows(ship.values) : []);
+    table("cost-values", ship?.values ? costRows(ship.values) : []);
+    element("costs-title").hidden = !ship?.values;
     const estimates = (ship?.values?.estimated ?? []).map((text) => `Geschätzt – ${text}`);
     const { main, more } = groupNotes([...notes, ...estimates]);
     const list = (id: string, texts: string[]) =>
