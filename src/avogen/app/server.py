@@ -3,6 +3,8 @@
 Only the export of a job writes into the ships folder, and it never overwrites.
 """
 
+import base64
+import io
 import mimetypes
 import os
 import socket
@@ -27,11 +29,12 @@ from avogen.app.interior import (
     values_json,
 )
 from avogen.app.jobs import (
-    MAX_TOTAL, MAX_UPLOAD, TOO_LARGE_TOGETHER, BuildOptions, JobError, JobStore, check_count,
+    MAX_TOTAL, MAX_UPLOAD, TOO_LARGE_TOGETHER, BuildOptions, JobError, JobStore, check_count, read_image,
 )
 from avogen.app.pictures import PictureStore
 from avogen.app.textures import Textures
 from avogen.build.hull import BuildResult
+from avogen.shape import sheet
 from avogen.shipfile import Block, ShipFormatError, read_ship
 
 PORT = 8770
@@ -130,6 +133,22 @@ def create_app(
         # a query, which older servers ignore: the first ship gets the default interior
         interior = InteriorSettings() if request.query_params.get("innen") == "an" else None
         return {"id": await run_in_threadpool(jobs.create, data, interior=interior)}
+
+    @app.post("/api/split")
+    async def split_image(request: Request) -> dict:
+        """The views of a picture that shows a ship several times; none for a single picture."""
+        data = await _read_body(
+            request, MAX_UPLOAD, f"Das Bild ist größer als {MAX_UPLOAD // 1024 // 1024} MB.")
+
+        def work() -> list[str]:
+            parts = []
+            for view in sheet.split(read_image(data)):
+                file = io.BytesIO()
+                view.save(file, "PNG")
+                parts.append(base64.b64encode(file.getvalue()).decode("ascii"))
+            return parts
+
+        return {"images": await run_in_threadpool(work)}
 
     # plain functions run in a thread pool, so building does not block the server
     @app.get("/api/jobs/{job_id}")

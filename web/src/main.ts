@@ -398,6 +398,11 @@ function drawPanel(): void {
   write("duration", duration(state.images));
   showShapes(state);
   write("file-error", state.fileError ?? "");
+  const views = state.sheet?.views.filter((view) => state.files.includes(view)).length ?? 0;
+  write("sheet-note", state.splitting ? "Suche nach mehreren Ansichten …"
+    : views ? `${state.sheet!.image.name} zeigt mehrere Ansichten und wurde geteilt. Teile, die nicht passen, bitte entfernen.`
+      : "");
+  element("unsplit").hidden = !views || state.splitting;
   // one AI at a time
   element<HTMLButtonElement>("generate").disabled =
     !canStart(state) || picturesBusy(pictures.state) || pictures.state.taking !== undefined;
@@ -586,7 +591,7 @@ element("choose").addEventListener("click", () => file.click());
 file.addEventListener("change", () => {
   if (file.files?.length) {
     pictures.dropPick();
-    generator.pick([...file.files]);
+    void generator.add([...file.files]);
   }
   file.value = ""; // the same file can be picked again
 });
@@ -614,10 +619,11 @@ window.addEventListener("drop", (event) => {
   const dropped = [...event.dataTransfer!.files];
   if (dropped.length && takes(event)) {
     pictures.dropPick();
-    generator.pick(dropped);
+    void generator.add(dropped);
   }
 });
 
+element("unsplit").addEventListener("click", () => generator.unsplit());
 element("clear").addEventListener("click", () => {
   pictures.dropPick();
   generator.clear();

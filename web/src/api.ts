@@ -190,6 +190,14 @@ export const jobApi = {
     // the first ship gets the default interior; older servers ignore the query
     return requestJson<{ id: string }>("/api/jobs?innen=an", { method: "POST", body });
   },
+  /** The views of a picture that shows the ship several times; empty for a single picture. */
+  split: async (image: File): Promise<File[]> => {
+    const { images } = await requestJson<{ images: string[] }>("/api/split", { method: "POST", body: image });
+    const name = image.name.replace(/\.[^.]*$/, "");
+    return images.map((data, i) => new File(
+      [Uint8Array.from(atob(data), (c) => c.charCodeAt(0))], `${name} (Ansicht ${i + 1}).png`,
+      { type: "image/png", lastModified: image.lastModified }));
+  },
   status: (id: string) => requestJson<JobStatus>(job(id)),
   cancel: (id: string) => requestJson<JobStatus>(job(id), { method: "DELETE" }),
   // defaults of newer settings are not sent, so that a server from before them still answers

@@ -24,6 +24,7 @@ function deferred<T>() {
 function fakeApi() {
   return {
     create: vi.fn<GeneratorApi["create"]>(async () => ({ id: "job1" })),
+    split: vi.fn<GeneratorApi["split"]>(async () => []),
     status: vi.fn<GeneratorApi["status"]>(async () => status("done")),
     cancel: vi.fn<GeneratorApi["cancel"]>(async () => status("cancelled", "Abgebrochen")),
     build: vi.fn<GeneratorApi["build"]>(async () => ship("rebuilt")),
@@ -609,5 +610,41 @@ describe("a generated picture", () => {
     await generator.start();
     expect(api.create).toHaveBeenCalledWith(state().files);
     expect(state().exportName).toBe("Ein Frachter");
+  });
+});
+describe("an image with several views", () => {
+  const views = () => [1, 2].map((n) => image(`Schiff (Ansicht ${n}).png`));
+
+  it("comes in as its views and can be taken whole after all", async () => {
+    const parts = views();
+    api.split.mockResolvedValueOnce(parts);
+    const adding = generator.add([image("Schiff.png")]);
+    expect(state().splitting).toBe(true);
+    expect(canStart(state())).toBe(false);
+    await adding;
+    expect(state().files).toEqual(parts);
+    expect(canStart(state())).toBe(true);
+    generator.unsplit();
+    expect(state().files.map((file) => file.name)).toEqual(["Schiff.png"]);
+    expect(state().sheet).toBeUndefined();
+  });
+
+  it("keeps the image if nothing is found or the server cannot tell", async () => {
+    api.split.mockResolvedValueOnce([]).mockRejectedValueOnce(new Error("404"));
+    await generator.add([image("a.png"), image("b.png")]);
+    expect(state().files.map((file) => file.name)).toEqual(["a.png", "b.png"]);
+    expect(state().sheet).toBeUndefined();
+  });
+
+  it("is dropped if everything is removed in the meantime", async () => {
+    const adding = generator.add([image("Schiff.png")]);
+    generator.clear();
+    await adding;
+    expect(state().files).toEqual([]);
+    expect(state().splitting).toBe(false);
+  });
+
+  it("names the ship after the whole image", () => {
+    expect(exportName("Schiff (Ansicht 1).png")).toBe("Schiff");
   });
 });

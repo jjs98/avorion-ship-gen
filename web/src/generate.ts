@@ -15,6 +15,8 @@ export interface GeneratorState {
   phase: "idle" | "uploading" | "running" | "ready" | "failed" | "cancelled";
   files: File[]; // picked, not necessarily those of the job
   fileError?: string; // why the last pick did not take all
+  splitting: boolean; // looking for several views in the picked images
+  sheet?: { image: File; views: File[] }; // the last image that was split
   fileName?: string; // of the job
   images: number; // of the job
   step: string;
@@ -71,6 +73,7 @@ export function duration(images: number): string {
 export function exportName(fileName: string): string {
   const name = fileName
     .replace(/\.[^.]*$/, "")
+    .replace(/ \(Ansicht \d+\)$/, "")
     .replace(/[<>:"/\\|?*\p{Cc}]+/gu, " ")
     .replace(/\s+/g, " ")
     .trim()
@@ -80,7 +83,7 @@ export function exportName(fileName: string): string {
 }
 
 const busy = (s: GeneratorState) => s.phase === "uploading" || s.phase === "running";
-export const canStart = (s: GeneratorState) => s.files.length > 0 && !busy(s);
+export const canStart = (s: GeneratorState) => s.files.length > 0 && !busy(s) && !s.splitting;
 export const canCancel = (s: GeneratorState) => busy(s) && !s.cancelling;
 export const canBuild = (s: GeneratorState) =>
   !s.gone && (s.phase === "ready" || (s.phase === "failed" && s.step === BUILD_STEP));
@@ -89,7 +92,7 @@ export const canExport = (s: GeneratorState) =>
   && !!s.exportName.trim();
 
 const initial = (): GeneratorState => ({
-  phase: "idle", files: [], images: 1, step: "", startedAt: 0, cancelling: false, connectionLost: false,
+  phase: "idle", files: [], splitting: false, images: 1, step: "", startedAt: 0, cancelling: false, connectionLost: false,
   settings: { ...DEFAULT_SETTINGS }, building: false, unsure: false, gone: false, exportName: "", exporting: false,
 });
 
@@ -102,6 +105,8 @@ export class Generator {
   private generation = 0; // of the job; answers for an earlier one are dropped
   private newest = 0; // number of the newest settings
   private failures = 0;
+  private adds = 0; // pending looks for several views
+  private choice = 0; // a new one drops what is still being looked at
   private restoring = false;
   private cancelRequested = false;
   private interiorDefaults?: InteriorSettings;
@@ -156,9 +161,38 @@ export class Generator {
     this.set({ files, fileError });
   }
 
+  /** Like pick, but an image with several views of the ship comes in as these views. */
+  async add(picked: File[]): Promise<void> {
+    const choice = this.choice;
+    this.adds++;
+    this.set({ splitting: true });
+    const found = await Promise.all(picked.map(async (image) => {
+      if (checkFile(image)) return [];
+      // without an answer the image stays as it is: the upload reports what is wrong
+      return this.api.split(image).catch(() => []);
+    }));
+    this.adds--;
+    if (choice !== this.choice) return this.set({ splitting: this.adds > 0 });
+    const last = found.map((views) => views.length > 1).lastIndexOf(true);
+    this.set({
+      splitting: this.adds > 0,
+      ...(last >= 0 && { sheet: { image: picked[last], views: found[last] } }),
+    });
+    this.pick(picked.flatMap((image, i) => (found[i].length > 1 ? found[i] : [image])));
+  }
+
+  /** The views were none: takes the image as a whole after all. */
+  unsplit(): void {
+    const { sheet, files } = this.state;
+    if (!sheet) return;
+    this.set({ files: files.filter((file) => !sheet.views.includes(file)), sheet: undefined });
+    this.pick([sheet.image]);
+  }
+
   /** A generated picture: it is a ship of its own, so it replaces the chosen images. */
   take(file: File): void {
-    this.set({ files: [file], fileError: undefined });
+    this.choice++;
+    this.set({ files: [file], sheet: undefined, fileError: undefined });
   }
 
   remove(index: number): void {
@@ -166,7 +200,8 @@ export class Generator {
   }
 
   clear(): void {
-    this.set({ files: [], fileError: undefined });
+    this.choice++;
+    this.set({ files: [], sheet: undefined, fileError: undefined });
   }
 
   async start(): Promise<void> {
@@ -192,7 +227,7 @@ export class Generator {
     this.failures = 0;
     this.restoring = false;
     this.state = {
-      ...initial(), settings: this.defaults(), phase: "running", files: this.state.files, fileError: this.state.fileError,
+      ...initial(), settings: this.defaults(), phase: "running", files: this.state.files, fileError: this.state.fileError, sheet: this.state.sheet,
       fileName: files.length > 1 ? `${files[0].name} und ${files.length - 1} weitere` : files[0].name,
       images: files.length, exportName: exportName(files[0].name), step: "Bild prüfen",
       startedAt: this.state.startedAt,
@@ -362,11 +397,11 @@ export class Generator {
   // the server does not know the job; after a reload that is not worth a message
   private forget(): void {
     const silent = this.restoring;
-    const { files, fileError } = this.state;
+    const { files, fileError, sheet, splitting } = this.state;
     this.dispose();
     this.job = undefined;
     this.state = {
-      ...initial(), settings: this.defaults(), files, fileError,
+      ...initial(), settings: this.defaults(), files, fileError, sheet, splitting,
       error: silent ? undefined : GONE,
     };
     this.store.save(null);
