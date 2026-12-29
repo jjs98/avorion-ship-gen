@@ -32,7 +32,7 @@ from avogen.app.process import AiLock as _AiLock
 from avogen.app.process import Process as _Process
 from avogen.app.process import old_folders
 from avogen.blockshapes import SHAPES_FILE
-from avogen.build import heights, orient, views, visual_hull
+from avogen.build import heights, orient, turrets, views, visual_hull
 from avogen.build import colors as coloring
 from avogen.build.hull import BuildError, BuildResult, HullOptions, build_ship
 from avogen.interior.layout import build_interior
@@ -297,6 +297,10 @@ def flip(ship: Ship, front: bool, up: bool) -> Ship:
     return replace(ship, blocks=[turn(block) for block in ship.blocks])
 
 
+def _equip(ship: Ship, kind: str) -> Ship:
+    return ship if kind == "none" else turrets.equip(ship, kind)
+
+
 def _length(ship: Ship) -> float:
     return max(b.upper[2] for b in ship.blocks) - min(b.lower[2] for b in ship.blocks)
 
@@ -547,8 +551,9 @@ class JobStore:
         ship = flip(stretch(result.ship, options.length), options.flip_front, options.flip_up)
         hull_values = {f.name: getattr(result, f.name) for f in fields(BuildResult)}
         settings = options.interior and options.interior.model_dump()
+        kind = (options.interior or InteriorSettings()).turret_kind()
         if not interior:
-            return ShipResult(**hull_values | {"ship": ship}, interior=settings)
+            return ShipResult(**hull_values | {"ship": _equip(ship, kind)}, interior=settings)
         check()
         checks, length = [], None
         if targets:
@@ -562,7 +567,7 @@ class JobStore:
             inside = build_interior(ship, interior.options())
             added = ([limit_note] if limit_note else []) + inside.notes
         answer = ShipResult(
-            **hull_values | {"ship": inside.ship, "notes": result.notes + added},
+            **hull_values | {"ship": _equip(inside.ship, kind), "notes": result.notes + added},
             values=inside.values if inside.placed else None,
             placed=inside.placed or None, interior_notes=added, interior=settings,
             checks=checks, length=length)
@@ -982,6 +987,7 @@ _USAGE = f"""Aufruf: mise run ship -- [Schalter] <Bild> [weitere Bilder desselbe
   --klasse kampfschiff|jaeger|frachter|miner
   --material eisen|titan|naonit|trinium|xanion|ogonit|avorion   (Vorgabe: titan)
   --panzerung keine|wenig|mittel|viel   (ohne: nach Klasse)
+  --geschuetz keine|zwilling|vierling|kanone|gatling|raketen|bergbau   (Aussehen auf Turmbasen; ohne: nach Klasse)
   --mit Teil,...               zusätzlich einbauen
   --ohne Teil,...              weglassen
 Zielvorgaben (nur mit Innenleben, sie können die Länge ändern):
@@ -1026,6 +1032,10 @@ def _interior(argv: list[str]) -> InteriorSettings | None:
         "armor": one(
             "--panzerung", {"keine": "none", "wenig": "low", "mittel": "medium", "viel": "high"},
             None),
+        "turret": one(
+            "--geschuetz", {
+                "keine": "none", "zwilling": "twin", "vierling": "quad", "kanone": "cannon",
+                "gatling": "gatling", "raketen": "missile", "bergbau": "mining"}, None),
         "select": {}, "extras": [],
     }
     # "--ohne" comes second: it wins over "--mit"

@@ -260,7 +260,7 @@ function drawStage(): void {
       display.hidden = hiddenTypes[next.tab];
       // the same ship keeps its camera, a new one is framed
       const kept = poses[next.tab];
-      viewer?.setShip(next.ship.blocks, catalog!, display, kept?.key === next.key ? kept.pose : undefined);
+      viewer?.setShip([...next.ship.blocks, ...(next.ship.turrets ?? [])], catalog!, display, kept?.key === next.key ? kept.pose : undefined);
     } else {
       viewer?.clearShip();
     }

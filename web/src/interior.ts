@@ -41,6 +41,11 @@ export function armorLabel(choices: InteriorChoices, shipClass: string): string 
   return `Nach Klasse (${choices.armor.find((a) => a.id === level)?.label ?? "?"})`;
 }
 
+export function turretLabel(choices: InteriorChoices, shipClass: string): string {
+  const kind = choices.classes.find((c) => c.id === shipClass)?.turret;
+  return `Nach Klasse (${choices.turrets?.find((t) => t.id === kind)?.label ?? "?"})`;
+}
+
 const format = (digits: number) => new Intl.NumberFormat("de-DE", { maximumFractionDigits: digits });
 const whole = format(0);
 const fine = format(2);

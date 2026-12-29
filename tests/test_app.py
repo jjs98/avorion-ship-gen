@@ -74,7 +74,7 @@ def test_ship_with_umlaut_and_space(ships):
     assert {k: v for k, v in response.json().items() if k != "values"} == {
         "name": "Schöner Frachter",
         "size": [5, 7, 6],
-        "blocks": [
+        "turrets": [], "blocks": [
             {"id": 0, "parent": -1, "lower": [-1, -2, -3], "upper": [1, 2, 3], "type": 1,
              "material": 0, "look": 1, "up": 3, "color": "ff112233", "secondaryColor": None},
             {"id": 1, "parent": 0, "lower": [1, -1, -1], "upper": [4, 5, 1], "type": 100,
@@ -86,7 +86,7 @@ def test_ship_with_umlaut_and_space(ships):
 def test_ship_without_blocks(ships):
     (ships / "leer.xml").write_text("<ship_design><plan/></ship_design>", encoding="utf-8")
     assert client(ships).get("/api/ships/leer").json() == {
-        "name": "leer", "size": [0, 0, 0], "blocks": [], "values": None}
+        "name": "leer", "size": [0, 0, 0], "blocks": [], "turrets": [], "values": None}
 
 
 @pytest.mark.parametrize("path", [

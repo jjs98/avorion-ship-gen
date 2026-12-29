@@ -11,6 +11,7 @@ export interface Ship {
   name: string;
   size: number[];
   blocks: ShipBlock[];
+  turrets?: ShipBlock[]; // the designs on the turret bases; missing from older servers
   values?: InteriorValues | null; // missing from older servers
 }
 
@@ -70,6 +71,7 @@ export interface InteriorSettings {
   amounts: Record<string, "less" | "normal" | "more">;
   select: Record<string, boolean>; // parts switched by the user
   extras: string[];
+  turret?: string | null; // null: as the class has it; missing from older servers
 }
 
 export interface InteriorComponent {
@@ -84,7 +86,8 @@ export interface InteriorChoices {
   materials: string[];
   armor: { id: string; label: string }[];
   armor_built: number[];
-  classes: { id: string; label: string; armor: string; preset: string[][] }[];
+  turrets?: { id: string; label: string }[];
+  classes: { id: string; label: string; armor: string; turret?: string; preset: string[][] }[];
   components: InteriorComponent[];
   defaults: InteriorSettings;
   agility?: { id: string; label: string }[]; // missing from servers without targets

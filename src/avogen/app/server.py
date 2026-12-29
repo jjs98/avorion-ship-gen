@@ -34,6 +34,7 @@ from avogen.app.jobs import (
 )
 from avogen.app.pictures import PictureStore
 from avogen.app.textures import Textures
+from avogen.build import turrets
 from avogen.build.hull import BuildResult
 from avogen.shape import sheet
 from avogen.shipfile import Block, Ship, ShipFormatError, read_ship
@@ -218,7 +219,7 @@ def create_app(
             raise HTTPException(422, f"Die Schiffsdatei „{name}“ ist fehlerhaft.") from error
         except OSError as error:
             raise HTTPException(422, f"Die Schiffsdatei „{name}“ kann nicht gelesen werden.") from error
-        return _ship_json(name, found.blocks) | {"values": _file_values(name, found)}
+        return _ship_json(name, found) | {"values": _file_values(name, found)}
 
     @app.get("/api/interior/options")
     def interior_options() -> dict:
@@ -299,8 +300,19 @@ async def _read_body(request: Request, limit: int, message: str) -> bytes:
     return bytes(data)
 
 
-def _ship_json(name: str, blocks: list[Block]) -> dict:
-    return {"name": name, "size": _size(blocks), "blocks": [_block_json(b) for b in blocks]}
+def _ship_json(name: str, ship: Ship) -> dict:
+    return {
+        "name": name, "size": _size(ship.blocks), "blocks": [_block_json(b) for b in ship.blocks],
+        "turrets": [_block_json(b) for b in _shown_turrets(name, ship)]}
+
+
+def _shown_turrets(name: str, ship: Ship) -> list[Block]:
+    """The designs where they stand; a file with broken ones is shown without."""
+    try:
+        return turrets.shown(ship)
+    except (ArithmeticError, LookupError, ValueError):
+        _log.exception("Geschütze von %s", name)
+        return []
 
 
 def _file_values(name: str, ship: Ship) -> dict | None:
@@ -329,7 +341,7 @@ def _result_json(result: BuildResult) -> dict:
     # a plain BuildResult has no interior
     values = getattr(result, "values", None)
     placed = getattr(result, "placed", None)
-    return _ship_json("Neues Schiff", result.ship.blocks) | {
+    return _ship_json("Neues Schiff", result.ship) | {
         "iou": result.iou, "notes": result.notes, "symmetric": result.symmetric,
         "shape": result.shape, "best": result.best, "shapes": list(result.shapes),
         "images": result.images, "one_sided": result.parts,

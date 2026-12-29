@@ -7,6 +7,7 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from avogen.build import turrets
 from avogen.interior.options import (
     ALWAYS, ARMOR, CLASSES, EXTRAS, LABELS, MATERIALS, OPTIONAL, InteriorOptions, buildable,
 )
@@ -39,6 +40,7 @@ HELP = {
 # what the page calls the settings
 FIELD_LABELS = {
     "enabled": "An/Aus", "ship_class": "Klasse", "material": "Material", "armor": "Panzerung",
+    "turret": "Geschütze",
     "amounts": "Mengen", "select": "Wählbare Teile", "extras": "Extras",
 }
 TARGET_LABELS = {
@@ -72,9 +74,15 @@ class InteriorSettings(BaseModel):
     amounts: dict[Component, Amount] = Field(default_factory=dict)
     select: dict[Literal[OPTIONAL], bool] = Field(default_factory=dict)
     extras: list[Literal[EXTRAS]] = Field(default_factory=list)
+    # the design on the turret bases; None: as the class has it
+    turret: Literal[("none", *turrets.KINDS)] | None = None
 
     def options(self) -> InteriorOptions:
-        return InteriorOptions(**{**self.model_dump(), "extras": frozenset(self.extras)})
+        return InteriorOptions(
+            **{**self.model_dump(exclude={"turret"}), "extras": frozenset(self.extras)})
+
+    def turret_kind(self) -> str:
+        return self.turret or turrets.OF_CLASS[self.ship_class]
 
 
 def _target(highest: float):
@@ -137,8 +145,11 @@ def choices() -> dict:
         "materials": list(MATERIALS),
         "armor": [{"id": level, "label": ARMOR_LABELS[level]} for level in ARMOR],
         "armor_built": _built("Armor"),
+        "turrets": [{"id": "none", "label": "Keine"}, *(
+            {"id": kind, "label": label} for kind, label in turrets.KINDS.items())],
         "classes": [
             {"id": key, "label": spec.label, "armor": spec.armor,
+             "turret": turrets.OF_CLASS[key],
              "preset": [[n for n in spec.preset if buildable(n, m)] for m in range(len(MATERIALS))]}
             for key, spec in CLASSES.items()],
         "components": [

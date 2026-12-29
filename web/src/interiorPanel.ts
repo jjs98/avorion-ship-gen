@@ -1,7 +1,8 @@
 // Draws the section "Innenleben" and the table of values.
 import type { GeneratedShip, InteriorChoices, InteriorComponent, InteriorSettings, Ship } from "./api";
 import {
-  AMOUNTS, armorLabel, groupNotes, isOn, materialHint, setAmount, setOn, costRows, valueRows, type Amount,
+  AMOUNTS, armorLabel, groupNotes, isOn, materialHint, setAmount, setOn, costRows, turretLabel, valueRows,
+  type Amount,
 } from "./interior";
 import { checkRows, lengthText } from "./targets";
 
@@ -68,8 +69,9 @@ export class InteriorPanel {
     on("ship-class", (c) => ({ ship_class: c.value }));
     on("material", (c) => ({ material: Number(c.value) }));
     on("armor", (c) => ({ armor: c.value || null }));
+    on("turret", (c) => ({ turret: c.value || null }));
     element("class-defaults").addEventListener("click", () =>
-      this.patch({ armor: null, amounts: {}, select: {}, extras: [] }));
+      this.patch({ armor: null, amounts: {}, select: {}, extras: [], ...(this.choices?.turrets && { turret: null }) }));
   }
 
   private patch(patch: Partial<InteriorSettings>): void {
@@ -84,6 +86,8 @@ export class InteriorPanel {
     element("material").replaceChildren(...choices.materials.map((name, n) => new Option(name, String(n))));
     element("armor").replaceChildren(
       new Option("", ""), ...choices.armor.map((a) => new Option(a.label, a.id)));
+    element("turret").replaceChildren(
+      new Option("", ""), ...(choices.turrets ?? []).map((t) => new Option(t.label, t.id)));
     for (const group of ["always", "optional", "extra"]) {
       const made = choices.components.filter((c) => c.group === group)
         .map((part) => row(part, choices, () => this.settings!, (patch) => this.patch(patch)));
@@ -107,6 +111,10 @@ export class InteriorPanel {
     const armor = element<HTMLSelectElement>("armor");
     write(armor.options[0], armorLabel(choices, settings.ship_class));
     armor.value = settings.armor ?? "";
+    const turret = element<HTMLSelectElement>("turret");
+    turret.disabled = !choices.turrets;
+    write(turret.options[0], turretLabel(choices, settings.ship_class));
+    turret.value = settings.turret ?? "";
     const level = settings.armor ?? choices.classes.find((c) => c.id === settings.ship_class)?.armor;
     const hint = level === "none" ? "" : materialHint(choices.armor_built, settings.material, choices.materials);
     write(element("armor-hint"), hint && `Panzerung ${hint}`);
