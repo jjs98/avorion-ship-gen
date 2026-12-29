@@ -107,6 +107,10 @@ def run_probe(input_lua: str, timeout_s: float = 60) -> list[dict]:
         "--galaxy-name", GALAXY,
         "--datapath", str(WORK_DIR),
         "--port", str(PORT),
+        # ports of its own: a running game takes the usual ones
+        "--query-port", str(PORT + 1),
+        "--steam-query-port", str(PORT + 2),
+        "--steam-master-port", str(PORT + 3),
         "--multiplayer", "0",
         "--public", "0",
         "--use-steam-networking", "0",
