@@ -23,8 +23,8 @@ _STEEP = 9
 _LEAST = 2  # shortest ramp, in lattice units
 # a ramp over more cells than this has to follow the ship: this share of its cells is inside
 _LARGE, _INSIDE = 6, 0.08
-# an open gap between two ramps is as bad as a missing ramp of this many times its area
-_GAP = 2.0
+# ramps in a groove are hardly seen: they come after the others
+_GROOVE = 0.2
 _FREE = 3  # empty cells around the ship
 
 
@@ -197,8 +197,11 @@ def _ramps(long: int, axis: int, side: int, up: int, out: int, solid, busy, colo
     for i, a, b in zip(*(x.tolist() for x in np.nonzero(corner))):
         depth = _length(ledge[i, a, b:])
         height = _length(wall[i, a:, b])
-        if a + height < box.shape[1] and taken[i, a + height, b - 1:b + 1].any():
-            continue  # the wall does not end in an edge
+        above = a + height < box.shape[1] and taken[i, a + height, b]
+        if above:  # a groove: the other half is for the ramp under the overhang
+            if height < 2:
+                continue
+            height //= 2
         if b + depth < box.shape[2] and taken[i, a, b + depth]:
             depth = max(depth // 2, 1)  # room for the ramp on the other side of the valley
         if depth > _RATIO * height:
@@ -208,22 +211,30 @@ def _ramps(long: int, axis: int, side: int, up: int, out: int, solid, busy, colo
         if depth and height <= _STEEP * depth:
             # the colour of the lower of the two faces: that is the step
             shade = paint[i, a, b - 1] if depth >= height else paint[i, a - 1, b]
-            runs.setdefault((a, b, height, depth, int(shade)), []).append(i)
+            runs.setdefault((a, b, height, depth, int(shade), bool(above)), []).append(i)
     result = []
-    for (a, b, height, depth, shade), places in runs.items():
+    def bounds(start, stop, a, b, height, depth):
+        lower, upper = [0] * 3, [0] * 3
+        lower[long], upper[long] = start, stop
+        for k, sign, at, size in ((axis, up, a, height), (side, out, b, depth)):
+            n = solid.shape[k]
+            lower[k], upper[k] = (at, at + size) if sign > 0 else (n - at - size, n - at)
+        return lower, upper
+
+    for (a, b, height, depth, shade, groove), places in runs.items():
         for start, stop in _spans(places):
-            lower, upper = [0] * 3, [0] * 3
-            lower[long], upper[long] = start, stop
-            for k, sign, at, size in ((axis, up, a, height), (side, out, b, depth)):
-                n = solid.shape[k]
-                lower[k], upper[k] = (at, at + size) if sign > 0 else (n - at - size, n - at)
+            lower, upper = bounds(start, stop, a, b, height, depth)
             if height * depth > _LARGE and inside is not None:
                 cells = _seen(inside, lower, upper, low)
                 if cells is not None and cells.mean() < _INSIDE:
-                    continue
+                    # far from the ship: only break the edge, if the wall is low
+                    if not height <= min(depth, _LARGE // 2):
+                        continue
+                    lower, upper = bounds(start, stop, a, b, height, _LARGE // height)
             result.append({
                 "lower": lower, "upper": upper, "long": long, "axis": axis, "side": side,
-                "up": up, "out": out, "colour": shade})
+                "up": up, "out": out, "colour": shade,
+                "weight": _GROOVE if groove else 1.0})
     return result
 
 
@@ -323,50 +334,68 @@ def _corners(ramps: list, slants: list, solid, ground, busy) -> list:
                         ramp[key] = list(ramp[key])
                         ramp[key][k] = upper[k] if direction > 0 else lower[k]
                 found.append({
-                    "lower": lower, "upper": upper, "shape": shape, "colour": one["colour"]})
+                    "lower": lower, "upper": upper, "shape": shape, "colour": one["colour"],
+                    "between": [id(r) for r in (one, two) if "fixed" not in r]})
     return found
 
 
 def _chosen(ramps: list, slants: list, solid, ground, busy, low, symmetric: bool, most: int) -> list:
     """The largest ramps, none in the way of another, as pieces."""
-    corners = _corners(ramps, slants, solid, ground, busy)
+    waiting = defaultdict(list)  # corners at a ramp
+    for corner in _corners(ramps, slants, solid, ground, busy):
+        for ramp in corner["between"]:
+            waiting[ramp].append(corner)
     items = []
+    stands = set()
     for ramp in ramps:
         size = np.subtract(ramp["upper"], ramp["lower"])
-        if size.min() <= 0 or size[ramp["long"]] < _LEAST:
+        if size.min() <= 0:
+            stands.add(id(ramp))  # its two corners take all of its length
+            continue
+        if size[ramp["long"]] < _LEAST:
             continue
         area = size[ramp["long"]] * np.hypot(size[ramp["axis"]], size[ramp["side"]])
-        items.append((1, float(area), ramp["lower"], ramp["upper"], _wedge(ramp), ramp["colour"]))
-    for corner in corners:
-        size = np.subtract(corner["upper"], corner["lower"])
-        items.append((
-            2, _GAP * float(size[0] * size[1] + size[1] * size[2] + size[0] * size[2]),
-            corner["lower"], corner["upper"], corner["shape"],
-            corner["colour"]))
-    items.sort(key=lambda i: (i[0] == 1 and i[1] < 12, -i[1], i[2]))
+        items.append((float(area * ramp["weight"]), ramp))
+    items.sort(key=lambda i: (-i[0], i[1]["lower"]))
 
     taken = busy.copy()
     result = []
-    for _, _, lower, upper, shape, colour in items:
-        lower = [int(a + o) for a, o in zip(lower, low)]
-        upper = [int(b + o) for b, o in zip(upper, low)]
+
+    def place(item, shape) -> bool:
+        lower = [int(a + o) for a, o in zip(item["lower"], low)]
+        upper = [int(b + o) for b, o in zip(item["upper"], low)]
         if symmetric:
             if upper[0] <= 0:
-                continue
+                return False
             if lower[0] < 0:
                 if flipped(shape) != shape or is_corner(shape):
-                    continue  # it leans over the middle
+                    return False  # it leans over the middle
                 lower[0] = -upper[0] if -lower[0] == upper[0] else 0
-        piece = (tuple(lower), tuple(upper), shape, colour)
+        piece = (tuple(lower), tuple(upper), shape, item["colour"])
         new = [piece]
         if symmetric and lower[0] >= 0:
             new.append(_image(piece))
         regions = [_region(p, low) for p in new]
         if len(result) + len(new) > most or any(taken[r].any() for r in regions):
-            continue
+            return False
         for region in regions:
             taken[region] = True
-        result += new
+        result.extend(new)
+        return True
+
+    left = []
+    for _, ramp in items:
+        if not place(ramp, _wedge(ramp)):
+            continue
+        stands.add(id(ramp))
+        # a corner only closes the gap between two ramps that are both there
+        for corner in waiting[id(ramp)]:
+            if stands.issuperset(corner["between"]):
+                place(corner, corner["shape"])
+            else:
+                left.append(corner)
+    for corner in left:  # better than a hole at the end of a ramp
+        place(corner, corner["shape"])
     return _tapered(result, ground, busy, taken, low, symmetric, most)
 
 

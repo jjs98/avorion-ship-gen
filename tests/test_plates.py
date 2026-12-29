@@ -207,7 +207,7 @@ def test_detail_controls_the_block_count(detail, monkeypatch):
     monkeypatch.setattr(plates, "_RAMPS", 0)
     plain = len(build(rugged(), detail=detail, resolution=256).ship.blocks)
     assert plain == pytest.approx(detail, rel=0.2)
-    assert plain < full <= min(1.9 * plain + 1, MAX_BLOCKS)
+    assert plain < full <= min(2.2 * plain + 1, MAX_BLOCKS)
 
 
 def test_the_block_limit_holds():

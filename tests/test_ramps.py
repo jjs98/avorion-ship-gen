@@ -128,3 +128,24 @@ def test_random_terraces_stay_whole(seed, symmetric):
     assert added
     assert overlap(pieces + added) == 0
     assert not symmetric or mirrored(added)
+
+
+def test_a_groove_and_a_wall_under_a_wedge_get_ramps():
+    # a plate over a narrower one: a groove all around
+    middle, top = ((-6, 4, 4), (6, 8, 26), None, 0), ((-10, 8, 0), (10, 12, 30), None, 0)
+    added, _ = smooth([BASE, middle, top])
+    assert {p[0][1] for p in added} == {4, 6}  # half from below, half from above
+    # the wall goes on as a wedge above
+    wedge = [((-6, 6, 4), (-4, 8, 26), (2, -1, 1), 0), ((4, 6, 4), (6, 8, 26), (2, 1, 1), 0)]
+    middle = ((-6, 4, 4), (6, 6, 26), None, 0)
+    added, _ = smooth([BASE, middle, ((-4, 6, 4), (4, 8, 26), None, 0), *wedge])
+    assert any(p[0][0] == 6 and p[2] == (2, 1, 1) for p in added)
+
+
+def test_a_low_wall_far_from_the_ship_is_only_bevelled():
+    # far from the ship: the long ramps are left out, a low wall is only bevelled
+    top = ((-6, 4, 4), (6, 6, 26), None, 0)
+    inside = np.zeros((40, 40, 40))
+    added, _ = ramps.smooth([BASE, top], True, 500, None, inside)
+    sizes = [np.subtract(p[1], p[0]) for p in added if p[2] == (2, 1, 1)]
+    assert [tuple(s[:2]) for s in sizes] == [(3, 2)]

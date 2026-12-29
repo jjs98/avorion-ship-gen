@@ -56,7 +56,7 @@ _FIELDS = {"off": 0.0, "normal": 0.4, "fine": 1.0}
 # a hull of few blocks counts as this many for its fields
 _FIELD_BASE = 60
 # ramps over the steps, as a share of the blocks of the hull
-_RAMPS = 0.9
+_RAMPS = 1.2
 # this share of the blocks that are left under the limit stays for the fields
 _KEPT = 0.4
 # colour patches that add more than this are made coarser
