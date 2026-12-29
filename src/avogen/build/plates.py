@@ -277,6 +277,7 @@ class _Model:
         # smallest colour patch in the plates, and what their colours may cost
         self.patch, self.too_many = _PATCH, _TOO_MANY_OFF
         self.glowing = ()
+        self.windows = np.empty((0, 3)), np.empty((0, 3))
         self._lattices: dict = {}
         self._paints: dict = {}
         self._errors: dict = {}
@@ -306,6 +307,11 @@ class _Model:
         seen_from = np.array(dense[1], float)
         rgb = dense[2]
         weights = np.ones(len(rgb)) if dense[3] is None else dense[3]
+
+        if image.windows:
+            at, towards = (np.array(v, float) for v in zip(*image.windows))
+            at = (at - towards * extent * 2 / self.size - self.raster.origin) / self.raster.step
+            self.windows = at - self.start, towards
 
         def split(points, normals):
             """(folded to the upper half, its normals, mask of the hull, masks of the parts)"""
@@ -869,8 +875,15 @@ class _Model:
         """At most limit colour fields on top of the pieces, see decals.py."""
         if not self.samples:
             return []
+        windows = []
+        if len(self.windows[0]):
+            sizes = np.array(self.lattice(pitch)[1])
+            windows = decals.windows(
+                pieces, self.windows[0] / sizes, self.windows[1], len(self.palette),
+                self.symmetric, self._thickness(sizes, length), limit)
+            limit -= len(windows)
         if layout is None:
-            return self._fields(pieces, pitch, length, limit, fine, 0, ())
+            return self._fields(pieces, pitch, length, limit, fine, 0, windows) + windows
         hull_blocks, sides = layout
 
         def surface(blocks):
@@ -884,14 +897,20 @@ class _Model:
         for side, own in sides:
             hosts = [p for p in pieces if p in own]
             if hosts:
-                others = [p for p in pieces if p not in own] + result
+                others = [p for p in pieces if p not in own] + result + windows
                 share = min(round(limit * surface(hosts) / total), limit - len(result))
                 result += self._fields(hosts, pitch, length, share, fine, side, others)
         others = [p for p in pieces if p not in hull_blocks] + result
         result += self._fields(
             [p for p in pieces if p in hull_blocks], pitch, length, limit - len(result),
-            fine, 0, others + _reflect(others))
-        return result
+            fine, 0, others + _reflect(others) + windows)
+        return result + windows
+
+    def _thickness(self, sizes, length: float) -> tuple:
+        """Of a field in lattice units per axis."""
+        # a binary fraction: both sides of a symmetric ship round the same way
+        return tuple(np.minimum(
+            np.ceil(_FIELD * length / (self.unit * sizes) * 4096) / 4096, 0.9).tolist())
 
     def _fields(self, pieces, pitch, length, limit, fine, side, blockers) -> list:
         sizes = np.array(self.lattice(pitch)[1])
@@ -904,11 +923,9 @@ class _Model:
         views = [(p / sizes, *rest) for p, *rest in views]
         if side < 0:
             views = [(p * (-1, 1, 1), n * (-1, 1, 1), *rest) for p, n, *rest in views]
-        # a binary fraction: both sides of a symmetric ship round the same way
-        thickness = np.minimum(np.ceil(_FIELD * length / (self.unit * sizes) * 4096) / 4096, 0.9)
         return decals.place(
             pieces, views, self.palette, self.accents, self.symmetric and not side,
-            tuple(sizes), tuple(thickness.tolist()), fine, limit, blockers)
+            tuple(sizes), self._thickness(sizes, length), fine, limit, blockers)
 
     def colors(self, cells, surface, mask, unit, upright: bool):
         """Colour of every pixel of a plate; cells and surface are the plate's lattice layers."""
@@ -1092,9 +1109,10 @@ class _Model:
             for a in range(3)]
         used = sorted({0} | {p[3] for p in pieces})
         if image:
-            colours = self.palette or image.palette
+            # the windows have the number after those of the paints
+            colours = [*(self.palette or image.palette), coloring.WINDOW_COLOR]
             palette = ["ff%02x%02x%02x" % colours[k] for k in used]
-            glowing = {used.index(k) for k in image.glow if k in used}
+            glowing = {used.index(k) for k in (*image.glow, len(colours) - 1) if k in used}
         else:
             palette, glowing = [hull.DEFAULT_COLOR], set()
         blocks = []

@@ -9,6 +9,7 @@ import copy
 import functools
 import heapq
 import itertools
+import zlib
 from collections import Counter
 from dataclasses import dataclass, field, replace
 
@@ -1015,11 +1016,12 @@ def _blocks(hull: _Hull, packing: _Packing, options: InteriorOptions, materials:
     # light in the colour of the engines, also what is left of the glowing hull there
     own = {light.color for light in packing.lights if light.color}
     tints = {color: lights.tint(materials["Engine"], color) for color in (None, *own)}
+    sterns = [grid.bounds(box) for box in shown]
     mouths = [((*box[0][:2], 0), box[1]) for box in shown + plugs]
     for block, plain, region in zip(hull.blocks, hull.plain, hull.regions):
         box = tuple(s.start for s in region), tuple(s.stop for s in region)
         if not plain:
-            if block.type in LIGHTS and block.color in own:
+            if block.type in LIGHTS and block.color in own and _beside(block, sterns):
                 block = replace(block, color=tints[block.color])
             for part, kind in _rest(hull, block, box, mouths):
                 type_id = ARMOR_OF.get(kind, ARMOR_TYPE) if hull.armored and (
@@ -1046,7 +1048,7 @@ def _blocks(hull: _Hull, packing: _Packing, options: InteriorOptions, materials:
     total = sum(main.values())
     frame = min((c for c, v in main.items() if v >= _FRAME * total), key=_brightness)
     main = main.most_common(1)[0][0]
-    for light in packing.lights:
+    for light in lights.styled(packing.lights, zlib.crc32(b"%d" % len(hull.blocks))):
         blocks += lights.build(
             replace(light, color=tints[light.color]), frame, options.material)
     for lower, upper, kind, colour in join(pieces):
@@ -1072,6 +1074,14 @@ def _blocks(hull: _Hull, packing: _Packing, options: InteriorOptions, materials:
             blocks.append(Block(
                 0, -1, *bounds, type_id, material, cube.look, cube.up, color or main))
     return blocks
+
+
+def _beside(block: Block, boxes: list) -> bool:
+    """Whether the block is so close to one of the boxes that it is part of the same light."""
+    return any(
+        all(block.upper[k] > low[k] - reach and block.lower[k] < up[k] + reach for k in range(3))
+        for low, up in boxes
+        for reach in [0.5 * min(up[0] - low[0], up[1] - low[1])])
 
 
 def _rest(hull: _Hull, block: Block, box: tuple, mouths: list) -> list:

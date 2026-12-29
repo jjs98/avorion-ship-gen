@@ -88,6 +88,14 @@ _SHEEN = 0.08, 0.4
 _GLOW_VALUE, _GLOW_SATURATION, _GLOW_SHARE = 0.85, 0.5, 0.2
 _GLOW_COLOURFUL, _GLOW_BRIGHTER = 0.2, 0.1
 
+# lit windows: warm spots this much brighter than what is around them, which is no brighter than
+# this; at most the share of the length of the ship large, and a third one is this near
+_WINDOW_ABOVE, _WINDOW_AROUND, _WINDOW_SIZE, _WINDOW_NEAR = 70, 140, 1 / 45, 1 / 28
+# (brightest red, green as a share of it) of a spot that is a light for sure, and of any other
+# on a ship with this many sure ones; paint and shining edges are duller or more orange
+_WINDOW_SURE, _WINDOW_MAYBE, _WINDOWS = (225, 0.68), (190, 0.6), 5
+WINDOW_COLOR = (255, 214, 150)
+
 _NO_CAMERA_NOTE = (
     "Die Blickrichtung des Bildes ließ sich nicht bestimmen. "
     "Das Schiff ist einfarbig in der Hauptfarbe des Bildes."
@@ -103,6 +111,10 @@ _UNSURE_NOTE = (
 _AMBIGUOUS_NOTE = (
     "Die Blickrichtung des Bildes ist mehrdeutig. Farben können auf der falschen Seite sitzen."
 )
+
+
+# in the info of an image: it shows the ship obliquely from behind and above (pictures.py)
+STERN = "avogen-view"
 
 
 @dataclass
@@ -139,6 +151,7 @@ class ImageColors:
     # (score, point, normal, size) of the guns in the images, in mesh coordinates
     guns: tuple = ()
     cockpits: tuple = ()  # the same
+    windows: tuple = ()  # (point, normal) of the lit windows, which have WINDOW_COLOR
 
 
 def color_cells(
@@ -159,7 +172,7 @@ def analyse_image(mesh, image_rgba: Image.Image, max_colors: int = 5) -> ImageCo
 
     if problem:
         return plain(_FALLBACK_RGB, Camera(0.0, 0.0, 0.0, 0.0), problem)
-    camera = find_camera(mesh, mask)
+    camera = find_camera(mesh, mask, STERN in image_rgba.info)
     notes = (_CUT_NOTE,) if any(cut_sides(mask)) else ()
     if camera.score < MIN_SCORE:
         return plain(np.median(image[mask], axis=0), camera, *notes, _NO_CAMERA_NOTE)
@@ -175,10 +188,10 @@ def analyse_image(mesh, image_rgba: Image.Image, max_colors: int = 5) -> ImageCo
         return plain(np.median(image[mask], axis=0), camera, *notes, _NO_CAMERA_NOTE)
     found = _from_samples(
         points[view.index], normals[view.index], view.rgb, view.lit, view.patch, view.soft,
-        [(image, _core(mask))], camera, notes, max_colors)
+        [(image, _core(mask))], camera, notes, max_colors, bool(view.windows))
     return replace(
         found, dense=_dense(dense, [(view, mask, camera, np.ones(3))]), guns=tuple(view.guns),
-        cockpits=tuple(view.cockpits))
+        cockpits=tuple(view.cockpits), windows=tuple(view.windows))
 
 
 def analyse_images(mesh, images, cameras, max_colors: int = 5) -> ImageColors:
@@ -258,12 +271,14 @@ def analyse_images(mesh, images, cameras, max_colors: int = 5) -> ImageColors:
     order = np.argsort(index, kind="stable")
     index, raw, lit, soft, patch = (v[order] for v in (index, raw, lit, soft, patch))
     found = _from_samples(
-        points[index], normals[index], raw, lit, patch, soft, pixels, camera, notes, max_colors)
+        points[index], normals[index], raw, lit, patch, soft, pixels, camera, notes, max_colors,
+        any(v.windows for v in views))
     # an image with an unsure camera would put them somewhere
     sure = [v for s, v in zip(used, views) if s[3].score >= SURE_SCORE]
     return replace(
         found, dense=_dense(dense, seen), guns=tuple(gun for v in sure for gun in v.guns),
-        cockpits=tuple(cockpit for v in sure for cockpit in v.cockpits))
+        cockpits=tuple(cockpit for v in sure for cockpit in v.cockpits),
+        windows=tuple(window for v in sure for window in v.windows))
 
 
 @dataclass
@@ -280,6 +295,7 @@ class _View:
     dense_lit: np.ndarray
     guns: list = field(default_factory=list)  # as in ImageColors
     cockpits: list = field(default_factory=list)
+    windows: list = field(default_factory=list)
 
 
 def _dense(dense, views) -> tuple:
@@ -327,7 +343,44 @@ def _view(mesh, points, normals, image, mask, camera, dense, guns=(), cockpits=(
         other = np.clip((other + 8) * ((lit + 8) / (raw + 8))[nearest] - 8, 0, 255)
     places = [_places(boxes, dense[0][there], dense[1][there], spots[count + there], camera)
               for boxes in (guns, cockpits)]
-    return _View(index, raw, lit, patch[index], soft[index], there, other, *places)
+    windows, lamps = [], window_spots(image, mask)
+    if len(lamps) and len(there):
+        distance, nearest = cKDTree(spots[count + there]).query(lamps)
+        near = distance <= _WINDOW_SIZE * max(mask.shape)
+        windows = [(tuple(dense[0][k].tolist()), tuple(dense[1][k].tolist()))
+                   for k in there[nearest[near]]]
+    return _View(index, raw, lit, patch[index], soft[index], there, other, *places, windows)
+
+
+def window_spots(image: np.ndarray, mask: np.ndarray) -> np.ndarray:
+    """(x, y) of the small warm lights in dark surroundings that come in groups."""
+    none = np.empty((0, 2))
+    longer = max(np.ptp(k) for k in np.nonzero(mask))
+    size = _WINDOW_SIZE * longer
+    value = image.max(-1)
+    around = ndimage.median_filter(value, int(size) | 1)
+    red, green, blue = np.moveaxis(image, -1, 0)
+    lit = (mask & (value - around > _WINDOW_ABOVE) & (around < _WINDOW_AROUND)
+           & (red >= green) & (red - blue > 35) & (green > 0.55 * red))
+    spots, count = ndimage.label(lit, np.ones((3, 3)))
+    if not count:
+        return none
+    numbers = np.arange(1, count + 1)
+    brightest = np.array(ndimage.maximum_position(image.sum(-1), spots, numbers))
+    red, green, _ = image[tuple(brightest.T)].T
+    sides = np.array([[s.stop - s.start for s in box] for box in ndimage.find_objects(spots)])
+    pixels = np.bincount(spots.ravel())[1:]
+    small = (sides.max(1) <= size) & (pixels >= 2)
+    at = np.array(ndimage.center_of_mass(lit, spots, numbers))[:, ::-1] + 0.5
+
+    def groups(kind):
+        bright, share = kind
+        found = at[small & (red >= bright) & (green >= share * red)]
+        if len(found) < 3:
+            return none
+        return found[cKDTree(found).query(found, 3)[0][:, 2] < _WINDOW_NEAR * longer]
+
+    return groups(_WINDOW_MAYBE) if len(groups(_WINDOW_SURE)) >= _WINDOWS else none
 
 
 def _places(boxes, points, normals, spots, camera) -> list:
@@ -373,7 +426,8 @@ def accent_of(rgb: np.ndarray, colours: list) -> np.ndarray:
 
 
 def _from_samples(
-    points, normals, rgb, lit, patch, soft, pixels, camera, notes, max_colors: int
+    points, normals, rgb, lit, patch, soft, pixels, camera, notes, max_colors: int,
+    windows: bool = False,
 ) -> ImageColors:
     """Palette and labels of seen points; pixels are (image, core) of the images."""
     labels, palette = _join_patches(
@@ -384,12 +438,13 @@ def _from_samples(
     labels, palette, accents = _distinct(labels, palette, accents)
     palette, lights = _lights(palette, pixels)
     glow = tuple(sorted({*_glowing(labels, palette), *lights}))
-    detail, tones = _tones(lit, labels, palette, accents, lights)
+    detail, tones = _tones(lit, labels, palette, accents, lights, MAX_COLORS - windows)
     return ImageColors(
         points, normals, labels, palette, camera, notes, glow, accents, detail, tuple(tones))
 
 
-def _tones(lit: np.ndarray, labels: np.ndarray, palette: list, accents: tuple, lights: list):
+def _tones(lit: np.ndarray, labels: np.ndarray, palette: list, accents: tuple, lights: list,
+           most: int = MAX_COLORS):
     """(labels, colours to add): the paints in steps, such as light, middle and dark grey.
 
     Samples of accents and of lights keep their label. The others take the nearest of the paints and of the
@@ -407,7 +462,7 @@ def _tones(lit: np.ndarray, labels: np.ndarray, palette: list, accents: tuple, l
         return np.stack([((values - c) ** 2).sum(-1) for c in centres], -1)
 
     fixed = len(centres)
-    while len(centres) - fixed < MAX_COLORS - len(palette):
+    while len(centres) - fixed < most - len(palette):
         distance = distances(centres).min(-1)
         far = distance > _TONE_APART**2
         if far.mean() < _TONE_SHARE:

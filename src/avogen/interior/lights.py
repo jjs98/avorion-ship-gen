@@ -1,7 +1,7 @@
 """The light over the engines of a glowing stern, with struts and rings of hull in front.
 
-A strip is divided into panels like windows; a round nozzle is an octagon inside a ring, with a
-cross. The hull parts stand a little further back than the light.
+A strip is divided into panels like windows; a round nozzle has twelve sides inside a ring, some
+with a core, a second ring or a cross in the middle. The hull parts stand a little further back than the light.
 """
 
 import functools
@@ -14,7 +14,16 @@ from avogen.shipfile import Block
 
 HULL = {"Box": 1, "Edge": 100}
 # width of a panel and of a strut as shares of the height of the strip
-_PANEL, _STRUT = 1.15, 0.1
+_PANELS, _STRUT = (1.15, 2.4, 1.7), 0.1
+# what is in the middle of a nozzle: nothing, a dark core, a second ring or a cross
+STYLES = "ring", "core", "double", "ring", "cross", "core", "double"
+# nozzles down to this share of the size of a larger one look like it
+_ALIKE = 0.8
+# corners of a shape with twelve sides, as shares of its half width
+_FAR, _NEAR = 0.732, 0.268
+# half widths as shares of that of the light: core, second ring; its opening as a share of it,
+# and what the octagons lose at their corners
+_CORE, _DOUBLE, _INNER, _CUT = 0.42, 0.62, 0.65, 0.35
 # shares of the shorter side of a nozzle: ring, bars of the cross, its hub
 _RING, _BAR, _HUB = 0.09, 0.05, 0.2
 # how much deeper than the struts the light lies, as a share of the same length
@@ -40,9 +49,10 @@ class Light:
     bottom: float
     top: float
     parts: list
-    corner: float = 0.0  # length that a nozzle loses at each corner
     around: dict = field(default_factory=dict)
     upright: bool = False  # a strip from bottom to top: x and y are exchanged
+    style: str = "ring"  # of a nozzle, one of STYLES
+    panel: float = _PANELS[0]  # width of the panels of a strip in heights
 
 
 def tint(material: int, own: str | None = None) -> str:
@@ -98,7 +108,7 @@ def build(light: Light, frame: str, material: int) -> list[Block]:
 def _strip(builder: _Builder, light: Light) -> None:
     height = light.top - light.bottom
     left, right = light.parts[0][0], light.parts[-1][1]
-    number = round((right - left) / (_PANEL * height))
+    number = round((right - left) / (light.panel * height))
     half = _STRUT * height / 2
     struts = []
     if number >= 2:
@@ -127,45 +137,102 @@ def _strip(builder: _Builder, light: Light) -> None:
             builder.add((a, light.bottom, high), (b, light.top, front), True)
 
 
-def _nozzle(builder: _Builder, light: Light) -> None:
-    (x0, x1, rear, _, front), = light.parts
-    y0, y1, cut = light.bottom, light.top, light.corner
-    short = min(x1 - x0, y1 - y0)
-    ring, bar = _RING * short, _BAR * short / 2
-    hub = _HUB * short / 2
-    glow = rear + min(_DEEP * short, (front - rear) / 2)
-    x, y = (x0 + x1) / 2, (y0 + y1) / 2
-    box = lambda a, b, c, d, lit, full=None, color=None: builder.add(
-        (min(a, b), min(c, d), glow if lit else rear), (max(a, b), max(c, d), front), lit, full,
-        color)
-    # the straight sides of the ring
-    box(x0 + cut, x1 - cut, y0, y0 + ring, False)
-    box(x0 + cut, x1 - cut, y1 - ring, y1, False)
-    box(x0, x0 + ring, y0 + cut, y1 - cut, False)
-    box(x1 - ring, x1, y0 + cut, y1 - cut, False)
-    # hub and cross
-    box(x - hub, x + hub, y - hub, y + hub, False)
-    box(x - bar, x + bar, y0 + ring, y - hub, False)
-    box(x - bar, x + bar, y + hub, y1 - ring, False)
-    box(x0 + ring, x - hub, y - bar, y + bar, False)
-    box(x + hub, x1 - ring, y - bar, y + bar, False)
-    for right, top in itertools.product((False, True), repeat=2):
-        # from the outer corner inwards
-        ox, sx = (x1, -1) if right else (x0, 1)
-        oy, sy = (y1, -1) if top else (y0, 1)
-        at_x, at_y = lambda v: ox + sx * v, lambda v: oy + sy * v
-        inner = (0, not right), (1, not top)
-        outer = (0, right), (1, top)
-        around = light.around.get((right, top))
-        if around:
-            box(at_x(0), at_x(ring), at_y(0), at_y(cut), False, color=around)
-            box(at_x(ring), at_x(cut), at_y(0), at_y(ring), False, color=around)
+def _carved(boxes: list, hole: tuple) -> list:
+    """Flat boxes (x0, x1, y0, y1) without the hole."""
+    result = []
+    for x0, x1, y0, y1 in boxes:
+        a, b = max(x0, hole[0]), min(x1, hole[1])
+        c, d = max(y0, hole[2]), min(y1, hole[3])
+        if a >= b or c >= d:
+            result.append((x0, x1, y0, y1))
         else:
-            box(at_x(0), at_x(ring), at_y(cut - ring), at_y(cut), False, inner)
-            box(at_x(cut - ring), at_x(cut), at_y(0), at_y(ring), False, inner)
-        box(at_x(ring), at_x(cut), at_y(ring), at_y(cut), True, inner)
-        box(at_x(ring), at_x(cut), at_y(ring), at_y(cut), False, outer)
-        # the light of this quarter around hub and cross
-        box(at_x(cut), x - sx * hub, at_y(ring), at_y(cut), True)
-        box(x - sx * hub, x - sx * bar, at_y(ring), y - sy * hub, True)
-        box(at_x(ring), x - sx * hub, at_y(cut), y - sy * bar, True)
+            result += [(x0, a, y0, y1), (b, x1, y0, y1), (a, b, y0, c), (a, b, d, y1)]
+    return result
+
+
+def _nozzle(builder: _Builder, light: Light) -> None:
+    """A ring around a light with twelve sides, which looks round, and what the style puts in
+    its middle."""
+    (x0, x1, rear, _, front), = light.parts
+    x, y = (x0 + x1) / 2, (light.bottom + light.top) / 2
+    width, height = (x1 - x0) / 2, (light.top - light.bottom) / 2
+    short = 2 * min(width, height)
+    glow = rear + min(_DEEP * short, (front - rear) / 2)
+    a, b = width - _RING * short, height - _RING * short
+    far, near = _FAR, _NEAR
+
+    def box(u0, u1, v0, v1, lit, full=None, color=None):
+        """From the middle; `full`: the right and upper end of the full faces of a wedge."""
+        builder.add((x + min(u0, u1), y + min(v0, v1), glow if lit else rear),
+                    (x + max(u0, u1), y + max(v0, v1), front), lit, full, color)
+
+    def corners(c, d, cut_c, cut_d, lit):
+        """An octagon with its corners in the other kind, inside a rectangle of that kind."""
+        for sx, sy in itertools.product((-1, 1), repeat=2):
+            rect = sx * (c - cut_c), sx * c, sy * (d - cut_d), sy * d
+            box(*rect, lit, ((0, sx < 0), (1, sy < 0)))
+            box(*rect, not lit, ((0, sx > 0), (1, sy > 0)))
+        for part in ((-c, c, cut_d - d, d - cut_d), (cut_c - c, c - cut_c, d - cut_d, d),
+                     (cut_c - c, c - cut_c, -d, cut_d - d)):
+            yield part
+
+    # the light that has no slanted side: the middle and one box towards each side
+    lit = [(-far * a, far * a, -far * b, far * b)]
+    lit += [(-near * a, near * a, *side) for side in ((-b, -far * b), (far * b, b))]
+    lit += [(*side, -near * b, near * b) for side in ((-a, -far * a), (far * a, a))]
+    if light.style == "cross":
+        bar, hub = _BAR * short / 2, _HUB * short / 2
+        box(-hub, hub, -hub, hub, False)
+        for sign in (-1, 1):
+            box(sign * hub, sign * a, -bar, bar, False)
+            box(-bar, bar, sign * hub, sign * b, False)
+        for hole in ((-a, a, -bar, bar), (-bar, bar, -b, b), (-hub, hub, -hub, hub)):
+            lit = _carved(lit, hole)
+    elif light.style in ("core", "double"):
+        size = _CORE if light.style == "core" else _DOUBLE
+        c, d = size * a, size * b
+        lit = _carved(lit, (-c, c, -d, d))
+        dark = list(corners(c, d, _CUT * c, _CUT * d, False))
+        if light.style == "double":
+            inner = _INNER * c, _INNER * d
+            dark = [part for box_ in dark for part in _carved(
+                [box_], (-inner[0], inner[0], -inner[1], inner[1]))]
+            for part in corners(*inner, _CUT * inner[0], _CUT * inner[1], True):
+                box(*part, True)
+        for part in dark:
+            box(*part, False)
+    for part in lit:
+        box(*part, True)
+
+    # the straight sides of the ring
+    for sign in (-1, 1):
+        box(-far * a, far * a, sign * b, sign * height, False)
+        box(sign * a, sign * width, -far * b, far * b, False)
+    for sx, sy in itertools.product((-1, 1), repeat=2):
+        inner, outer = ((0, sx < 0), (1, sy < 0)), ((0, sx > 0), (1, sy > 0))
+        for rect in ((sx * near * a, sx * far * a, sy * far * b, sy * b),
+                     (sx * far * a, sx * a, sy * near * b, sy * far * b)):
+            box(*rect, True, inner)
+            box(*rect, False, outer)
+        rect = sx * far * a, sx * width, sy * far * b, sy * height
+        box(*rect, False, inner)
+        around = light.around.get((sx > 0, sy > 0))
+        if around:
+            box(*rect, False, outer, around)
+
+
+def styled(lights: list[Light], seed: int) -> list[Light]:
+    """The lights in the looks of this ship: those of about the same size, as on both sides,
+    look alike, others differ."""
+    size = lambda light: min(light.top - light.bottom, light.parts[-1][1] - light.parts[0][0])
+    first, result = seed % len(STYLES), {}
+    kinds = []  # sizes of the nozzles so far, the largest first
+    for n in sorted(range(len(lights)), key=lambda n: -size(lights[n])):
+        light = lights[n]
+        if light.kind == "strip":
+            result[n] = replace(light, panel=_PANELS[seed % len(_PANELS)])
+            continue
+        if not kinds or size(light) < _ALIKE * kinds[-1]:
+            kinds.append(size(light))
+        result[n] = replace(light, style=STYLES[(first + len(kinds) - 1) % len(STYLES)])
+    return [result[n] for n in range(len(lights))]

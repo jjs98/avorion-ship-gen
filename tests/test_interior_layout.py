@@ -902,7 +902,7 @@ def test_a_round_nozzle_gets_one_plate_of_light():
     assert (min(b.lower[0] for b in lit), max(b.upper[0] for b in lit)) == (3, 5)
     assert (min(b.lower[1] for b in lit), max(b.upper[1] for b in lit)) == (-1.6, 1.6)
     # nothing glows in the very corners
-    assert sum(b.type == 151 for b in lit) == 4
+    assert sum(b.type == 151 for b in lit) == 8
     for x in (3, 5):
         for y in (-1.6, 1.6):
             assert not any(p[:2] == pytest.approx((x, y)) for b in lit for p in block_vertices(b))

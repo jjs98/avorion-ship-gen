@@ -317,6 +317,15 @@ def test_glowing_colour_becomes_glowing_blocks():
     assert {b.color for b in glowing} == {"ff00ffff"}
 
 
+def test_lights_in_the_image_become_lit_windows():
+    mesh = box((4, 1, 8))
+    analysis = painted(mesh, [(60, 60, 60), (90, 20, 20)], lambda p: (p[:, 2] > 2).astype(int))
+    analysis.windows = tuple(((2.0, 0.0, z), (1.0, 0.0, 0.0)) for z in (-2.0, -1.0, 0.0))
+    ship = build(mesh, Image.new("RGBA", (8, 8)), analysis, symmetry="on").ship
+    lit = [b for b in ship.blocks if b.type == GLOW_TYPES["Box"]]
+    assert len(lit) == 6 and {b.color for b in lit} == {"ff%02x%02x%02x" % coloring.WINDOW_COLOR}
+
+
 def test_colours_are_mirrored_on_a_symmetric_ship():
     mesh = box((4, 1, 8))
     # seen on one side only

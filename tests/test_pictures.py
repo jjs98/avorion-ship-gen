@@ -5,6 +5,7 @@ import time
 
 import pytest
 from fastapi.testclient import TestClient
+from PIL import Image
 
 from avogen.app import jobs, pictures, server
 from avogen.interior.options import CLASSES
@@ -338,3 +339,21 @@ def test_only_ten_old_runs_are_kept(make):
     until(api, run)
     kept = sorted(p.name for p in api.store.folder.iterdir())
     assert len(kept) == 12 and run in kept and "notes" in kept
+
+
+def test_the_app_knows_the_view_of_its_own_pictures(tmp_path):
+    """What the worker notes in a picture is read when that picture becomes a ship."""
+    from avogen.app import jobs
+    from avogen.build import colors
+
+    spec = importlib.util.spec_from_file_location("imagegen_worker", pictures.COMMAND[1])
+    worker = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(worker)
+    for number, info in ((1, worker.seen_from()), (2, None)):
+        file = tmp_path / jobs.numbered("input.png", number)
+        Image.new("RGB", (8, 8)).save(file, pnginfo=info)
+        assert (jobs.read_image(file.read_bytes()).info.get(colors.STERN) == "stern") == (
+            number == 1)
+        cutout = Image.new("RGBA", (8, 8))
+        jobs._note_finds(cutout, tmp_path, number)
+        assert (colors.STERN in cutout.info) == (number == 1)

@@ -181,15 +181,16 @@ def _rivals(chosen: Camera, others: list[Camera], mirrored: bool) -> tuple[Camer
         and not (mirrored and _angle(replace(c, yaw=-c.yaw), chosen) <= _DIFFERENT))
 
 
-def find_camera(mesh, mask: np.ndarray) -> Camera:
-    """The view whose outline overlaps the mask best; score 0 for an empty mask."""
+def find_camera(mesh, mask: np.ndarray, above: bool = False) -> Camera:
+    """The view whose outline overlaps the mask best; score 0 for an empty mask. above: the
+    image is known to be taken obliquely from above, which the outline often cannot tell."""
     if not mask.any():
         return Camera(0.0, 0.0, 0.0, 0.0)
     rough = _Outline(mesh, mask, _RASTER, _POINTS)
     coarse = sorted(
         (rough(Camera(yaw, pitch, perspective, 0.0))
          for yaw in range(0, 360, 10)
-         for pitch in range(-60, 81, 10)
+         for pitch in (range(10, 71, 10) if above else range(-60, 81, 10))
          for perspective in (0.0, 0.25)),
         key=lambda c: -c.score)
     starts = coarse[:_CANDIDATES]
@@ -199,6 +200,8 @@ def find_camera(mesh, mask: np.ndarray) -> Camera:
         if all(_angle(camera, other) > _DIFFERENT for other in starts):
             starts.append(camera)
     refined = [_refine(rough, camera, 5.0, 0.6) for camera in starts]
+    if above:
+        refined = [c for c in refined if c.pitch > 0] or refined
     best = max(c.score for c in refined)
     chosen = max(
         (c for c in refined if c.score >= best - _TIE),

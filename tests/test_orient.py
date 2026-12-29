@@ -268,3 +268,15 @@ def test_a_pitched_wedge_comes_back_level(shape):
     mesh = wedge(*shape)
     found = orient.align(tilted(mesh, 0, 15, 0))
     assert left_over(found, 0, 15, 0) < 3
+
+
+@pytest.mark.parametrize("yaw, turned", [(20, True), (320, True), (160, False), (200, False)])
+def test_the_near_end_of_a_picture_from_behind_is_the_stern(yaw, turned):
+    # yaw 0 looks at the end at +z, which has to be the bow
+    turn = orient.stern_near(Camera(yaw, 30, 0.0, 0.9))
+    assert turn.tolist() == np.diag([-1, 1, -1, 1] if turned else [1, 1, 1, 1]).tolist()
+
+
+@pytest.mark.parametrize("yaw, score", [(90, 0.9), (275, 0.9), (20, 0.5)])
+def test_a_view_from_the_side_or_an_unsure_one_does_not_tell_the_stern(yaw, score):
+    assert orient.stern_near(Camera(yaw, 30, 0.0, score)) is None

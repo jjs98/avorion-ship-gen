@@ -15,6 +15,7 @@ from scipy.spatial import cKDTree
 
 from avogen.build import views
 from avogen.build.camera import Camera, view_angles, view_axes
+from avogen.build.colors import SURE_SCORE
 
 BOW_NOTE = "Vorn und hinten sind nicht sicher erkannt. Falls nötig: Bug/Heck tauschen."
 # surface points: to compare against, for the coarse search and for the fine one
@@ -35,6 +36,8 @@ _MIDDLE = 0.004
 _NO_BOW = 0.02
 # below a probability of 0.75 the bow is not sure
 _UNSURE = math.log(3)
+# a camera this close to abeam (tangent) does not tell the ends apart
+_FROM_THE_SIDE = 0.25
 # roll and pitch are searched up to this many degrees, smaller ones than _SMALL_TILT are kept
 _MAX_TILT, _SMALL_TILT = 45.0, 2.5
 # a tilted mirror plane has to be this much better than the best vertical one
@@ -106,6 +109,16 @@ def align(mesh: trimesh.Trimesh, turn: bool = False, drawn: bool = False) -> Ali
         mirror = None if mirror is None else -mirror
     notes = [BOW_NOTE] if abs(value) < _UNSURE else []
     return Alignment(mesh, yaw, mirror, value, notes, total)
+
+
+def stern_near(camera: Camera) -> np.ndarray | None:
+    """The turn that puts the stern to the camera, for an image known to be taken from behind;
+    None if the camera looks at the side or was not found."""
+    towards = view_axes(camera.yaw, camera.pitch)[2]
+    if camera.score < SURE_SCORE or abs(towards[2]) < _FROM_THE_SIDE * abs(towards[0]):
+        return None
+    side = -math.copysign(1.0, towards[2])
+    return np.diag([side, 1.0, side, 1.0])
 
 
 def moved(analysis, matrix: np.ndarray):

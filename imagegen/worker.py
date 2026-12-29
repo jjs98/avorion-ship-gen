@@ -81,6 +81,15 @@ class PictureError(RuntimeError):
     """Its text is for the user."""
 
 
+def seen_from():
+    """Tells the app how the ship lies in the picture, see STYLE; jobs.py reads it."""
+    from PIL.PngImagePlugin import PngInfo
+
+    info = PngInfo()
+    info.add_text("avogen-view", "stern")
+    return info
+
+
 def full_prompt(text: str, n: int, kind: str = "warship") -> str:
     """The shape and the description come first, so that they count most."""
     shape = VARIANTS[kind][n % len(VARIANTS[kind])]
@@ -133,7 +142,7 @@ def run(folder: Path, model: Path, report) -> None:
             generator=torch.Generator("cuda").manual_seed(seed)).images[0]
         # complete or not there: the app looks for the file
         part = folder / f"image{n}.part"
-        picture.save(part, format="PNG")
+        picture.save(part, format="PNG", pnginfo=seen_from())
         part.replace(folder / f"image{n}.png")
         report(image=n)
     print(f"Grafikspeicher höchstens {torch.cuda.max_memory_allocated() / 1024**3:.1f} GB",

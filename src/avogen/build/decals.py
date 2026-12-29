@@ -6,6 +6,8 @@ faces closer to the images, and the most useful fields come first. Of two fields
 meet, as around an inner corner, only the more useful one is placed.
 """
 
+import itertools
+
 import numpy as np
 from scipy import ndimage
 
@@ -35,6 +37,9 @@ _CELLS = 3
 _SIDE = 2
 # a region that fills this much of its bounding rectangle becomes that rectangle
 _FULL = 0.85
+# width of a window in cells, how far beside its light it may lie, and the least part of the
+# direction of the surface that its face must have
+_PANE, _BESIDE, _TOWARDS = 0.75, 3, 0.25
 # lattice units between a sample and the face it belongs to, nearest first
 _OFFSETS = (0, 1, -1, 2, -2, 3, -3)
 
@@ -173,6 +178,61 @@ def place(
         for number, piece in enumerate(added, count):
             lows[number], highs[number] = piece[:2]
         result += added
+    return result
+
+
+def windows(
+    pieces: list, points: np.ndarray, normals: np.ndarray, colour: int, symmetric: bool,
+    thickness: tuple, limit: int,
+) -> list:
+    """At most `limit` lit windows as pieces like those of place: one in every cell of a face
+    that has a light, so that rows of lights become rows of windows. points are in lattice
+    units. On a symmetric ship both sides get them. None look aft, where light is an engine."""
+    if symmetric:
+        points = np.concatenate([points, points * (-1, 1, 1)])
+        normals = np.concatenate([normals, normals * (-1, 1, 1)])
+    low = np.floor(np.min([p[0] for p in pieces], 0)).astype(int) - 4
+    high = np.ceil(np.max([p[1] for p in pieces], 0)).astype(int) + 4
+    host, blocked = np.zeros(high - low, bool), np.zeros(high - low, bool)
+    for lower, upper, wedge, _ in pieces:
+        region = tuple(slice(a, b) for a, b in zip(lower - low, upper - low))
+        blocked[region] = True
+        host[region] = not wedge
+    exposed = {}
+    for axis, side in itertools.product(range(3), (1, -1)):
+        if (axis, side) != (2, -1):
+            exposed[axis, side] = (host & ~np.roll(blocked, -side, axis)
+                                   & ~np.roll(blocked, -2 * side, axis))
+    found = {}  # (cell, axis, side): None, in the order of the lights
+    steps = sorted(itertools.product(range(-_BESIDE, _BESIDE + 1), repeat=3),
+                   key=lambda s: (sum(map(abs, s)), abs(s[0]), abs(s[2]), s))
+    for point, normal in zip(points, normals):
+        mirror = np.array([1 if point[0] >= 0 else -1, 1, 1])  # both sides search alike
+        cell = np.clip(np.floor(point).astype(int) - low, 3, np.array(host.shape) - 4)
+        for axis in sorted(range(3), key=lambda k: -abs(normal[k])):
+            side = 1 if normal[axis] > 0 else -1
+            if (axis, side) not in exposed or abs(normal[axis]) < _TOWARDS:
+                continue
+            at = next((at for at in (tuple((cell + step * mirror).tolist()) for step in steps)
+                       if exposed[axis, side][at]), None)
+            if at:
+                found.setdefault((at, axis, side))
+                break
+    result = []
+    for at, axis, side in list(found)[:max(limit, 0)]:
+        lower = [float(k + n) for k, n in zip(at, low)]
+        upper = [k + 1 for k in lower]
+        plane = upper[axis] if side > 0 else lower[axis]
+        # a light with room ahead of it becomes a longer window
+        ahead = [(at[0], at[1], at[2] + n) for n in (1, 2)]
+        if axis != 2 and exposed[axis, side][ahead[0]] and not any(
+                (cell, axis, side) in found for cell in ahead):
+            upper[2] += 1
+        lower[axis], upper[axis] = sorted((plane, plane + side * thickness[axis]))
+        for k in range(3):
+            if k != axis:  # what is left between them divides a row
+                lower[k], upper[k] = lower[k] + (1 - _PANE) / 2, upper[k] - (1 - _PANE) / 2
+        result.append((tuple(lower), tuple(upper), None, colour))
     return result
 
 

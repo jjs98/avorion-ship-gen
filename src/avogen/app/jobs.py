@@ -21,6 +21,7 @@ from typing import Literal
 import numpy as np
 import trimesh
 from PIL import Image, ImageOps
+from PIL.PngImagePlugin import PngInfo
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from avogen.app.export import ExportError, save_ship
@@ -205,6 +206,9 @@ def check_count(count: int) -> None:
 
 def _note_finds(rgba: Image.Image, folder: Path, number: int) -> None:
     """The guns and cockpits found in this image, for colors.py."""
+    with contextlib.suppress(OSError), Image.open(folder / numbered("input.png", number)) as given:
+        if given.info.get(coloring.STERN):
+            rgba.info[coloring.STERN] = given.info[coloring.STERN]
     for name, file in (("guns", guns.FILE), ("cockpits", guns.COCKPITS)):
         rgba.info[name] = guns.load(folder, file).get(number, [])
 
@@ -381,7 +385,10 @@ class JobStore:
                     raise JobError(error.status, f"Bild {n}: {error}") from error
             job.folder.mkdir(parents=True)
             for n, picture in enumerate(pictures, 1):
-                picture.save(job.folder / numbered("input.png", n))
+                info = PngInfo()
+                if picture.info.get(coloring.STERN) == "stern":  # from our own picture model
+                    info.add_text(coloring.STERN, "stern")
+                picture.save(job.folder / numbered("input.png", n), pnginfo=info)
             self._prune(job_id)
             with self._lock:
                 if self._closed:
@@ -705,7 +712,16 @@ class JobStore:
             with Image.open(job.folder / numbered("cutout.png", first)) as cutout:
                 rgba = cutout.convert("RGBA")
             _note_finds(rgba, job.folder, first)
-            return mesh, mirror, notes, rgba, None
+            analysis = None
+            if solid and options.align == "auto" and coloring.STERN in rgba.info:
+                analysis = coloring.analyse_image(mesh, rgba)
+                turn = orient.stern_near(analysis.camera)
+                if turn is not None:
+                    mesh.apply_transform(turn)
+                    mirror = None if mirror is None else turn[0, 0] * mirror
+                    analysis = orient.moved(analysis, turn)
+                    notes = [note for note in notes if note != orient.BOW_NOTE]
+            return mesh, mirror, notes, rgba, analysis
 
         pictures = [(n, picture) for n, (picture, _) in found.items()]
         if options.align == "auto" and views.upside_down(list(job.cameras[key].values())):

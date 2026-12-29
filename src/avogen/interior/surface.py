@@ -324,7 +324,7 @@ class Surface:
                 if len(shades) and solid.mean() > 0.5:
                     around[right, top] = self.hull.colors[int(np.bincount(shades).argmax())]
         return Light("nozzle", color, lower[1], upper[1],
-                     [(lower[0], upper[0], lower[2], lower[2], upper[2])], size, around)
+                     [(lower[0], upper[0], lower[2], lower[2], upper[2])], around)
 
     def _rounded(self, plates: list, color: str | None) -> tuple:
         """(boxes that it takes, light) of a strip whose steps towards both ends are slopes."""
