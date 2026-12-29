@@ -60,6 +60,7 @@ class ExportRequest(BaseModel):
 
 class PictureRequest(BaseModel):
     prompt: str
+    ship_class: str = "warship"
 
 
 class ImpossibleRequest(BaseModel):
@@ -181,7 +182,7 @@ def create_app(
 
     @app.post("/api/pictures")
     def create_pictures(body: PictureRequest) -> dict:
-        return {"id": pictures.create(body.prompt, jobs.busy)}
+        return {"id": pictures.create(body.prompt, jobs.busy, body.ship_class)}
 
     @app.get("/api/pictures/{run_id}")
     def picture_status(run_id: str) -> dict:

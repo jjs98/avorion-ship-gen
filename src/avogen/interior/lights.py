@@ -6,7 +6,7 @@ cross. The hull parts stand a little further back than the light.
 
 import functools
 import itertools
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 from avogen.blockshapes import block_vertices
 from avogen.build.hull import GLOW_TYPES
@@ -20,6 +20,13 @@ _RING, _BAR, _HUB = 0.09, 0.05, 0.2
 # how much deeper than the struts the light lies, as a share of the same length
 _DEEP = 0.08
 _EPS = 1e-4
+# the game's colours of the materials, from Material().color; titanium is white there, its light
+# gets a cool shade
+MATERIAL_COLORS = ((1.0, 0.7, 0.5), (0.8, 0.9, 1.0), (0.3, 1.0, 0.3), (0.3, 0.6, 1.0),
+                   (1.0, 1.0, 0.3), (1.0, 0.5, 0.2), (0.98, 0.15, 0.15))
+# share of the ship's own light in the mix with a colourless material, and what every colour
+# gets of white and loses of its brightness: glowing blocks look much stronger in the game
+_OWN, _PALE, _DIM = 0.45, 0.15, 0.88
 
 
 @dataclass
@@ -29,12 +36,24 @@ class Light:
     hull around it, if there is any."""
 
     kind: str  # "strip" or "nozzle"
-    color: str
+    color: str | None  # of the light in the image, if the stern glows there
     bottom: float
     top: float
     parts: list
     corner: float = 0.0  # length that a nozzle loses at each corner
     around: dict = field(default_factory=dict)
+    upright: bool = False  # a strip from bottom to top: x and y are exchanged
+
+
+def tint(material: int, own: str | None = None) -> str:
+    """The light of engines of this material on a ship whose stern glows in the colour `own`."""
+    base = MATERIAL_COLORS[material]
+    if own:
+        share = _OWN * (min(base) / max(base)) ** 2
+        image = [int(own[i:i + 2], 16) / 255 for i in (2, 4, 6)]
+        base = [(1 - share) * b + share * o for b, o in zip(base, image)]
+    return "ff" + "".join(
+        "%02x" % round(255 * _DIM * ((1 - _PALE) * b + _PALE)) for b in base)
 
 
 @functools.cache
@@ -68,6 +87,10 @@ class _Builder:
 def build(light: Light, frame: str, material: int) -> list[Block]:
     """The blocks of a light; `frame` is the colour of struts and rings."""
     builder = _Builder(light, frame, material)
+    if light.kind == "strip" and light.upright:
+        _strip(builder, light)
+        turn = lambda p: (p[1], p[0], p[2])
+        return [replace(b, lower=turn(b.lower), upper=turn(b.upper)) for b in builder.blocks]
     (_strip if light.kind == "strip" else _nozzle)(builder, light)
     return builder.blocks
 

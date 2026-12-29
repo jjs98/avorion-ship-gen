@@ -64,15 +64,15 @@ export class Pictures {
     this.save();
   }
 
-  /** blocked: a ship is being made. */
-  async start(blocked = false): Promise<void> {
+  /** blocked: a ship is being made; shipClass: what the pictures should look like. */
+  async start(blocked = false, shipClass?: string): Promise<void> {
     if (blocked || !canDescribe(this.state)) return;
     const { phase, prompt, startedAt } = this.state;
     this.cancelRequested = false;
     this.set({ phase: "starting", step: "Auftrag senden", startedAt: Date.now(), error: undefined });
     let id: string;
     try {
-      ({ id } = await this.api.create(prompt));
+      ({ id } = await this.api.create(prompt, shipClass));
     } catch (error) {
       this.set({ phase, startedAt, cancelling: false, error: (error as Error).message });
       if (error instanceof ApiError && error.status === 503) await this.check();

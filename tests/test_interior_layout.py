@@ -12,6 +12,7 @@ from avogen.blockshapes import block_vertices, shape_of
 from avogen.build.hull import MAX_BLOCKS, HullOptions, build_ship, check_ship, link
 from avogen.interior import layout
 from avogen.interior.layout import _LEVELS, Analysis, _Cube, _Hull, _Packing, _rest, _stern, brighten, build_interior
+from avogen.interior.lights import tint
 from avogen.interior.options import ALWAYS, CLASSES, LABELS, InteriorOptions
 from avogen.shipfile import Block, Ship, read_ship, write_ship
 
@@ -104,8 +105,11 @@ def test_shape_and_visible_colours_stay(ship_class):
     assert len(result.ship.blocks) <= MAX_BLOCKS
     before, colour = raster(SHIP)
     after, new_colour = raster(result.ship)
-    assert np.array_equal(before, after)
-    seen = surface(before)
+    # only the light over the engines at the stern lies a little deeper than the hull
+    changed = np.argwhere(before != after)
+    assert len(changed) and set(changed[:, 2]) == {np.argwhere(before)[:, 2].min()}
+    seen = surface(before) & after
+    seen[:, :, changed[0, 2]:changed[0, 2] + 2] = False
     wanted = np.array([brighten(c, 1) for c in colour[seen]], object)
     assert np.array_equal(new_colour[seen], wanted)
 
@@ -120,14 +124,7 @@ def test_balance_of_energy_and_crew(ship_class):
 
 def test_engines_look_back_into_empty_space():
     result = built("fighter")
-    engines = [b for b in result.ship.blocks if b.type == 3]
-    seen = [
-        e for e in engines if not any(
-            o is not e and o.upper[2] <= e.lower[2] + 1e-6
-            and all(o.lower[a] < e.upper[a] - 1e-6 and o.upper[a] > e.lower[a] + 1e-6 for a in (0, 1))
-            for o in result.ship.blocks)
-    ]
-    assert seen
+    assert [e for e in engines_of(result) if not standing_behind(result.ship, e)]
     assert all((b.look, b.up) == (1, 3) for b in result.ship.blocks if b.type in (3, 7))
 
 
@@ -196,7 +193,7 @@ def test_the_interior_is_filled_with_components(ship, ship_class):
 @pytest.mark.parametrize("ship_class", list(CLASSES))
 def test_engines_fill_a_quarter_of_the_stern(ship_class):
     result = build_interior(BLOCK, InteriorOptions(ship_class=ship_class))
-    shown = sum(b.size[0] * b.size[1] for b in result.ship.blocks if b.type == 3 and b.lower[2] == -12)
+    shown = sum(b.size[0] * b.size[1] for b in result.ship.blocks if b.type == 3 and b.lower[2] < -11.5)
     assert shown >= 0.25 * 10 * 8
     assert result.stern == pytest.approx(shown / 80, abs=0.01)
 
@@ -223,11 +220,11 @@ def test_each_housing_at_the_stern_gets_one_large_engine():
     result = build_interior(nacelles(), InteriorOptions())
     assert check_ship(result.ship) == []
     engines = [b for b in result.ship.blocks if b.type == 3]
-    assert len(engines) <= 6
+    assert rows_of(engines) <= 6
     # most of the back of each nacelle (4 x 4) and of the body (4 x 4), seen from behind
     for x, back in ((-7, -10), (0, -8.25), (7, -10)):
         face = [b for b in engines if b.lower[0] < x < b.upper[0]
-                and b.lower[2] == pytest.approx(back, abs=0.01)]
+                and b.lower[2] == pytest.approx(back, abs=0.3)]
         assert len(face) == 1, x
         width, height, deep = face[0].size
         # the mouth of a nacelle is 2 x 2
@@ -333,8 +330,9 @@ def nozzles(uneven=0.0):
 
 
 def standing_behind(ship, engine):
-    """Blocks between the stern face of the engine and empty space."""
-    return [b for b in ship.blocks if b.lower[2] < engine.lower[2] - 1e-6 and all(
+    """Blocks between the stern face of the engine and empty space, but for the thin light over
+    the engine with its ring and cross."""
+    return [b for b in ship.blocks if b.lower[2] < engine.lower[2] - 0.5 and all(
         min(b.upper[a], engine.upper[a]) - max(b.lower[a], engine.lower[a]) > 1e-6 for a in (0, 1))]
 
 
@@ -437,7 +435,7 @@ def test_a_ship_without_mirror_plane_gets_an_engine_per_housing():
     result = build_interior(ship, InteriorOptions())
     assert check_ship(result.ship) == []
     back = sorted((b.lower[0], b.size[0] * b.size[1]) for b in engines_of(result)
-                  if b.lower[2] < -13.9)
+                  if b.lower[2] < -13.5)
     assert len(back) == 2
     # most of 10 x 6, and of 6 x 6 without the room beside the first
     assert back[0][1] > 40 and back[1][0] > 9 and back[1][1] > 10
@@ -835,7 +833,7 @@ def test_armour_has_no_camouflage(material, tmp_path):
     assert all(b.secondary_color == "ff" + b.color[2:] for b in armour)
     others = [b for b in built_blocks if b.type not in ARMOR_TYPES]
     assert {b.secondary_color for b in others if b.type != 150} == {None}
-    assert [b.secondary_color for b in others if b.type == 150] == ["80112233"]
+    assert [b.secondary_color for b in others if b.type == 150 and b.lower[2] > 5] == ["80112233"]
 
 
 def test_a_full_hull_gets_smaller_mandatory_parts_instead_of_none(monkeypatch):
@@ -887,7 +885,7 @@ def test_engines_side_by_side_get_one_strip_of_light():
     assert {(b.lower[1], b.upper[1]) for b in strip} == {(-1, 1)}
     assert {shape_of(b.type) for b in strip} == {"Box", "Edge"}
     assert len({b.upper[1] - b.lower[1] for b in engines}) == 2
-    assert not seen_from_behind(result.ship)
+    assert min(b.lower[2] for b in engines) > min(b.lower[2] for b in strip)
     assert result.stern > 0 and "Glow" not in result.placed
 
 
@@ -953,12 +951,12 @@ def test_only_the_glowing_part_of_the_stern_gets_engines():
     result = build_interior(ship, InteriorOptions())
     assert check_ship(result.ship) == []
     strip = [b for b in result.ship.blocks if b.type == 150]
-    assert strip and {b.color for b in strip} == {"ff56aeff"}
+    assert strip and {b.color for b in strip} == {tint(1, "ff56aeff")}
     assert min(b.lower[2] for b in astern(result.ship)) == pytest.approx(-0.3)
-    assert seen_from_behind(result.ship) == []
+    assert {b.lower[2] < 1 for b in seen_from_behind(result.ship)} == {True}
     behind = [b for b in result.ship.blocks if b.type == 3
               and b.lower[2] == pytest.approx(strip[0].upper[2])]
-    assert [b.color for b in behind] == [brighten("ff56aeff", 1)]
+    assert {b.color for b in behind} == {brighten(tint(1, "ff56aeff"), 1)}
 
 
 def test_a_step_far_ahead_of_the_stern_gets_no_engine():
@@ -968,8 +966,5 @@ def test_a_step_far_ahead_of_the_stern_gets_no_engine():
 
 
 def seen_from_behind(ship):
-    """The engines with nothing behind them."""
-    return [e for e in ship.blocks if e.type == 3 and not any(
-        o is not e and o.upper[2] <= e.lower[2] + 1e-6
-        and all(o.lower[a] < e.upper[a] - 1e-6 and o.upper[a] > e.lower[a] + 1e-6 for a in (0, 1))
-        for o in ship.blocks)]
+    """The engines with nothing but their light behind them."""
+    return [e for e in ship.blocks if e.type == 3 and not standing_behind(ship, e)]

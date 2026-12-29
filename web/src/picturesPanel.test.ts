@@ -45,18 +45,31 @@ const idle: PicturesState = {
 };
 const url = (run: string, n: number) => `/${run}/${n}`;
 const handlers = () => ({
-  describe: vi.fn(), make: vi.fn(), cancel: vi.fn(), reconnect: vi.fn(), pick: vi.fn(),
+  describe: vi.fn(), choose: vi.fn(), make: vi.fn(), cancel: vi.fn(), reconnect: vi.fn(), pick: vi.fn(),
 });
 const buttons = () => (at("candidates").children as Node_[]).map((li) => li.children[0] as Node_);
 
 function panel() {
   const on = handlers();
   const made = new PicturesPanel(on, url);
-  return { on, draw: (patch: Partial<PicturesState>, files: File[] = [], busy = false) =>
-    made.draw({ ...idle, ...patch }, files, busy) };
+  return { on, draw: (patch: Partial<PicturesState>, files: File[] = [], busy = false, shipClass?: string) =>
+    made.draw({ ...idle, ...patch }, files, busy, shipClass) };
 }
 
 describe("pictures panel", () => {
+  it("shows and changes the class of the ship", () => {
+    const { on, draw } = panel();
+    draw({});
+    expect(at("picture-class-row").hidden).toBe(true);
+    draw({}, [], false, "miner");
+    expect([at("picture-class-row").hidden, at("picture-class").value]).toEqual([false, "miner"]);
+    at("picture-class").value = "fighter";
+    at("picture-class").listeners.change();
+    expect(on.choose).toHaveBeenCalledWith("fighter");
+    draw({ phase: "running" }, [], false, "fighter");
+    expect(at("picture-class").disabled).toBe(true);
+  });
+
   it("is away without the API", () => {
     panel().draw({ offered: false });
     expect(at("pictures").hidden).toBe(true);

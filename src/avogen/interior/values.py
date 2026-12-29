@@ -61,6 +61,13 @@ class Values:
     by_material: tuple[float, ...] = (0.0,) * 7
 
 
+GLOW_IDS = range(150, 158)
+# glowing blocks as shares of the hull, measured on the server for iron, titanium and trinium;
+# price and resources are the same
+_GLOW = {"density": 1 / 3, "durability": 1 / 4, "processing_power": 0, "energy_required": 0,
+         "energy_drain": 0}
+
+
 @dataclass
 class Part:
     """One block as the formulas see it."""
@@ -84,7 +91,11 @@ def load_data() -> dict:
     """The measurements, for ships of players: without the least values of AI ships."""
     data = _raw_data()
     formulas = data["formulas"]
-    return {**data, "formulas": {
+    hull = data["components"]["Hull"]
+    glow = {**hull, "type": GLOW_IDS[0], **{
+        key: {material: share * value for material, value in hull[key].items()}
+        for key, share in _GLOW.items()}}
+    return {**data, "components": {**data["components"], "Glow": glow}, "formulas": {
         **formulas, "turn": {**formulas["turn"], "floor": 0.0},
         "brake": {**formulas["brake"], "minimum_damping": 0.0}}}
 
@@ -104,6 +115,8 @@ def component_of(type_id: int, data: dict) -> tuple[str, bool]:
     """(component, whether it is only an assumption) of a block type."""
     if type_id in HULL_IDS:
         return "Hull", False
+    if type_id in GLOW_IDS and "Glow" in data["components"]:
+        return "Glow", False
     if type_id in QUARTERS_IDS:
         return "Quarters", False
     for name, entry in data["components"].items():

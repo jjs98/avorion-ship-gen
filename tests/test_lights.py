@@ -5,7 +5,7 @@ import pytest
 
 from avogen.blockshapes import block_vertices
 from avogen.build.hull import check_ship, link
-from avogen.interior.lights import Light, build
+from avogen.interior.lights import Light, build, tint
 from avogen.shipfile import Block
 
 LIGHT, FRAME = "ff56aeff", "ff202020"
@@ -60,3 +60,19 @@ def test_a_nozzle_is_an_octagon_in_a_ring_with_a_cross(around):
                for b in blocks)
     corner = any(p[:2] == (1.5, 1) for b in blocks for p in block_vertices(b))
     assert corner == bool(around)
+
+
+def rgb(color):
+    return [int(color[i:i + 2], 16) for i in (2, 4, 6)]
+
+
+def test_the_light_has_the_colour_of_the_material():
+    iron, trinium = rgb(tint(0)), rgb(tint(3))
+    assert iron[0] > iron[1] > iron[2] and trinium[2] > trinium[1] > trinium[0]
+    # the light in the picture shifts only a pale material, and nothing is glaring
+    assert tint(1, "ff0e5bff") != tint(1)
+    trinium_orange = rgb(tint(3, "ffff8000"))
+    assert trinium_orange[2] > trinium_orange[0]
+    for material in range(7):
+        color = rgb(tint(material, "ff0e5bff"))
+        assert max(color) <= 230 and min(color) >= 30

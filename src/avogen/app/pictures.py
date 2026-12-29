@@ -18,6 +18,7 @@ from pathlib import Path
 
 from avogen.app.jobs import _AI_BUSY, AI_TIMEOUT, JobError
 from avogen.app.process import AiLock, Process, old_folders
+from avogen.interior.options import CLASSES
 from avogen.shape import setup
 
 PICTURES_DIR = setup.REPO_DIR / ".work" / "pictures"
@@ -104,8 +105,11 @@ class PictureStore:
             raise JobError(404, "Dieses Bild gibt es nicht.")
         return path
 
-    def create(self, prompt: str, ship_busy: Callable[[], bool] = lambda: False) -> str:
+    def create(self, prompt: str, ship_busy: Callable[[], bool] = lambda: False,
+               ship_class: str = "warship") -> str:
         """Check the description and start a run."""
+        if ship_class not in CLASSES:
+            raise JobError(422, "Diese Schiffsklasse gibt es nicht.")
         # line breaks become blanks; a lone surrogate cannot be written
         prompt = " ".join(prompt.splitlines()).encode("utf-8", "replace").decode().strip()
         if not prompt:
@@ -122,11 +126,11 @@ class PictureStore:
                 raise JobError(409, "Es entstehen schon Bilder. Bitte warten oder abbrechen.")
             if ship_busy():
                 raise JobError(409, "Es wird gerade ein Schiff erzeugt. Bitte warten oder abbrechen.")
-            run = self._start(prompt)
+            run = self._start(prompt, ship_class)
         threading.Thread(target=self._watch, args=(run,), daemon=True).start()
         return run.id
 
-    def _start(self, prompt: str) -> Run:
+    def _start(self, prompt: str, ship_class: str) -> Run:
         failed = JobError(500, "Die Bilder konnten nicht gestartet werden.")
         ai_lock = AiLock(self.lock_file)
         try:
@@ -141,7 +145,8 @@ class PictureStore:
             run.folder.mkdir(parents=True)
             # the worker knows the size that fits the GPU memory
             order = {
-                "prompt": prompt, "seeds": random.SystemRandom().sample(range(2**31), COUNT)}
+                "prompt": prompt, "class": ship_class,
+                "seeds": random.SystemRandom().sample(range(2**31), COUNT)}
             (run.folder / "prompt.json").write_text(
                 json.dumps(order, ensure_ascii=False), encoding="utf-8")
             self._prune(run_id)

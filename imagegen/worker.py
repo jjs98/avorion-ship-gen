@@ -1,8 +1,8 @@
 """Pictures from a description with Z-Image-Turbo, in an own process: <job folder> <model folder>.
 
 Runs in the environment of this folder, not in that of avogen. Reads prompt.json
-({"prompt", "seeds", "size"}) and writes image1.png, image2.png, ... Progress goes to stdout as
-JSON lines like those of avogen.build.worker; the end of the process frees the GPU memory.
+({"prompt", "seeds", "size", "class"}) and writes image1.png, image2.png, ... Progress goes to
+stdout as JSON lines like those of avogen.build.worker; the end of the process frees the GPU memory.
 """
 
 import gc
@@ -21,13 +21,59 @@ STYLE = (
     "planets, no engine trails, no text. Solid closed hull with clear large shapes, detailed "
     "science fiction concept art, sharp focus."
 )
-# The model draws nearly the same ship for every seed: each picture gets a direction of its own.
-VARIANTS = (
-    "Angular hull of large armour plates.",
-    "Sleek hull with long flowing lines.",
-    "Industrial hull of clearly separate modules, with visible machinery.",
-    "Unusual bold silhouette with outriggers and large engine nacelles.",
+# What a ship is and how large it looks. Only a fighter has a cockpit with a pilot; the others
+# have a crew of 30 to 300: a small bridge and rows of windows tell how large they are.
+LARGE = (
+    "The {} is hundreds of metres long with a crew of three hundred: thin rows of tiny lit windows "
+    "run along its sides, its command bridge is only a small low block. Fine armour panels, "
+    "hatches, pipes and vents cover the surface."
 )
+KINDS = {
+    "fighter": "It is a small single-seat starfighter with a glass cockpit canopy for one pilot.",
+    "warship": LARGE.format("heavily armoured space cruiser"),
+    "freighter": LARGE.format("bulk cargo space freighter"),
+    "miner": LARGE.format("industrial asteroid mining spacecraft"),
+}
+# The model draws nearly the same ship for every seed, and large ones as a pointed wedge: each
+# picture gets a shape of its own, named first.
+VARIANTS = {
+    "fighter": (
+        "starfighter with an angular hull of large armour plates",
+        "starfighter with a sleek hull and long flowing lines",
+        "starfighter with a rugged hull and visible machinery",
+        "starfighter with an unusual bold silhouette, outriggers and large engine nacelles",
+    ),
+    "warship": (
+        "warship shaped like a broad arrowhead that gets thicker in steps towards a wide wall of "
+        "engines",
+        "warship shaped like a long rectangular armoured brick, the blunt flat bow as wide and high "
+        "as the stern, with deep trenches along the sides",
+        "warship shaped like a hammer: a very wide hammerhead bow, a slender neck and a big square "
+        "engine block",
+        "warship made of three parallel long box hulls with blunt bows, joined side by side by "
+        "short thick pylons",
+    ),
+    "freighter": (
+        "freighter that is a long straight girder with rows of large rectangular cargo containers "
+        "on both sides, a small blunt bow module and a cubic engine block",
+        "freighter shaped like a long bulky box with rounded edges, the flat blunt bow as wide as "
+        "the stern, with large cargo doors along the sides",
+        "catamaran freighter: two parallel long box-shaped cargo hulls joined by a flat middle "
+        "deck, with an open gap between their blunt bows",
+        "tanker that is a row of four huge round spherical tanks in a frame, a small blunt bow "
+        "module and a stout engine block",
+    ),
+    "miner": (
+        "mining ship shaped like a tall blunt box, stepped like a mining plant, with big square "
+        "ore bins stacked along both sides",
+        "mining ship that is a long straight industrial frame with big cylindrical ore tanks on "
+        "both sides and a boxy engine block",
+        "mining ship shaped like a broad flat rectangular platform with stacked refinery modules "
+        "and pipes on top",
+        "mining ship with two thick parallel forward arms like a fork around an open work bay, a "
+        "massive square hull behind them",
+    ),
+}
 SIZE = 768  # the 3D model looks at less than that
 
 
@@ -35,11 +81,11 @@ class PictureError(RuntimeError):
     """Its text is for the user."""
 
 
-def full_prompt(text: str, n: int) -> str:
-    """The description comes first, so that it counts most."""
-    variant = VARIANTS[n % len(VARIANTS)]
-    return (f"A single science fiction starship built for deep space, not an aircraft: "
-            f"{text.strip().rstrip('.')}. {variant} {STYLE}")
+def full_prompt(text: str, n: int, kind: str = "warship") -> str:
+    """The shape and the description come first, so that they count most."""
+    shape = VARIANTS[kind][n % len(VARIANTS[kind])]
+    return (f"A single science fiction {shape}. {text.strip().rstrip('.')}. {KINDS[kind]} "
+            f"Built for deep space, not an aircraft. {STYLE}")
 
 
 def encode(model: Path, prompts: list[str]) -> list:
@@ -68,7 +114,8 @@ def run(folder: Path, model: Path, report) -> None:
     if not torch.cuda.is_available():
         raise PictureError("Es wurde keine nutzbare NVIDIA-Grafikkarte gefunden.")
     report(step="Beschreibung lesen")
-    embeds = encode(model, [full_prompt(order["prompt"], n) for n in range(len(seeds))])
+    embeds = encode(model, [
+        full_prompt(order["prompt"], n, order.get("class", "warship")) for n in range(len(seeds))])
     report(step="Bildmodell laden")
     pipe = ZImagePipeline.from_pretrained(
         model, text_encoder=None, tokenizer=None, torch_dtype=torch.bfloat16,

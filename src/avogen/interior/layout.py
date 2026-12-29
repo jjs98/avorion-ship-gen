@@ -28,7 +28,7 @@ from avogen.interior.options import (
 )
 from avogen.interior.surface import _SLIM, Surface
 from avogen.interior.values import (
-    Values, load_data, ship_values, usable_material,
+    GLOW_IDS, Values, load_data, ship_values, usable_material,
 )
 from avogen.shipfile import Block, Ship
 
@@ -38,7 +38,7 @@ ARMOR_OF = {100: 104, 101: 105, 102: 106, 103: 107, 108: 110, 109: 111, 112: 113
 # glowing blocks that the hull is made of: at the stern they are where the engines are
 LIGHTS = frozenset(GLOW_TYPES.values())
 _ARMOR_TYPES = {ARMOR_TYPE, *ARMOR_OF.values()}
-GLOW_IDS = range(150, 158)
+
 BRIGHTNESS = {0: 1.12, 1: 1.12, 2: 1.08}
 # as shares of the ship's length: the thinnest outer layer and the widest grid cell
 _SKIN, _CELL = 0.0075, 0.0065
@@ -1011,11 +1011,16 @@ def _blocks(hull: _Hull, packing: _Packing, options: InteriorOptions, materials:
     lows, ups = (np.array([c[side] for c in cubes]).reshape(-1, 3) for side in (0, 1))
     # wedges give way to the engines at the stern, and nothing of them stays behind these
     shown = [c.box for c in packing.cubes
-             if c.name in ("Engine", "Glow") and c.color is not None]
+             if c.name == "Glow" or c.name == "Engine" and c.color is not None]
+    # light in the colour of the engines, also what is left of the glowing hull there
+    own = {light.color for light in packing.lights if light.color}
+    tints = {color: lights.tint(materials["Engine"], color) for color in (None, *own)}
     mouths = [((*box[0][:2], 0), box[1]) for box in shown + plugs]
     for block, plain, region in zip(hull.blocks, hull.plain, hull.regions):
         box = tuple(s.start for s in region), tuple(s.stop for s in region)
         if not plain:
+            if block.type in LIGHTS and block.color in own:
+                block = replace(block, color=tints[block.color])
             for part, kind in _rest(hull, block, box, mouths):
                 type_id = ARMOR_OF.get(kind, ARMOR_TYPE) if hull.armored and (
                     kind in ARMOR_OF or kind != block.type) else kind
@@ -1042,7 +1047,8 @@ def _blocks(hull: _Hull, packing: _Packing, options: InteriorOptions, materials:
     frame = min((c for c, v in main.items() if v >= _FRAME * total), key=_brightness)
     main = main.most_common(1)[0][0]
     for light in packing.lights:
-        blocks += lights.build(light, frame, options.material)
+        blocks += lights.build(
+            replace(light, color=tints[light.color]), frame, options.material)
     for lower, upper, kind, colour in join(pieces):
         blocks.append(Block(
             0, -1, *grid.bounds((lower, upper)), ARMOR_TYPE if kind else 1,
@@ -1058,10 +1064,13 @@ def _blocks(hull: _Hull, packing: _Packing, options: InteriorOptions, materials:
             type_id, material = GLOW_TYPES["Box"], options.material
         else:
             type_id, material = types[cube.name]["type"], materials[cube.name]
+        color = cube.color
+        if cube.name in ("Engine", "Glow"):
+            color = tints.get(color, color) if color or cube.name == "Glow" else None
         hidden_engine = cube.name == "Engine" and cube.color is None
         for bounds in hull.tiles(cube.box) if hidden_engine else [grid.bounds(cube.box)]:
             blocks.append(Block(
-                0, -1, *bounds, type_id, material, cube.look, cube.up, cube.color or main))
+                0, -1, *bounds, type_id, material, cube.look, cube.up, color or main))
     return blocks
 
 
@@ -1072,7 +1081,8 @@ def _rest(hull: _Hull, block: Block, box: tuple, mouths: list) -> list:
         return [(box, block.type)]
     result = []
     others = [b for b in hull.blocks
-              if b is not block and b.lower == block.lower and b.upper == block.upper]
+              if (b.type, b.look, b.up) != (block.type, block.look, block.up)
+              and b.lower == block.lower and b.upper == block.upper]
     for part in subtract(box, near):
         cells = [c[s] for c, s in zip(hull.centres(), _slices(part))]
         solid = float(_inside(block, cells).mean())
@@ -1146,6 +1156,26 @@ def _balanced(hull: _Hull, options: InteriorOptions, shares: dict, found: dict,
     return best[1], best[2]
 
 
+def _fewer_colors(blocks: list) -> list:
+    """The light of the engines may be one colour too many: then the hull colour that is missed
+    least becomes its closest neighbour."""
+    area = Counter()
+    for b in blocks:
+        area[b.color] += float(np.prod(sorted(b.size)[1:]))
+    fixed = {b.color for b in blocks if b.type in GLOW_IDS}
+    rgb = {c: np.array([int(c[i:i + 2], 16) for i in (2, 4, 6)], float) for c in area}
+    renamed = {}
+    while len(area) > MAX_COLORS:
+        hull = [c for c in area if c not in fixed]
+        if len(hull) < 2:
+            break
+        _, gone, kept = min((area[a] * float(((rgb[a] - rgb[b]) ** 2).sum()), a, b)
+                            for a in hull for b in hull if a != b)
+        area[kept] += area.pop(gone)
+        renamed = {c: kept if k == gone else k for c, k in renamed.items()} | {gone: kept}
+    return [replace(b, color=renamed[b.color]) if b.color in renamed else b for b in blocks]
+
+
 def _brightened(blocks: list, hull_material: int) -> list:
     """Colours for the game: each block for its material, unless that needs too many colours."""
     for material in (None, hull_material):
@@ -1156,6 +1186,7 @@ def _brightened(blocks: list, hull_material: int) -> list:
         ]
         if len({b.color.lower() for b in result}) <= MAX_COLORS:
             break
+    result = _fewer_colors(result)
     # with the same second colour the game shows no camouflage pattern on armour
     return [
         replace(b, secondary_color="ff" + b.color[2:]) if b.type in _ARMOR_TYPES else b

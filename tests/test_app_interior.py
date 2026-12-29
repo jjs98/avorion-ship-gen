@@ -119,12 +119,13 @@ def test_the_engines_stay_at_the_stern_when_bow_and_stern_are_swapped(make):
         ship = build(api, job, flip_front=flipped, interior={})
         stern = min(b["lower"][2] for b in ship["blocks"])
         engines = [b for b in ship["blocks"] if b["type"] == ENGINE]
-        # the others are hidden inside
-        seen = [e for e in engines if not any(
-            b["upper"][2] <= e["lower"][2] + 1e-6 and all(
-                b["lower"][a] < e["upper"][a] - 1e-6 and b["upper"][a] > e["lower"][a] + 1e-6
-                for a in (0, 1)) for b in ship["blocks"])]
-        assert seen and all(e["lower"][2] - stern < 3 for e in seen)  # of 30
+        behind = lambda e: [b for b in ship["blocks"] if b["upper"][2] <= e["lower"][2] + 1e-6 and all(
+            b["lower"][a] < e["upper"][a] - 1e-6 and b["upper"][a] > e["lower"][a] + 1e-6
+            for a in (0, 1))]
+        # the others are hidden inside; those at the stern may have their light behind them
+        seen = [e for e in engines if not behind(e) or any(
+            b["type"] in (150, 151) and b["upper"][2] > e["lower"][2] - 1e-6 for b in behind(e))]
+        assert seen and all(e["lower"][2] - stern < 3.5 for e in seen)  # of 30
 
 
 def limit_notes(ship):

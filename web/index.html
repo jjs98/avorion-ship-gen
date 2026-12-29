@@ -23,6 +23,11 @@
           <label for="description">Beschreibung</label>
           <textarea id="description" rows="3" maxlength="500"
             placeholder="z. B. ein breiter Frachter mit zwei Triebwerken, rostrot"></textarea>
+          <div id="picture-class-row" hidden>
+            <label for="picture-class">Klasse</label>
+            <select id="picture-class" aria-describedby="picture-class-note"></select>
+            <p id="picture-class-note" class="note">Fighter sehen aus wie Jäger mit Cockpit, alle anderen wie große Schiffe mit Brücke.</p>
+          </div>
           <button type="button" id="make-pictures" disabled>4 Bilder erzeugen</button>
           <div id="pictures-progress" hidden>
             <p id="pictures-step" role="status"></p>

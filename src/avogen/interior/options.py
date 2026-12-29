@@ -62,19 +62,19 @@ def _shares(**own) -> dict:
 
 
 CLASSES = {
-    "fighter": ShipClass("Fighter", "low", 0.3, _shares(
-        Engine=50, Thruster=28, Gyro=31, InertiaDampener=17, Generator=12, Quarters=6,
+    "fighter": ShipClass("Fighter", "low", 0.8, _shares(
+        Engine=50, Thruster=28, Gyro=31, InertiaDampener=17, Generator=17, Quarters=6,
         EnergyContainer=7)),
-    "freighter": ShipClass("Frachter", "low", 0.1, _shares(
-        Engine=20, Thruster=9, Gyro=12, InertiaDampener=8, Generator=7, Quarters=5,
+    "freighter": ShipClass("Frachter", "low", 0.5, _shares(
+        Engine=20, Thruster=9, Gyro=12, InertiaDampener=8, Generator=10, Quarters=5,
         EnergyContainer=3, CargoBay=70),
         ("CargoBay", "HyperspaceCore")),
-    "warship": ShipClass("Kampfschiff", "medium", 0.3, _shares(
-        Engine=42, Thruster=16, Gyro=40, InertiaDampener=21, Generator=14, Quarters=8,
+    "warship": ShipClass("Kampfschiff", "medium", 0.8, _shares(
+        Engine=42, Thruster=16, Gyro=40, InertiaDampener=21, Generator=19, Quarters=8,
         EnergyContainer=10),
         ("ShieldGenerator", "IntegrityGenerator", "ComputerCore", "HyperspaceCore", "Torpedoes")),
-    "miner": ShipClass("Miner", "medium", 0.2, _shares(
-        Engine=28, Thruster=20, Gyro=26, InertiaDampener=13, Generator=9, Quarters=7,
+    "miner": ShipClass("Miner", "medium", 0.6, _shares(
+        Engine=28, Thruster=20, Gyro=26, InertiaDampener=13, Generator=12, Quarters=7,
         EnergyContainer=5, CargoBay=34),
         ("CargoBay", "ShieldGenerator", "HyperspaceCore")),
 }

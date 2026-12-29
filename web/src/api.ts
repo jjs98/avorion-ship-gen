@@ -167,7 +167,8 @@ const pictures = (id: string) => `/api/pictures/${encodeURIComponent(id)}`;
 export const pictureApi = {
   // a server from before the pictures answers with 404
   available: () => requestJson<{ available: boolean; reason: string | null }>("/api/pictures/available"),
-  create: (prompt: string) => postJson<{ id: string }>("/api/pictures", { prompt }),
+  create: (prompt: string, shipClass?: string) =>
+    postJson<{ id: string }>("/api/pictures", { prompt, ship_class: shipClass }),
   status: (id: string) => requestJson<PictureStatus>(pictures(id)),
   cancel: (id: string) => requestJson<PictureStatus>(pictures(id), { method: "DELETE" }),
   url: (id: string, n: number) => `${pictures(id)}/${n}`,

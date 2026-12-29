@@ -11,6 +11,7 @@ function write(id: string, text: string): void {
 
 export interface PictureHandlers {
   describe(prompt: string): void;
+  choose(shipClass: string): void;
   make(): void;
   cancel(): void;
   reconnect(): void;
@@ -24,13 +25,24 @@ export class PicturesPanel {
   constructor(private on: PictureHandlers, private url: (run: string, n: number) => string) {
     const text = element<HTMLTextAreaElement>("description");
     text.addEventListener("input", () => on.describe(text.value));
+    const kind = element<HTMLSelectElement>("picture-class");
+    kind.addEventListener("change", () => on.choose(kind.value));
     element("make-pictures").addEventListener("click", () => on.make());
     element("cancel-pictures").addEventListener("click", () => on.cancel());
     element("retry-pictures").addEventListener("click", () => on.reconnect());
   }
 
-  /** files: the chosen images; shipBusy: a ship is being made. */
-  draw(state: PicturesState, files: File[], shipBusy: boolean): void {
+  /** Once the server has said which classes there are. */
+  offer(classes: { id: string; label: string }[]): void {
+    element("picture-class").replaceChildren(...classes.map((c) => new Option(c.label, c.id)));
+  }
+
+  /** files: the chosen images; shipBusy: a ship is being made; shipClass: the same as that of the interior. */
+  draw(state: PicturesState, files: File[], shipBusy: boolean, shipClass?: string): void {
+    element("picture-class-row").hidden = !shipClass;
+    const kind = element<HTMLSelectElement>("picture-class");
+    if (shipClass && kind.value !== shipClass) kind.value = shipClass;
+    kind.disabled = shipBusy || picturesBusy(state);
     element("pictures").hidden = !state.offered;
     element("pictures-form").hidden = !!state.reason;
     element("pictures-reason").hidden = !state.reason;

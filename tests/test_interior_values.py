@@ -53,7 +53,7 @@ def test_energy_use_is_the_demand_at_rest_without_the_engines():
     assert values.energy_use == pytest.approx(expected)
 
 
-@pytest.mark.parametrize("type_id, share", [(100, 1 / 2), (101, 1 / 6), (108, 1 / 4), (151, 1 / 2), (104, 1 / 2)])
+@pytest.mark.parametrize("type_id, share", [(100, 1 / 2), (101, 1 / 6), (108, 1 / 4), (151, 1 / 6), (104, 1 / 2)])
 def test_slanted_blocks_weigh_their_shape(type_id, share):
     box = ship_values(Ship([one(8 if type_id == 104 else 1)]))
     assert ship_values(Ship([one(type_id)])).mass == pytest.approx(box.mass * share, rel=1e-3)
@@ -96,11 +96,18 @@ def test_values_of_the_second_check_ships_match_the_game(name):
     assert not values.estimated
 
 
-def test_unknown_and_glowing_blocks_count_as_hull_and_are_named():
-    values = ship_values(Ship([one(0), one(150, lower=(4, 0, 0), upper=(8, 4, 4))]))
+def test_glowing_blocks_have_the_measured_values():
+    # 4 x 4 x 4 of titanium on the server: 640 t instead of 1920
+    glow, hull = (ship_values(Ship([one(type_id, upper=(4, 4, 4))])) for type_id in (150, 1))
+    assert (glow.mass, hull.mass) == pytest.approx((640, 1920)) and not glow.estimated
+    assert glow.money == pytest.approx(hull.money) and glow.energy_use == 0 < hull.energy_use
+
+
+def test_unknown_blocks_count_as_hull_and_are_named():
+    values = ship_values(Ship([one(0), one(2, lower=(4, 0, 0), upper=(8, 4, 4))]))
     hull = ship_values(Ship([one(1, upper=(8, 4, 4))]))
     assert values.mass == pytest.approx(hull.mass)
-    assert values.estimated and "0" in values.estimated[0] and "150" in values.estimated[0]
+    assert values.estimated and "0" in values.estimated[0] and "2" in values.estimated[0]
 
 
 def test_places_are_rounded_once_for_the_ship():

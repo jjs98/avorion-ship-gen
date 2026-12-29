@@ -1,3 +1,4 @@
+import importlib.util
 import json
 import sys
 import time
@@ -6,6 +7,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from avogen.app import jobs, pictures, server
+from avogen.interior.options import CLASSES
 from avogen.shape import setup
 from test_jobs import FAKE_WORKER as SHIP_WORKER
 from test_jobs import ORIGIN, gone, picture
@@ -131,6 +133,26 @@ def test_four_pictures(make):
     other = start(api).json()["id"]
     until(api, other)
     assert order(api, other)["seeds"] != found["seeds"]
+
+
+def test_the_class_reaches_the_worker(make):
+    api = make()
+    assert api.post("/api/pictures", json={"prompt": "x", "ship_class": "tank"}).status_code == 422
+    run = api.post("/api/pictures", json={"prompt": "x", "ship_class": "fighter"}).json()["id"]
+    until(api, run)
+    assert order(api, run)["class"] == "fighter"
+
+
+def test_only_a_fighter_looks_like_one():
+    spec = importlib.util.spec_from_file_location("imagegen_worker", pictures.COMMAND[1])
+    worker = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(worker)
+    assert set(worker.KINDS) == set(worker.VARIANTS) == set(CLASSES)
+    for kind in CLASSES:
+        prompts = [worker.full_prompt("Rot.", n, kind) for n in range(pictures.COUNT)]
+        assert len(set(prompts)) == pictures.COUNT
+        assert all(("cockpit" in p) == (kind == "fighter") for p in prompts)
+        assert all(("crew of three hundred" in p) == (kind != "fighter") for p in prompts)
 
 
 def test_pictures_appear_one_by_one(make):

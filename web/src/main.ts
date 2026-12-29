@@ -74,7 +74,11 @@ const pictures = new Pictures(pictureApi, sessionStore("avogen.pictures"), (file
 const shipBusy = () => generator.state.phase === "uploading" || generator.state.phase === "running";
 const picturesPanel = new PicturesPanel({
   describe: (prompt) => pictures.describe(prompt),
-  make: () => void pictures.start(shipBusy()),
+  choose: (shipClass) => {
+    const { interior } = generator.state.settings;
+    if (interior) generator.change({ interior: { ...interior, ship_class: shipClass } });
+  },
+  make: () => void pictures.start(shipBusy(), generator.state.settings.interior?.ship_class),
   cancel: () => void pictures.cancel(),
   reconnect: () => pictures.reconnect(),
   pick: (n) => void pictures.pick(n),
@@ -417,7 +421,7 @@ function drawPanel(): void {
   // one AI at a time
   element<HTMLButtonElement>("generate").disabled =
     !canStart(state) || picturesBusy(pictures.state) || pictures.state.taking !== undefined;
-  picturesPanel.draw(pictures.state, state.files, shipBusy());
+  picturesPanel.draw(pictures.state, state.files, shipBusy(), state.settings.interior?.ship_class);
   write("pictures-elapsed", picturesBusy(pictures.state) ? clock(pictures.state.startedAt) : "");
 
   element("progress").hidden = !working;
@@ -642,6 +646,7 @@ shape.addEventListener("change", () => generator.change({ shape: Number(shape.va
 // a server from before the interior has no such address: the section stays away
 const loadInterior = choicesLoader(getInteriorOptions, (choices) => {
   interior.offer(choices);
+  picturesPanel.offer(choices.classes);
   targets.offer(choices);
   generator.offerInterior(choices.defaults);
   drawPanel();

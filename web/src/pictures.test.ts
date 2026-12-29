@@ -89,7 +89,7 @@ describe("run", () => {
     expect(state().images).toEqual([1]);
     await wait(1000);
     expect(state()).toMatchObject({ phase: "done", images: [1, 2, 3, 4] });
-    expect(api.create).toHaveBeenCalledWith("Ein Frachter");
+    expect(api.create).toHaveBeenCalledWith("Ein Frachter", undefined);
   });
 
   it("is not started while a ship is made", async () => {

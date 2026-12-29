@@ -35,6 +35,8 @@ _STRIP = 0.008
 _ROUND, _CORNER = 1.8, 0.29
 # engines this close count as side by side, as a share of the ship's length
 _BESIDE = 0.015
+# without light in the image only engines whose shorter side has this share get any
+_SMALL = 0.02
 # and the share of a plate that has to be engine, else each engine gets its own light
 _PLATE = 0.3
 # a face longer than this many times its height counts as smaller: a bar is no housing
@@ -226,12 +228,12 @@ class Surface:
             wanted = np.clip(middle, least, runs)
             low, high = (middle, high) if np.dot(faces, wanted) < target else (low, middle)
         placed = sum(self._engine(stern, patch, deep) for patch, deep in zip(patches, wanted))
-        return placed - self._bar() if lit else placed
+        return placed - self._bar(lit)
 
-    def _bar(self) -> float:
-        """Light over the engines of a glowing stern: those side by side get one strip of the
-        same height, whatever their sizes, and those of a round nozzle one plate. Returns the
-        volume it takes from the engines."""
+    def _bar(self, lit: bool) -> float:
+        """Light over the engines at the stern. Where that glows in the image, those side by
+        side get one strip of the same height, whatever their sizes, and those of a round nozzle
+        one plate; elsewhere each has its own. Returns the volume it takes from the engines."""
         lines, volumes, lost = self.grid.lines[2], self.hull.volumes, 0.0
         engines = sorted((c for c in self.cubes if c.name == "Engine"), key=lambda c: c.box)
         gap = _BESIDE * self.hull.length
@@ -239,7 +241,7 @@ class Surface:
         apart = lambda a, b, axis: max(
             self.grid.lines[axis][max(a.box[0][axis], b.box[0][axis])]
             - self.grid.lines[axis][min(a.box[1][axis], b.box[1][axis])], 0)
-        beside = lambda a, b: max(apart(a, b, 0), apart(a, b, 1)) <= gap
+        beside = lambda a, b: lit and max(apart(a, b, 0), apart(a, b, 1)) <= gap
         for group in _groups(engines, beside):
             low = min(c.box[0][1] for c in group)
             high = max(c.box[1][1] for c in group)
@@ -252,7 +254,10 @@ class Surface:
                 * (self.grid.lines[1][high] - self.grid.lines[1][low]))
             span = [self.grid.lines[a][max(c.box[1][a] for c in group)]
                     - self.grid.lines[a][min(c.box[0][a] for c in group)] for a in (0, 1)]
-            nozzle = (len(group) > 1 and max(span) <= _ROUND * min(span) and covered >= _PLATE)
+            if not lit and min(span) < _SMALL * self.hull.length:
+                continue
+            color = group[0].color if lit else None
+            nozzle = (max(span) <= _ROUND * min(span) and covered >= _PLATE)
             columns = [group] if nozzle else _groups(group, lambda a, b: (
                 a.box[0][0] < b.box[1][0] and b.box[0][0] < a.box[1][0]))
             plates, whole = [], covered >= _PLATE
@@ -286,18 +291,22 @@ class Surface:
                 plates += boxes
             light = None
             if whole and nozzle:
-                light = self._octagon(plates[0], group[0].color)
+                light = self._octagon(plates[0], color)
             elif whole:
-                plates, light = self._rounded(sorted(plates), group[0].color)
+                plates, light = self._rounded(sorted(plates), color)
+                if light and len(plates) == 1 and span[1] > span[0]:
+                    (x0, x1, *rest), = light.parts
+                    light = Light("strip", color, x0, x1, [(light.bottom, light.top, *rest)],
+                                  upright=True)
             if light:
                 self.lights.append(light)
             for box in plates:
                 self.free[_slices(box)] = False
                 self.taken[_slices(box)] = True
-                self.cubes.append(self.cube("Glow", box, color=group[0].color, drawn=bool(light)))
+                self.cubes.append(self.cube("Glow", box, color=color, drawn=bool(light)))
         return lost
 
-    def _octagon(self, box: tuple, color: str) -> Light:
+    def _octagon(self, box: tuple, color: str | None) -> Light:
         """The plate of a nozzle, with the hull that is around its corners."""
         lower, upper = self.grid.bounds(box)
         size = _CORNER * min(b - a for a, b in zip(lower[:2], upper[:2]))
@@ -317,7 +326,7 @@ class Surface:
         return Light("nozzle", color, lower[1], upper[1],
                      [(lower[0], upper[0], lower[2], lower[2], upper[2])], size, around)
 
-    def _rounded(self, plates: list, color: str) -> tuple:
+    def _rounded(self, plates: list, color: str | None) -> tuple:
         """(boxes that it takes, light) of a strip whose steps towards both ends are slopes."""
         if any(p[1][0] != q[0][0] or p[0][1] != q[0][1] for p, q in zip(plates, plates[1:])):
             return plates, None
