@@ -1,7 +1,8 @@
 """The light over the engines of a glowing stern, with struts and rings of hull in front.
 
 A strip is divided into panels like windows; a round nozzle has twelve sides inside a ring, some
-with a core, a second ring or a cross in the middle. The hull parts stand a little further back than the light.
+with a second ring or spokes. The middle always shines: the flames come from there. The hull
+parts have no windows and stand a little further back than the light.
 """
 
 import functools
@@ -12,20 +13,22 @@ from avogen.blockshapes import block_vertices
 from avogen.build.hull import GLOW_TYPES
 from avogen.shipfile import Block
 
-HULL = {"Box": 1, "Edge": 100}
+# hull without windows; the game has it as a box only
+HULL = {"Box": 2, "Edge": 100}
 # width of a panel and of a strut as shares of the height of the strip
 _PANELS, _STRUT = (1.15, 2.4, 1.7), 0.1
-# what is in the middle of a nozzle: nothing, a dark core, a second ring or a cross
-STYLES = "ring", "core", "double", "ring", "cross", "core", "double"
+# inside the ring of a nozzle: nothing, a second ring, or spokes that leave the middle open
+STYLES = "ring", "double", "spokes"
 # nozzles down to this share of the size of a larger one look like it
 _ALIKE = 0.8
 # corners of a shape with twelve sides, as shares of its half width
 _FAR, _NEAR = 0.732, 0.268
-# half widths as shares of that of the light: core, second ring; its opening as a share of it,
-# and what the octagons lose at their corners
-_CORE, _DOUBLE, _INNER, _CUT = 0.42, 0.62, 0.65, 0.35
-# shares of the shorter side of a nozzle: ring, bars of the cross, its hub
-_RING, _BAR, _HUB = 0.09, 0.05, 0.2
+# half widths as shares of that of the light: second ring; its opening as a share of it,
+# and what the octagons lose at their corners (at most the rest); the first is below _FAR
+_DOUBLE, _INNER, _CUT = 0.72, 0.58, 0.42
+# shares of the shorter side of a nozzle: ring, width of the spokes; where these end, as a share
+# of the way from the middle to the ring
+_RING, _BAR, _OPEN = 0.09, 0.06, 0.55
 # how much deeper than the struts the light lies, as a share of the same length
 _DEEP = 0.08
 _EPS = 1e-4
@@ -108,7 +111,9 @@ def build(light: Light, frame: str, material: int) -> list[Block]:
 def _strip(builder: _Builder, light: Light) -> None:
     height = light.top - light.bottom
     left, right = light.parts[0][0], light.parts[-1][1]
-    number = round((right - left) / (light.panel * height))
+    # a short strip gets a few narrow panels: none at all would be a bare plate
+    number = max(round((right - left) / (light.panel * height)),
+                 min(3, int((right - left) / (0.7 * height))))
     half = _STRUT * height / 2
     struts = []
     if number >= 2:
@@ -180,27 +185,20 @@ def _nozzle(builder: _Builder, light: Light) -> None:
     lit = [(-far * a, far * a, -far * b, far * b)]
     lit += [(-near * a, near * a, *side) for side in ((-b, -far * b), (far * b, b))]
     lit += [(*side, -near * b, near * b) for side in ((-a, -far * a), (far * a, a))]
-    if light.style == "cross":
-        bar, hub = _BAR * short / 2, _HUB * short / 2
-        box(-hub, hub, -hub, hub, False)
-        for sign in (-1, 1):
-            box(sign * hub, sign * a, -bar, bar, False)
-            box(-bar, bar, sign * hub, sign * b, False)
-        for hole in ((-a, a, -bar, bar), (-bar, bar, -b, b), (-hub, hub, -hub, hub)):
-            lit = _carved(lit, hole)
-    elif light.style in ("core", "double"):
-        size = _CORE if light.style == "core" else _DOUBLE
-        c, d = size * a, size * b
+    if light.style == "spokes":
+        bar, u, v = _BAR * short / 2, _OPEN * a, _OPEN * b
+        for spoke in ((u, a, -bar, bar), (-a, -u, -bar, bar), (-bar, bar, v, b), (-bar, bar, -b, -v)):
+            box(*spoke, False)
+            lit = _carved(lit, spoke)
+    elif light.style == "double":
+        c, d = _DOUBLE * a, _DOUBLE * b
         lit = _carved(lit, (-c, c, -d, d))
-        dark = list(corners(c, d, _CUT * c, _CUT * d, False))
-        if light.style == "double":
-            inner = _INNER * c, _INNER * d
-            dark = [part for box_ in dark for part in _carved(
-                [box_], (-inner[0], inner[0], -inner[1], inner[1]))]
-            for part in corners(*inner, _CUT * inner[0], _CUT * inner[1], True):
-                box(*part, True)
-        for part in dark:
-            box(*part, False)
+        u, v = _INNER * c, _INNER * d
+        for part in corners(c, d, _CUT * c, _CUT * d, False):
+            for rest in _carved([part], (-u, u, -v, v)):
+                box(*rest, False)
+        for part in corners(u, v, _CUT * u, _CUT * v, True):
+            box(*part, True)
     for part in lit:
         box(*part, True)
 

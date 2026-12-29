@@ -36,6 +36,10 @@ _MIDDLE = 0.004
 _NO_BOW = 0.02
 # below a probability of 0.75 the bow is not sure
 _UNSURE = math.log(3)
+# a bent mesh: points and slices to find its middle line; shares of the length: the largest and the
+# least bend, and from where on a point has no counterpart; what is left of the asymmetry
+_BEND_POINTS, _BEND_SLICES = 40_000, 20
+_BEND_MOST, _BEND_LEAST, _BEND_FAR, _BEND_GAIN = 0.08, 0.015, 0.03, 0.87
 # a camera this close to abeam (tangent) does not tell the ends apart
 _FROM_THE_SIDE = 0.25
 # roll and pitch are searched up to this many degrees, smaller ones than _SMALL_TILT are kept
@@ -109,6 +113,55 @@ def align(mesh: trimesh.Trimesh, turn: bool = False, drawn: bool = False) -> Ali
         mirror = None if mirror is None else -mirror
     notes = [BOW_NOTE] if abs(value) < _UNSURE else []
     return Alignment(mesh, yaw, mirror, value, notes, total)
+
+
+def straighten(mesh: trimesh.Trimesh, mirror: float) -> trimesh.Trimesh | None:
+    """The mesh with its middle line on the mirror plane if it was bent to one side like a
+    banana, as shapes from one image can be; None if that makes it no clearly more symmetric.
+
+    Every slice across the ship tells where its own middle is; parts of one side only do not
+    count there, as they have no counterpart at any place."""
+    points = np.asarray(trimesh.sample.sample_surface(mesh, _BEND_POINTS, seed=0)[0])
+    points = points - (mirror, 0, 0)
+    low, high = points[:, 2].min(), points[:, 2].max()
+    length = high - low
+    at = (points[:, 2] - low) / length
+    steps = np.linspace(-_BEND_MOST, _BEND_MOST, 41)
+    places, middles, weights = [], [], []
+    for start in np.linspace(0, 1, _BEND_SLICES, endpoint=False):
+        own = points[(at >= start) & (at < start + 1 / _BEND_SLICES)][:, :2] / length
+        if len(own) < 60:
+            continue
+        tree = cKDTree(own)
+        errors = np.array([_unlike(tree, own * (-1, 1) + (2 * step, 0)) for step in steps])
+        places.append(start + 0.5 / _BEND_SLICES)
+        middles.append(steps[errors.argmin()])
+        # a slice that looks alike wherever it is mirrored says little
+        weights.append(np.median(errors) - errors.min())
+    if len(places) < _BEND_SLICES / 2:
+        return None
+    line = np.polynomial.Polynomial.fit(places, middles, 3, w=np.sqrt(weights), domain=(0, 1))
+    bend = line(at) * length
+    if np.ptp(line(np.array(places))) < _BEND_LEAST:
+        return None
+
+    def error(points):
+        scaled = points / length
+        return _unlike(cKDTree(scaled), scaled * (-1, 1, 1))
+
+    straight = points - bend[:, None] * (1, 0, 0)
+    if error(straight) > _BEND_GAIN * error(points):
+        return None
+    result = mesh.copy()
+    vertices = np.array(result.vertices)
+    vertices[:, 0] -= line((vertices[:, 2] - low) / length) * length
+    result.vertices = vertices
+    return result
+
+
+def _unlike(tree: cKDTree, mirrored: np.ndarray) -> float:
+    """How far the mirrored points are from the others, at most _BEND_FAR each."""
+    return float(np.minimum(tree.query(mirrored)[0], _BEND_FAR).mean())
 
 
 def stern_near(camera: Camera) -> np.ndarray | None:

@@ -26,7 +26,7 @@ def test_a_strip_is_divided_like_windows():
     blocks = build(Light("strip", LIGHT, 0, 1, [(-3, 3, -1, -1, 0)]), FRAME, 1)
     assert check_ship(connected(blocks)) == []
     lit = sorted((b for b in blocks if b.type == 150), key=lambda b: b.lower)
-    struts = [b for b in blocks if b.type == 1]
+    struts = [b for b in blocks if b.type == 2]  # without windows
     assert len(lit) == 5 and len(struts) == 6
     assert {b.lower[2] for b in struts} == {-1} and {b.lower[2] for b in lit} == {-0.92}
     assert max(b.size[0] for b in lit) == pytest.approx(min(b.size[0] for b in lit), rel=0.06)
@@ -61,7 +61,8 @@ def test_a_nozzle_looks_round(style, around):
     half = np.abs(points[:, :2]).max(0)
     assert (np.hypot(*(points[:, :2] / half).T) < 1.05).all()
     middle = next(b for b in blocks if all(b.lower[a] < 0 < b.upper[a] for a in (0, 1)))
-    assert (middle.type == 150) == (style in ("ring", "double"))
+    assert {b.type for b in blocks} <= {2, 100, 150, 151}  # no hull with windows
+    assert middle.type == 150  # the flames come from there
     corner = any(p[:2] == (1.5, 1) for b in blocks for p in block_vertices(b))
     assert corner == bool(around)
     if around:

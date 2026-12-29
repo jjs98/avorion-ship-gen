@@ -19,7 +19,7 @@ from scipy.spatial import ConvexHull
 
 from avogen.blockshapes import block_vertices, shape_of
 from avogen.build import merge
-from avogen.build.hull import GLOW_TYPES, MAX_BLOCKS, MAX_COLORS, BuildError, link
+from avogen.build.hull import GLOW_TYPES, MAX_BLOCKS, MAX_COLORS, BuildError, link, overlap
 from avogen.interior import lights
 from avogen.interior.grid import (
     Grid, decompose, eroded, grow, join, split_zone, subtract, thickness,
@@ -115,6 +115,8 @@ _CRUMBS = 0.02
 _REACH = 0.35
 # a piece of a cut wedge is dropped up to the first solid share, a box from the second on
 _GONE, _FULL = 0.1, 0.75
+# blocks overlap if a ball larger than this fits in both
+_TOUCHING = 1e-4
 # corners of a box in a sum table: (which of the three take the upper end, sign)
 _CORNERS = tuple((np.array(pick, bool), (-1) ** (3 - sum(pick)))
                  for pick in itertools.product((0, 1), repeat=3))
@@ -1101,7 +1103,15 @@ def _rest(hull: _Hull, block: Block, box: tuple, mouths: list) -> list:
             continue
         # smaller wedge or full box, whichever is closer to what was there
         if solid > _GONE:
-            result.append((part, block.type if solid < _FULL else 1))
+            kind = block.type if solid < _FULL else 1
+            # a cut wedge has another slope, which must not reach into what lies on the old one
+            lower, upper = hull.grid.bounds(part)
+            changed = replace(block, lower=lower, upper=upper, type=kind)
+            if part == box or not any(
+                    overlap(block_vertices(changed), block_vertices(other), _TOUCHING) for other in hull.blocks
+                    if other is not block and all(
+                        other.lower[a] < upper[a] and other.upper[a] > lower[a] for a in range(3))):
+                result.append((part, kind))
     return result
 
 
@@ -1294,9 +1304,10 @@ def build_interior(ship: Ship, options: InteriorOptions,
         # crumbs of the hull that only touched the stern where the light now lies deeper
         held = {k for k, _ in merge.spanning_tree(shapes)}
         loose = [b for k, b in enumerate(blocks) if k not in held]
+        shining = [hull.grid.bounds(c.box) for c in packing.cubes if c.name == "Glow"]
         if loose and len(loose) <= _CRUMBS * len(blocks) and all(
-                b.type == 1 or b.type in _ARMOR_TYPES or b.type in ARMOR_OF or b.type in GLOW_IDS
-                for b in loose):
+                (b.type in (1, 2) or b.type in _ARMOR_TYPES or b.type in ARMOR_OF
+                 or b.type in GLOW_IDS) and _beside(b, shining) for b in loose):
             blocks, shapes = ([v for k, v in enumerate(items) if k in held]
                               for items in (blocks, shapes))
     try:

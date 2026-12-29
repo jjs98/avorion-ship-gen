@@ -558,12 +558,12 @@ def check_ship(ship: Ship) -> list[str]:
     for n, i in enumerate(ids):
         common = np.minimum(upper[n + 1:], upper[n]) - np.maximum(lower[n + 1:], lower[n])
         for m in np.flatnonzero((common > tolerance).all(1)) + n + 1:
-            if _overlap(shapes[i][2], shapes[ids[m]][2], tolerance):
+            if overlap(shapes[i][2], shapes[ids[m]][2], tolerance):
                 errors.append(f"Blöcke {i} und {ids[m]} überlappen sich.")
     return errors
 
 
-def _overlap(first, second, tolerance: float) -> bool:
+def overlap(first, second, tolerance: float) -> bool:
     """Whether two convex blocks share volume: a ball larger than the tolerance fits in both."""
     planes = np.vstack([ConvexHull(np.array(v)).equations for v in (first, second)])
     normals, offsets = planes[:, :3], planes[:, 3]

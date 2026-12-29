@@ -32,7 +32,7 @@ _LIT_HOUSINGS, _LEAST_LIT, _LIT_EDGE = 24, 0.02, 1.5
 _STRIP = 0.008
 # engines of a nozzle: together at most so many times as wide as high, or the other way round;
 # its plate loses this share of the shorter side at each corner
-_ROUND, _CORNER = 1.8, 0.29
+_ROUND, _CORNER = 2.5, 0.29
 # engines this close count as side by side, as a share of the ship's length
 _BESIDE = 0.015
 # without light in the image only engines whose shorter side has this share get any

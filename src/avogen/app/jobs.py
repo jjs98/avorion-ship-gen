@@ -64,6 +64,7 @@ _AI_BUSY = (
     "Bilder. Bitte warten."
 )
 TOO_LARGE_TOGETHER = f"Die Bilder sind zusammen größer als {MAX_TOTAL // 1024 // 1024} MB."
+_BENT_NOTE = "Die 3D-Form war zur Seite verbogen und wurde gerade gerichtet."
 _STANDING_NOTE = "Falls das Schiff steht statt zu liegen: Lage auf „Hingelegt“ stellen."
 _NO_COMBINED = (
     "Die Form „Alle Ansichten“ gibt es für diese Bilder nicht. Dafür müssen sie dasselbe Schiff "
@@ -699,6 +700,11 @@ class JobStore:
                 aligned = orient.align(mesh, options.turn, number == COMBINED)
                 mesh, mirror, turn = aligned.mesh, aligned.mirror, aligned.matrix
                 notes += aligned.notes
+                # the cameras of several images were found on the shape as it is
+                straight = None if choice or mirror is None else orient.straighten(mesh, mirror)
+                if straight is not None:
+                    mesh = straight
+                    notes.append(_BENT_NOTE)
             elif options.turn:
                 turn = np.array(orient.QUARTER_TURN, float)
                 mesh.apply_transform(turn)

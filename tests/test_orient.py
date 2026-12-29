@@ -280,3 +280,30 @@ def test_the_near_end_of_a_picture_from_behind_is_the_stern(yaw, turned):
 @pytest.mark.parametrize("yaw, score", [(90, 0.9), (275, 0.9), (20, 0.5)])
 def test_a_view_from_the_side_or_an_unsure_one_does_not_tell_the_stern(yaw, score):
     assert orient.stern_near(Camera(yaw, 30, 0.0, score)) is None
+
+
+def bent(mesh, by):
+    """The mesh with its ends moved sideways by this, the middle stays."""
+    mesh = mesh.subdivide_to_size(0.4)
+    vertices = np.array(mesh.vertices)
+    vertices[:, 0] += by * (vertices[:, 2] / np.abs(vertices[:, 2]).max()) ** 2
+    mesh.vertices = vertices
+    return mesh
+
+
+def plane_with_wings():
+    return join(box((1.2, 1, 12)), box((7, 0.3, 2.5), (0, 0, -1)), box((3, 0.3, 1), (0, 0, -5)))
+
+
+def test_a_bent_ship_is_straightened():
+    straight = orient.straighten(bent(plane_with_wings(), 0.8), 0.0)
+    x, _, z = np.array(straight.vertices).T
+    middles = [np.ptp(x[abs(z - at) < 0.4]) / 2 + x[abs(z - at) < 0.4].min()
+               for at in (-5.5, 0.8, 5.5)]
+    assert np.ptp(middles) < 0.25  # it was 0.8
+
+
+def test_a_straight_ship_and_one_with_a_part_on_one_side_are_not_bent():
+    ship = plane_with_wings()
+    assert orient.straighten(ship, 0.0) is None
+    assert orient.straighten(join(ship, box((1, 1, 2), (1.5, 0.8, 4))), 0.0) is None

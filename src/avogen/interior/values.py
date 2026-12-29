@@ -22,7 +22,7 @@ PLACE_ENERGY = ("Academy", "CloningPod")
 # blocks whose values go with the whole box, whatever the volume factor of the type
 FULL_VOLUME = ("Hangar",)
 # hull blocks of all shapes, and quarters of all shapes
-HULL_IDS = (1, 100, 101, 102, 103, 108, 109, 112)
+HULL_IDS = (1, 2, 100, 101, 102, 103, 108, 109, 112)
 QUARTERS_IDS = (6, 114, 115, 116, 117, 118, 119, 120)
 # speed and turning were measured up to this length
 MEASURED_SIZE = 155
