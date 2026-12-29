@@ -27,7 +27,6 @@ const lay = element<HTMLSelectElement>("lay");
 const detail = element<HTMLInputElement>("detail");
 const symmetry = element<HTMLSelectElement>("symmetry");
 const align = element<HTMLSelectElement>("align");
-const style = element<HTMLSelectElement>("style");
 const layers = element<HTMLSelectElement>("layers");
 const paint = element<HTMLSelectElement>("paint");
 const textures = element<HTMLInputElement>("textures");
@@ -436,10 +435,8 @@ function drawPanel(): void {
   symmetry.value = settings.symmetry;
   align.value = settings.align;
   lay.value = settings.lay;
-  style.value = settings.style;
   layers.value = settings.layers;
   paint.value = settings.paint;
-  element("layers-field").hidden = settings.style !== "plates";
   // not while typing
   if (document.activeElement !== length) {
     length.value = String(settings.length);
@@ -657,9 +654,6 @@ lay.addEventListener("change", () => {
 });
 align.addEventListener("change", () => {
   generator.change({ align: align.value as "auto" | "off" });
-});
-style.addEventListener("change", () => {
-  generator.change({ style: style.value as "plates" | "cells" });
 });
 layers.addEventListener("change", () => {
   generator.change({ layers: layers.value as "auto" | "vertical" | "sideways" | "lengthwise" });

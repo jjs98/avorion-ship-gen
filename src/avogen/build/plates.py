@@ -20,7 +20,7 @@ from scipy.sparse import csgraph
 
 from avogen.blockshapes import block_vertices
 from avogen.build import colors as coloring
-from avogen.build import decals, merge, occupancy, outline, solver
+from avogen.build import decals, merge, occupancy, outline, ramps, solver
 from avogen.build import hull
 from avogen.shipfile import Block, Ship
 
@@ -55,6 +55,10 @@ _FIELD = 0.0051
 _FIELDS = {"off": 0.0, "normal": 0.4, "fine": 1.0}
 # a hull of few blocks counts as this many for its fields
 _FIELD_BASE = 60
+# ramps over the steps, as a share of the blocks of the hull
+_RAMPS = 0.9
+# this share of the blocks that are left under the limit stays for the fields
+_KEPT = 0.4
 # colour patches that add more than this are made coarser
 _TOO_MANY = 1.2
 # without fields, the plates may cost this much more for their colours
@@ -90,7 +94,8 @@ _RARE = 0.02
 _COLOR_NOTE = "Die Farbflächen brauchen zu viele Blöcke. Das Schiff ist einfarbig."
 
 # A piece is (lower, upper, wedge, colour) on the lattice; wedge is None for a box, else
-# (long axis, sign on the first other axis, sign on the second) of the missing edge.
+# (long axis, sign on the first other axis, sign on the second) of the missing edge. The last
+# step, ramps.py, adds pieces with a pointed corner; only what comes after it knows them.
 
 
 def build(mesh, image_rgba: Image.Image | None, options, analysis=None):
@@ -131,6 +136,10 @@ def build(mesh, image_rgba: Image.Image | None, options, analysis=None):
     if image is not None and options.paint != "off":
         pieces, best.layout = model.toned(pieces, best.pitch, best.layout)
     cap = round(_FIELDS[options.paint] * max(len(pieces), min(wanted, _FIELD_BASE)))
+    spare = max(options.block_limit - len(pieces), 0)
+    pieces, best.layout = model.smoothed(
+        pieces, best.pitch, best.layout,
+        min(round(_RAMPS * len(pieces)), spare - min(cap, round(_KEPT * spare))))
     room = min(cap, options.block_limit - len(pieces))
     limited = False
     if image is not None and len(image.palette) + len(image.tones) > 1 and cap > 0:
@@ -794,6 +803,20 @@ class _Model:
                       [(side, {changed[p] for p in own}) for side, own in layout[1]])
         return result, layout
 
+    def smoothed(self, pieces: list, pitch: int, layout: tuple | None, most: int) -> tuple:
+        """(pieces, layout) with slopes over the steps of the hull, see ramps.py."""
+        added, changed = ramps.smooth(
+            pieces, self.symmetric, most, layout[0] if layout else None, self.occupied(pitch))
+        if layout:
+            layout = ({changed.get(p, p) for p in layout[0]} | set(added), layout[1])
+        result = [changed.get(p, p) for p in pieces] + added
+        # a corner on a ramp that was left out hangs in the air
+        held = set(next(part for part in _components(result) if 0 in part))
+        loose = {result[i] for i in range(len(pieces), len(result)) if i not in held}
+        if layout:
+            layout = (layout[0] - loose, layout[1])
+        return [p for p in result if p not in loose], layout
+
     def fields(
         self, pieces: list, pitch: int, length: float, limit: int, fine: bool,
         layout: tuple | None = None,
@@ -1008,12 +1031,17 @@ class _Model:
         for lower, upper, wedge, colour in pieces:
             colour = used.index(colour)
             types = hull.GLOW_TYPES if options.glow and colour in glowing else solver.HULL_TYPES
-            look, up = _orientations()[wedge] if wedge else (1, 3)
+            shape = "Box"
+            look, up = 1, 3
+            if ramps.is_corner(wedge):
+                shape, (look, up) = wedge[0], ramps.orientation(wedge)
+            elif wedge:
+                shape, (look, up) = "Edge", _orientations()[wedge]
             block = Block(
                 id=0, parent=-1,
                 lower=tuple(float(lines[a](lower[a])) for a in range(3)),
                 upper=tuple(float(lines[a](upper[a])) for a in range(3)),
-                type=types["Edge" if wedge else "Box"], material=0, look=look, up=up,
+                type=types[shape], material=0, look=look, up=up,
                 color=palette[colour])
             blocks.append(block)
             shapes.append((block.lower, block.upper, block_vertices(block)))
@@ -1187,8 +1215,7 @@ def _reflect(pieces: list) -> list:
     """The pieces mirrored in x."""
     result = []
     for lower, upper, wedge, colour in pieces:
-        if wedge and wedge[0] != 0:
-            wedge = (wedge[0], -wedge[1], wedge[2])
+        wedge = ramps.flipped(wedge)
         result.append(((-upper[0], *lower[1:]), (-lower[0], *upper[1:]), wedge, colour))
     return result
 
@@ -1277,6 +1304,8 @@ def _vertices(piece):
                for z in (lower[2], upper[2])]
     if not wedge:
         return corners
+    if ramps.is_corner(wedge):
+        return [tuple((lower, upper)[c > 0][k] for k, c in enumerate(p)) for p in wedge[1]]
     axis, *signs = wedge
     u, v = (k for k in range(3) if k != axis)
     missing = (upper[u] if signs[0] > 0 else lower[u], upper[v] if signs[1] > 0 else lower[v])

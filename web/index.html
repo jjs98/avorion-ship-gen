@@ -65,21 +65,14 @@
         <fieldset id="settings">
           <label for="detail">Detailgrad: <output id="detail-value" for="detail"></output></label>
           <input type="range" id="detail" min="300" max="2000" step="50" aria-describedby="detail-help">
-          <p id="detail-help" class="note">Ungefähre Zielzahl an Blöcken.</p>
-          <label for="style">Bauweise</label>
-          <select id="style">
-            <option value="plates">Glatte Platten</option>
-            <option value="cells">Feine Keile</option>
+          <p id="detail-help" class="note">Ungefähre Zielzahl an Blöcken; Schrägen und Farbfelder kommen dazu.</p>
+          <label for="layers">Platten</label>
+          <select id="layers">
+            <option value="auto">Automatisch</option>
+            <option value="vertical">Waagerecht</option>
+            <option value="sideways">Senkrecht</option>
+            <option value="lengthwise">Quer</option>
           </select>
-          <div id="layers-field">
-            <label for="layers">Platten</label>
-            <select id="layers">
-              <option value="auto">Automatisch</option>
-              <option value="vertical">Waagerecht</option>
-              <option value="sideways">Senkrecht</option>
-              <option value="lengthwise">Quer</option>
-            </select>
-          </div>
           <div id="shape-field" hidden>
             <label for="shape">Form aus</label>
             <select id="shape"></select>

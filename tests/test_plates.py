@@ -23,7 +23,8 @@ def build(mesh, image=None, analysis=None, **options):
     sizes = np.array([b.size for b in result.ship.blocks])
     # no splinters
     assert sizes.min() >= 0.005 * options.length
-    assert {shape_of(b.type) for b in result.ship.blocks} <= {"Box", "Edge"}
+    assert {shape_of(b.type) for b in result.ship.blocks} <= {
+        "Box", "Edge", "Corner", "InnerCorner", "OuterCorner"}
     return result
 
 
@@ -145,7 +146,8 @@ def test_thin_slanted_beam_keeps_two_hulls_together(layers):
     assert high - low == pytest.approx(np.array((3.5, 2.5, 5)) * LENGTH / 5, rel=0.05)
 
 
-def test_two_separate_hulls_are_connected():
+def test_two_separate_hulls_are_connected(monkeypatch):
+    monkeypatch.setattr(plates, "_RAMPS", 0)
     ship = build(join(box((1, 1, 4)), box((1, 1, 4), (3, 0, 0))), symmetry="auto").ship
     assert len(ship.blocks) <= 8
 
@@ -199,9 +201,13 @@ def rugged():
 
 
 @pytest.mark.parametrize("detail", [300, 800, 1500])
-def test_detail_controls_the_block_count(detail):
-    result = build(rugged(), detail=detail, resolution=256)
-    assert len(result.ship.blocks) == pytest.approx(detail, rel=0.2)
+def test_detail_controls_the_block_count(detail, monkeypatch):
+    # the slopes over the steps come on top
+    full = len(build(rugged(), detail=detail, resolution=256).ship.blocks)
+    monkeypatch.setattr(plates, "_RAMPS", 0)
+    plain = len(build(rugged(), detail=detail, resolution=256).ship.blocks)
+    assert plain == pytest.approx(detail, rel=0.2)
+    assert plain < full <= min(1.9 * plain + 1, MAX_BLOCKS)
 
 
 def test_the_block_limit_holds():

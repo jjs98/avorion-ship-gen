@@ -28,7 +28,6 @@ export interface BuildSettings {
   glow: boolean;
   turn: boolean;
   align: "auto" | "off";
-  style: "plates" | "cells";
   layers: "auto" | "vertical" | "sideways" | "lengthwise";
   shape: number; // number of the image whose 3D shape is built, 0: the best one
   lay: "auto" | "flat" | "upright"; // pose of the shape
