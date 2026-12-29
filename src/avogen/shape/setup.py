@@ -15,11 +15,14 @@ TRIPOSG_DIR = REPO_DIR / ".work" / "vendor" / "TripoSG"
 
 TRIPOSG_URL = "https://github.com/VAST-AI-Research/TripoSG.git"
 TRIPOSG_COMMIT = "a2fce33522cebc080247ad35ab811aeeedc19581"
-# Folder name below MODELS_DIR: (Hugging Face repo, revision).
+# Folder name below MODELS_DIR: (Hugging Face repo, revision[, start of names to leave out]).
 # BiRefNet runs code from its repo: read the .py files before changing its revision.
 MODELS = {
     "TripoSG": ("VAST-AI/TripoSG", "2c1c516d22d58db486a058d98d31bb6177344e06"),
     "BiRefNet": ("ZhengPeng7/BiRefNet", "ee8863f3d5a45cee9a24359528309b5b8b8ced06"),
+    # without the same weights once more in the old format of torch
+    "OWLv2": ("google/owlv2-base-patch16-ensemble", "cfd3195ba4ea9592eec887ded089f4c08eff231d",
+              "pytorch_model.bin"),
 }
 # Pictures from a description (imagegen/), 33 GB: only "mise run setup-bilder" loads it.
 PICTURE_NAME = "Z-Image-Turbo"
@@ -136,8 +139,8 @@ def _fetch_model(name: str, repo_id: str, revision: str, skip: str | None = None
 
 def fetch_models() -> None:
     """Download the models that are missing or incomplete."""
-    for name, (repo_id, revision) in MODELS.items():
-        _fetch_model(name, repo_id, revision)
+    for name, source in MODELS.items():
+        _fetch_model(name, *source)
 
 
 def fetch_pictures() -> None:

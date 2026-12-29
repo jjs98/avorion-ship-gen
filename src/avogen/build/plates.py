@@ -20,7 +20,7 @@ from scipy.sparse import csgraph
 
 from avogen.blockshapes import block_vertices
 from avogen.build import colors as coloring
-from avogen.build import decals, merge, occupancy, outline, ramps, solver
+from avogen.build import decals, guns, merge, occupancy, outline, ramps, solver
 from avogen.build import hull
 from avogen.shipfile import Block, Ship
 
@@ -105,12 +105,13 @@ _COLOR_NOTE = "Die Farbflächen brauchen zu viele Blöcke. Das Schiff ist einfar
 
 def build(mesh, image_rgba: Image.Image | None, options, analysis=None):
     """hull._build_once for the style "plates"."""
-    model = _Model(mesh, options)
-    if _FIELDS[options.paint]:
-        model.patch, model.too_many = _PATCH_FIELDS, _TOO_MANY
     image = None
     if image_rgba is not None:
         image = analysis or coloring.analyse_image(mesh, image_rgba)
+    model = _Model(mesh, options, image.guns if image else ())
+    if _FIELDS[options.paint]:
+        model.patch, model.too_many = _PATCH_FIELDS, _TOO_MANY
+    if image is not None:
         model.paint(image)
     wanted = min(max(options.detail, 1), round(hull.MAX_BLOCKS * 0.95))
     axes = list(AXES.values()) if options.layers == "auto" else [AXES[options.layers]]
@@ -147,8 +148,8 @@ def build(mesh, image_rgba: Image.Image | None, options, analysis=None):
         min(round(_RAMPS * len(pieces)), spare - min(cap, round(_KEPT * spare))))
     if image is not None and options.paint != "off":
         pieces, best.layout = model.toned(pieces, best.pitch, best.layout, slopes=True)
-    room = min(cap, options.block_limit - len(pieces))
-    limited = False
+    room = min(cap, options.block_limit - len(pieces) - len(model.bases))
+    limited, added = False, []
     if image is not None and len(image.palette) + len(image.tones) > 1 and cap > 0:
         def placed(most):
             return model.fields(
@@ -160,7 +161,11 @@ def build(mesh, image_rgba: Image.Image | None, options, analysis=None):
         uncoloured = uncoloured and not added
     if uncoloured:
         notes.append(_COLOR_NOTE)
-    ship = model.ship(pieces, best.pitch, image, options)
+    ship = model.ship(pieces, best.pitch, image, options, len(added))
+    count = sum(b.type == guns.TURRET_BASE for b in ship.blocks)
+    if count:
+        notes.append("1 Geschütz erkannt: Dort sitzt eine Turmbasis." if count == 1 else
+                     f"{count} Geschütze erkannt: Dort sitzen Turmbasen.")
     result = hull.BuildResult(
         ship, best.iou, model.symmetric, notes, image.camera if image else None, image,
         parts=_count_parts(best.layout), limited=limited)
@@ -222,7 +227,7 @@ class _Result:
 class _Model:
     """Raster of one mesh on a lattice, and its colours."""
 
-    def __init__(self, mesh, options):
+    def __init__(self, mesh, options, found=()):
         if not 16 <= options.resolution <= hull.MAX_RESOLUTION:
             raise ValueError(f"resolution muss zwischen 16 und {hull.MAX_RESOLUTION} liegen")
         triangles = hull._triangles(mesh)
@@ -232,6 +237,7 @@ class _Model:
         if not raster.inside.any():
             raise hull.BuildError("Die Form hat kein Volumen (leer, flach oder zu dünn).")
         self.raster = raster
+        self.bases = guns.place(raster, found, options.resolution) if found else []
         self.mirrored = raster.mirrored
         self.symmetric = raster.symmetric
         self.size = options.resolution
@@ -1053,7 +1059,8 @@ class _Model:
         union = np.maximum(share, solid).sum()
         return float(np.minimum(share, solid).sum() / union) if union else 0.0
 
-    def ship(self, pieces: list, pitch: int, image, options) -> Ship:
+    def ship(self, pieces: list, pitch: int, image, options, fields: int = 0) -> Ship:
+        """fields: how many of the last pieces are colour fields."""
         sizes = self.lattice(pitch)[1]
         middle = [n / 2 for n in self.raster.inside.shape]
         lines = [
@@ -1066,7 +1073,7 @@ class _Model:
             glowing = {used.index(k) for k in image.glow if k in used}
         else:
             palette, glowing = [hull.DEFAULT_COLOR], set()
-        blocks, shapes = [], []
+        blocks = []
         for lower, upper, wedge, colour in pieces:
             colour = used.index(colour)
             types = hull.GLOW_TYPES if options.glow and colour in glowing else solver.HULL_TYPES
@@ -1083,8 +1090,12 @@ class _Model:
                 type=types[shape], material=0, look=look, up=up,
                 color=palette[colour])
             blocks.append(block)
-            shapes.append((block.lower, block.upper, block_vertices(block)))
-        return hull.link(blocks, shapes)
+        if self.bases:
+            blocks = guns.seat([guns.Base(
+                tuple(float(v - m) * self.unit for v, m in zip(centre, middle)),
+                float(edge) * self.unit, axis, direction)
+                for centre, edge, axis, direction in self.bases], blocks, fields)
+        return hull.link(blocks, [(b.lower, b.upper, block_vertices(b)) for b in blocks])
 
 
 @cache

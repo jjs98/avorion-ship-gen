@@ -123,7 +123,11 @@ def moved(analysis: coloring.ImageColors, matrix: np.ndarray) -> coloring.ImageC
         dense = dense[0] @ rotation, dense[1] @ rotation, *dense[2:]
     return replace(
         analysis, points=analysis.points @ rotation, normals=analysis.normals @ rotation,
-        camera=turned(analysis.camera, matrix), dense=dense)
+        camera=turned(analysis.camera, matrix), dense=dense,
+        guns=tuple(
+            (score, tuple((np.array(at) @ rotation).tolist()),
+             tuple((np.array(normal) @ rotation).tolist()), size)
+            for score, at, normal, size in analysis.guns))
 
 
 class Stopped(RuntimeError):

@@ -260,7 +260,8 @@ def saucer():
     ("fighter", 9.615e7), ("freighter", 5.669e7), ("warship", 3.876e7), ("miner", 4.107e7)])
 def test_few_large_engines_do_not_cost_thrust(ship_class, before):
     result = build_interior(saucer(), InteriorOptions(ship_class=ship_class))
-    assert result.values.thrust >= 0.9 * before
+    # the gyros got more of the room since
+    assert result.values.thrust >= 0.85 * before
     assert result.values.energy_yield >= result.values.energy_use
     engines = engines_of(result)
     assert len(engines) <= 16
@@ -616,15 +617,41 @@ def test_a_hangar_with_a_free_door_next_to_engines_and_launcher(size):
         assert clear_beyond(result.ship, hangar, axis, 1) or clear_beyond(result.ship, hangar, axis, -1)
     assert any(b.type == 3 for b in result.ship.blocks)
     launchers = [b for b in result.ship.blocks if b.type == 18]
-    assert launchers and all(clear_beyond(result.ship, b, 2, 1) for b in launchers)
+    assert launchers and all(launcher_is_free(result.ship, b) for b in launchers)
     assert check_ship(result.ship) == []
 
 
-def test_a_launcher_that_cannot_look_forward_is_left_out_with_a_note():
-    # the nose wedge covers the whole front
+def launcher_is_free(ship, block):
+    """Torpedoes leave to a side, along up x look; never to the bow or the stern."""
+    unit = lambda k: np.eye(3)[k // 2] * (1 if k % 2 else -1)
+    out = np.cross(unit(block.up), unit(block.look))
+    axis = int(np.argmax(np.abs(out)))
+    return axis != 2 and clear_beyond(ship, block, axis, int(out[axis]))
+
+
+@pytest.mark.parametrize("size", [(8, 6, 24), (22, 8.8, 30), (6, 20, 30), (4, 4, 60)])
+@pytest.mark.parametrize("ship_class", ["warship", "fighter"])
+def test_the_integrity_field_reaches_every_block(size, ship_class):
+    result = build_interior(plain(*size), InteriorOptions(
+        ship_class=ship_class, select={"IntegrityGenerator": True}))
+    fields = [b for b in result.ship.blocks if b.type == 53]
+    reach = lambda b: ((np.add(b.lower, b.upper) / 2), 4.6875 * np.array(b.size))
+    for block in result.ship.blocks:
+        assert any((np.array(block.lower) < at + half).all() and (np.array(block.upper) > at - half).all()
+                   for at, half in map(reach, fields)), block
+    assert not any("Integritätsfeld" in note for note in result.notes)
+
+
+def test_a_warship_turns_about_equally_fast_about_every_axis():
+    values = build_interior(plain(12, 6, 30), InteriorOptions(ship_class="warship")).values
+    rates = values.yaw, values.pitch, values.roll
+    assert min(rates) > 0.6 and max(rates) < 1.6 * min(rates)
+
+
+def test_a_launcher_without_a_free_side_is_left_out_with_a_note():
     result = build_interior(SHIP, InteriorOptions(ship_class="warship"))
     launchers = [b for b in result.ship.blocks if b.type == 18]
-    assert all(clear_beyond(result.ship, b, 2, 1) for b in launchers)
+    assert all(launcher_is_free(result.ship, b) for b in launchers)
     if not launchers:
         assert any("Torpedo" in note for note in result.notes)
 
@@ -731,12 +758,13 @@ def speckled(width, height, length):
 def test_with_everything_on_no_mandatory_part_or_gyro_axis_loses_out(hull, ship_class):
     result = build_interior(hull(), everything_more(ship_class))
     assert check_ship(result.ship) == []
+    turns = _Hull(hull(), "none").turns()
     shares = CLASSES[ship_class].shares
     unit = 0.95 * result.interior / sum(shares[n] for n in (*ALWAYS, *CHOICES))
     reached = {n: result.placed.get(n, 0) / (unit * shares[n]) for n in ALWAYS}
     for axis in range(3):
         turning = volume([b for b in result.ship.blocks if b.type == 14 and b.look // 2 == axis])
-        reached[f"Gyro {axis}"] = turning / (unit * shares["Gyro"] / 3)
+        reached[f"Gyro {axis}"] = turning / (unit * shares["Gyro"] * turns[axis])
     assert min(reached.values()) >= 0.6, reached
     values = result.values
     assert values.energy_yield >= values.energy_use * (1 + CLASSES[ship_class].reserve)

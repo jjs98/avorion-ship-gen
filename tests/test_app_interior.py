@@ -277,7 +277,7 @@ def test_the_choices_come_from_the_options_and_the_measurements(make):
     assert components["Torpedoes"]["built"] == list(range(7))
     assert choices["armor_built"][2] == 1
     warship = choices["classes"][2]
-    assert warship["armor"] == "high"
+    assert warship["armor"] == "medium"
     assert "ShieldGenerator" not in warship["preset"][1]
     assert "ShieldGenerator" in warship["preset"][2]
     assert choices["defaults"] == {

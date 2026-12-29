@@ -17,7 +17,7 @@ from avogen.calibration import components, probes
 from avogen.calibration.server import WORK_DIR
 from avogen.interior.layout import build_interior
 from avogen.interior.options import EXTRAS, OPTIONAL, InteriorOptions
-from avogen.interior.values import Values, load_data, ship_values
+from avogen.interior.values import Values, load_data, measured_values
 from avogen.shipfile import Block, Ship, read_ship, ship_to_xml
 
 RESULT_FILE = WORK_DIR / "ship-checks.json"
@@ -215,7 +215,7 @@ def _controls() -> dict[str, Ship]:
 
 
 def _report(ship: Ship, record: dict) -> dict:
-    values = ship_values(ship)
+    values = measured_values(ship)
     wrong_parents = [
         [row[0], row[1]] for row in record["blocks"]
         if {b.id: b.parent for b in ship.blocks}.get(row[0]) != row[1]

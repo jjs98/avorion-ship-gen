@@ -38,6 +38,7 @@ from avogen.interior.layout import build_interior
 from avogen.interior.options import CLASSES, EXTRAS, MATERIALS, OPTIONAL
 from avogen.interior.targets import AGILITY_WORDS, RESOURCES, build_with_targets
 from avogen.interior.values import Values
+from avogen.shape import guns
 from avogen.shape.cutout import COMBINED, MAX_IMAGES, numbered
 from avogen.shape.setup import REPO_DIR
 from avogen.shipfile import Block, Ship
@@ -202,12 +203,13 @@ def check_count(count: int) -> None:
 
 def _images(folder: Path) -> dict[int, tuple]:
     """(cutout as RGBA, mask of the ship) by image number, for those that show a ship."""
-    found = {}
+    found, seen = {}, guns.load(folder)
     for n in range(1, MAX_IMAGES + 1):
         path = folder / numbered("cutout.png", n)
         if path.is_file():
             with Image.open(path) as picture:
                 rgba = picture.convert("RGBA")
+            rgba.info["guns"] = seen.get(n, [])  # for colors.py
             mask = coloring.ship_mask(rgba)
             if mask is not None:
                 found[n] = rgba, mask
@@ -652,10 +654,12 @@ class JobStore:
 
         if not choice or not solid:
             first = next(
-                p for n in range(1, MAX_IMAGES + 1)
-                if (p := job.folder / numbered("cutout.png", n)).is_file())
-            with Image.open(first) as cutout:
-                return mesh, mirror, notes, cutout.convert("RGBA"), None
+                n for n in range(1, MAX_IMAGES + 1)
+                if (job.folder / numbered("cutout.png", n)).is_file())
+            with Image.open(job.folder / numbered("cutout.png", first)) as cutout:
+                rgba = cutout.convert("RGBA")
+            rgba.info["guns"] = guns.load(job.folder).get(first, [])
+            return mesh, mirror, notes, rgba, None
 
         pictures = [(n, picture) for n, (picture, _) in found.items()]
         if options.align == "auto" and views.upside_down(list(job.cameras[key].values())):

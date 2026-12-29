@@ -408,9 +408,9 @@ def test_two_binding_limits_are_plural():
 
 
 def test_the_size_is_not_blamed_for_agility_missed_anyway():
-    alone = check(aimed(min_agility=(2, 2, 2)), "agility")
+    alone = check(aimed(min_agility=(3.95, 3.95, 3.95)), "agility")
     assert not alone.met and "träger" not in alone.reason
-    both = aimed(min_agility=(2, 2, 2), min_speed=round(plain().values.max_velocity) + 80)
+    both = aimed(min_agility=(3.95, 3.95, 3.95), min_speed=round(plain().values.max_velocity) + 80)
     found = check(both, "agility")
     assert both.scale > 1.1 and not found.met
     assert "träger" not in found.reason and "diese Form" in found.reason

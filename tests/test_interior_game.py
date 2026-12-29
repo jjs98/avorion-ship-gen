@@ -8,7 +8,7 @@ from avogen.calibration import server
 from avogen.calibration import ship_checks as checks
 from avogen.interior.layout import build_interior
 from avogen.interior.options import OPTIONAL, EXTRAS, InteriorOptions
-from avogen.interior.values import ship_values
+from avogen.interior.values import measured_values
 from avogen.shipfile import Block, Ship
 
 GREY, RED = "ff808080", "ffc03020"
@@ -111,7 +111,7 @@ def test_generated_ship_in_the_game():
     assert record["flown"]["wreckage"] == 0
     assert record["flown"]["speed"] == pytest.approx(record["craft"]["MaxVelocity"], rel=0.05)
 
-    values = ship_values(ship)
+    values = measured_values(ship)
     found = checks.compare(checks.predicted(values), checks.measured(record))
     assert {k: v for k, v in found.items() if k in checks.EXACT and v["off"]} == {}
     assert {k: v for k, v in found.items() if k not in checks.EXACT and v["off"] > 0.05} == {}

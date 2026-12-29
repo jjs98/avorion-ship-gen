@@ -8,6 +8,7 @@ Ziel: aus einem Bild oder einer Beschreibung ein flugfähiges Avorion-Schiff erz
 - **Geht:** Blockwerte, Kosten, Slots und Blockformen im Spiel messen.
 - **Geht:** aus einem oder mehreren Bildern ein farbiges Blockschiff erzeugen und nach Avorion exportieren.
 - **Geht:** Panzerung und Innenleben (Antrieb, Strom, Crew, Schild, Fracht und mehr) nach Klasse und Auswahl; noch nicht im Spiel geprüft.
+- **Geht:** Geschütze auf den Bildern erkennen ([OWLv2](https://huggingface.co/google/owlv2-base-patch16-ensemble), Apache-2.0): Dort sitzen Turmbasen statt Hüllenblöcken. Aufträge von früher haben keine; dafür das Schiff neu erzeugen.
 - **Geht:** Zielvorgaben für Kosten, Slots, Jäger, Torpedos, Tempo und Wendigkeit.
 - **Geht:** vier Bilder aus einer Beschreibung erzeugen, eins wählen und daraus das Schiff bauen.
 

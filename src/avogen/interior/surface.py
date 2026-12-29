@@ -133,6 +133,8 @@ class Surface:
         for part in (box, other):
             self.free[_slices(part)] = False
             self.taken[_slices(part)] = True
+            if name == "TorpedoLauncher" and part is other:  # fires to its own side
+                kind = {**kind, "look": 4}
             self.cubes.append(self.cube(name, part, color=colour, **kind))
             volume += float(self.hull.volumes[_slices(part)].sum())
         return volume

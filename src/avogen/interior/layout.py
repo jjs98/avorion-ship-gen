@@ -8,6 +8,7 @@ With a symmetric hull the interior is planned on the right half and mirrored.
 import copy
 import functools
 import heapq
+import itertools
 from collections import Counter
 from dataclasses import dataclass, field, replace
 
@@ -103,6 +104,11 @@ _FILLER_ENGINE = 4.0
 _REACH = 0.35
 # a piece of a cut wedge is dropped up to the first solid share, a box from the second on
 _GONE, _FULL = 0.1, 0.75
+# corners of a box in a sum table: (which of the three take the upper end, sign)
+_CORNERS = tuple((np.array(pick, bool), (-1) ** (3 - sum(pick)))
+                 for pick in itertools.product((0, 1), repeat=3))
+# share of the interior up to which one generator for the integrity field is fine
+_FIELD_SHARE = 0.03
 _GYRO_AXES = ((1, 3), (3, 5), (5, 1))
 
 
@@ -280,6 +286,17 @@ class _Hull:
             self._exposed["back", self.cut] = body, own, usable, color
         return self._exposed["back", self.cut]
 
+    def turns(self) -> tuple:
+        """Per axis the share of the gyros that turns the ship equally fast about each."""
+        body = self.volumes * self.full
+        spread = []
+        for axis in range(3):
+            line = body.sum(tuple(a for a in range(3) if a != axis))
+            at = self.centres()[axis]
+            spread.append(float((line * (at - (line * at).sum() / line.sum()) ** 2).sum()))
+        inertia = [sum(spread) - own for own in spread]
+        return tuple(i / sum(inertia) for i in inertia)
+
     def centres(self) -> list:
         return [(line[:-1] + line[1:]) / 2 for line in self.grid.lines]
 
@@ -345,8 +362,10 @@ class _Packing(Surface):
         self.cubes: list[_Cube] = []
         self.plugs: list[tuple] = []  # (box, colour) of hull behind engines in a deep mouth
         self.engines_wanted = self.lacking = 0.0  # volume, and the share of it that is missing
+        self.covered = True  # by the integrity field, if there is one
         self.keep: dict[str, float] = {}  # volume per component that trimming leaves
         self.centres = hull.centres()
+        self.turns = hull.turns()  # share of the gyros per axis
         inside = np.nonzero(hull.inner_usable)
         self.middle, self.extent = np.zeros(3), np.ones(3)
         if len(inside[0]):
@@ -386,8 +405,118 @@ class _Packing(Surface):
             have[cube.name] += float(self.hull.volumes[_slices(cube.box)].sum())
         lacking = [1 - have[n] / v for n, v in self.keep.items() if v > 0 and n != "Gyro"]
         if self.keep.get("Gyro"):
-            lacking += [1 - v / (self.keep["Gyro"] / 3) for v in self.gyro_axes()]
+            lacking += [1 - v / (self.keep["Gyro"] * share)
+                        for v, share in zip(self.gyro_axes(), self.turns)]
         return max([0.0, *lacking])
+
+    def field(self) -> None:
+        """Integrity generators whose fields reach every block. The field is a box around the
+        generator, each half edge a multiple of the generator's edge: so its shape counts, not
+        its volume."""
+        reach = load_data()["formulas"]["integrity_field"]["half_extent_per_edge"]
+        free = self.free[self.half:]
+        lines = [self.grid.lines[0][self.half:], *self.grid.lines[1:]]
+        full = np.zeros([n + 1 for n in free.shape], np.int64)
+        cells = np.argwhere(free)
+        if not len(cells):
+            self.covered = False
+            return
+        cells = cells[::max(len(cells) // 20000, 1)]
+        middle = np.stack([(lines[a][cells[:, a]] + lines[a][cells[:, a] + 1]) / 2 for a in range(3)], 1)
+        edge = 0.8 * self.hull.skin
+        body = self.hull.occupied[self.half:]
+        if self.half:  # one side stands for both
+            body = body | self.hull.occupied[:self.half][::-1]
+
+        def smallest(low, up):
+            """The smallest free box whose field covers the region: (volume, box)."""
+            best = None
+            # on the mirror plane one generator serves both sides, off it a pair does
+            for central in ((True, False) if self.half else (False,)):
+                at = middle.copy()
+                if central:
+                    at[:, 0] = 0
+                need = np.maximum(np.maximum(at - low, up - at) / reach, edge)
+                if central:
+                    need[:, 0] = max(2 * up[0] / (2 * reach), edge)
+                lower = np.stack([np.searchsorted(lines[a], at[:, a] - need[:, a] / 2 + 1e-9, "right") - 1
+                                  for a in range(3)], 1)
+                upper = np.stack([np.searchsorted(lines[a], at[:, a] + need[:, a] / 2 - 1e-9)
+                                  for a in range(3)], 1)
+                if central:
+                    lower[:, 0] = 0
+                good = ((lower >= 0) & (upper <= np.array(free.shape))).all(1)
+                if not central and self.half:
+                    good &= lower[:, 0] > 0
+                lower, upper = lower[good], upper[good]
+                if not len(lower):
+                    continue
+                count = sum(sign * full[tuple(np.where(pick, upper, lower).T)]
+                            for pick, sign in _CORNERS)
+                fits = count == (upper - lower).prod(1)
+                if not fits.any():
+                    continue
+                lower, upper = lower[fits], upper[fits]
+                volume = np.prod([lines[a][upper[:, a]] - lines[a][lower[:, a]] for a in range(3)], 0)
+                i = int(volume.argmin())
+                found = float(volume[i]) * (2 if self.half else 1), (
+                    tuple(int(v) for v in lower[i]), tuple(int(v) for v in upper[i]))
+                if best is None or found[0] < best[0]:
+                    best = found
+            return best
+
+        def cover(low, up, depth):
+            """Boxes for the region, halved along the ship as long as one does not do."""
+            whole = smallest(low, up)
+            whole = whole and (*whole, (low, up))
+            if depth == 0 or whole and whole[0] <= _FIELD_SHARE * self.hull.interior:
+                return [whole] if whole else None
+            axis = int(np.argmax(up - low))
+            cut = (low[axis] + up[axis]) / 2
+            parts = []
+            for side in (0, 1):
+                a, b = low.copy(), up.copy()
+                (b if side == 0 else a)[axis] = cut
+                bounds = extent(a, b)
+                part = cover(*bounds, depth - 1) if bounds else []
+                if part is None:
+                    return [whole] if whole else None
+                parts += part
+            return min([[whole]] * bool(whole) + [parts], key=lambda p: sum(v for v, *_ in p))
+
+        def extent(low, up):
+            """The part of the region that the ship takes up."""
+            first = [max(int(np.searchsorted(lines[a], low[a] + 1e-9, "right")) - 1, 0) for a in range(3)]
+            last = [int(np.searchsorted(lines[a], up[a] - 1e-9)) for a in range(3)]
+            part = body[tuple(slice(a, b) for a, b in zip(first, last))]
+            if not part.any():
+                return None
+            result = np.array(low, float), np.array(up, float)
+            for a in range(3):
+                used = np.flatnonzero(part.any(tuple(k for k in range(3) if k != a)))
+                result[0][a] = max(low[a], lines[a][first[a] + used[0]])
+                result[1][a] = min(up[a], lines[a][first[a] + used[-1] + 1])
+            return result
+
+        whole = extent(np.array([line[0] for line in lines]), np.array([line[-1] for line in lines]))
+        if self.half:
+            whole[0][0] = 0.0
+        regions, depth = [whole], 4
+        while regions and depth > 1:
+            full[1:, 1:, 1:] = free.cumsum(0).cumsum(1).cumsum(2)
+            again = []
+            for region in regions:
+                boxes = cover(*region, depth)
+                if boxes is None:
+                    self.covered = False
+                for _, box, part in boxes or ():
+                    box = self._shifted(box)
+                    if self.free[_slices(box)].all():
+                        self._commit("IntegrityGenerator", box)
+                    else:  # overlaps one of the others: once more in what is left
+                        again.append(part)
+            regions, depth = again, depth - 1
+        self.covered &= not regions
 
     def gyro_axes(self) -> list[float]:
         """Gyro volume per axis: a gyro turns the ship only about the axis it looks along."""
@@ -533,13 +662,14 @@ class _Packing(Surface):
         for key, volume in volumes.items():
             spare[key[0]] += volume
         for kind in spare:
-            spare[kind] -= self.keep.get(kind[0], 0) / (3 if kind[0] == "Gyro" else 1)
+            spare[kind] -= self.keep.get(kind[0], 0) * (
+                self.turns[kind[1]] if kind[0] == "Gyro" else 1)
         for key in sorted(groups, key=lambda k: (shown(k), volumes[k], k)):
             if count <= 0:
                 break
             kind = key[0]
             if (left[kind] > 1 and spare[kind] >= volumes[key] * (1 - 1e-9)
-                    and kind[0] not in ("Hangar", "TorpedoLauncher")
+                    and kind[0] not in ("Hangar", "TorpedoLauncher", "IntegrityGenerator")
                     and not (kind[0] == "Engine" and shown(key) and seen == 1)):
                 seen -= kind[0] == "Engine" and shown(key)
                 left[kind] -= 1
@@ -640,7 +770,7 @@ class _Packing(Surface):
                         heapq.heappush(queue, entry(second))
             kind = {}
             if name == "Gyro":
-                axis = int(np.argmin(axes))
+                axis = int(np.argmin([v / share for v, share in zip(axes, self.turns)]))
                 kind = dict(zip(("look", "up"), _GYRO_AXES[axis]))
             added = self._commit(
                 name, ((lower[0] + start, *lower[1:]), (upper[0] + start, *upper[1:])), **kind)
@@ -727,12 +857,17 @@ def _pack(hull: _Hull, options: InteriorOptions, shares: dict, floors: dict, fou
                            max(edge, _LEAST_EDGE["Hangar"]), look=look, up=3):
                 break
     if "Torpedoes" in targets:
-        packing.bay("TorpedoLauncher", min(0.3 * targets["Torpedoes"], 0.1 * interior), 2, 1,
-                    0.15 * length, edge, look=5, up=3)
+        # torpedoes leave a launcher to the side that lies to the right of its look
+        for axis, direction, look, up in ((0, 1, 5, 3), (0, -1, 4, 3), (1, 1, 1, 5), (1, -1, 0, 5)):
+            if packing.bay("TorpedoLauncher", min(0.3 * targets["Torpedoes"], 0.1 * interior),
+                           axis, direction, 0.15 * length, edge, look=look, up=up):
+                break
 
     placed = packing.engines(targets["Engine"], _REACH * length, level.engines)
     if "TurretBase" in targets:
         packing.turrets(max(0.04 * length, 2 * hull.skin), max(1, round(2 * amount("TurretBase"))))
+    if "IntegrityGenerator" in targets:
+        packing.field()
     count = lambda n: 1 if level.single else n
     # thrust that the stern has no room for: a few large engines inside, no slivers
     if placed < 0.97 * targets["Engine"]:
@@ -740,13 +875,13 @@ def _pack(hull: _Hull, options: InteriorOptions, shares: dict, floors: dict, fou
 
     order = [("Generator", first["Generator"], "centre", 2),
              ("Quarters", first["Quarters"], "front", 2)]
-    order += [("Gyro", first["Gyro"] / 3, "centre", 1, {"look": look, "up": up})
+    order += [("Gyro", first["Gyro"] * packing.turns[look // 2], "centre", 1, {"look": look, "up": up})
               for look, up in _GYRO_AXES]
     order += [("Thruster", first["Thruster"], "out", 4),
               ("EnergyContainer", first["EnergyContainer"], "centre", 2),
               ("InertiaDampener", first["InertiaDampener"], "centre", 1)]
     for name, where, pieces in (
-            ("IntegrityGenerator", "centre", 1), ("CargoBay", "centre", 6),
+            ("CargoBay", "centre", 6),
             ("ShieldGenerator", "centre", 1), ("ComputerCore", "centre", 1),
             ("HyperspaceCore", "rear", 1)):
         if name in targets:
@@ -777,7 +912,7 @@ def _pack(hull: _Hull, options: InteriorOptions, shares: dict, floors: dict, fou
     hollow = {}
     if "Torpedoes" in targets:
         if not packing.volume("TorpedoLauncher"):
-            hollow["Torpedoes"] = "keine freie Vorderseite für den Schacht"
+            hollow["Torpedoes"] = "keine freie Seite für den Schacht"
         elif packing.capacity("TorpedoStorage", found["TorpedoStorage"]) < 1:
             hollow["Torpedoes"] = "kein Platz für eine nutzbare Größe"
     if "Hangar" in targets:
@@ -1025,6 +1160,8 @@ def build_interior(ship: Ship, options: InteriorOptions,
         elif name != "TorpedoLauncher":  # goes with its storage
             label = LABELS["Torpedoes" if name == "TorpedoStorage" else name]
             notes.append(f"{label}: wegen der Blockzahl weggelassen.")
+    if placed.get("IntegrityGenerator") and not packing.covered:
+        notes.append("Das Integritätsfeld reicht nicht über das ganze Schiff.")
     stern = _stern(hull, packing)
     if placed.get("Engine") and not stern:
         notes.append("Kein Triebwerk ist von hinten zu sehen: das Heck hat keine ebene Fläche dafür.")

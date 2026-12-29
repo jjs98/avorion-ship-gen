@@ -75,8 +75,18 @@ class Part:
 
 
 @functools.cache
-def load_data() -> dict:
+def _raw_data() -> dict:
     return json.loads(DATA_FILE.read_text(encoding="utf-8"))
+
+
+@functools.cache
+def load_data() -> dict:
+    """The measurements, for ships of players: without the least values of AI ships."""
+    data = _raw_data()
+    formulas = data["formulas"]
+    return {**data, "formulas": {
+        **formulas, "turn": {**formulas["turn"], "floor": 0.0},
+        "brake": {**formulas["brake"], "minimum_damping": 0.0}}}
 
 
 @functools.cache
@@ -246,8 +256,14 @@ def compute(parts: list[Part], data: dict) -> dict[str, float]:
     }
 
 
+def measured_values(ship: Ship) -> Values:
+    """The values of the ship when an AI faction owns it, as on the measuring server: these get
+    a least turn rate and braking that the ship of a player does not have."""
+    return ship_values(ship, _raw_data())
+
+
 def ship_values(ship: Ship, data: dict | None = None) -> Values:
-    """The values the game would show for the ship."""
+    """The values the game shows for the ship of a player."""
     data = data or load_data()
     parts, notes = [], set()
     for block in ship.blocks:

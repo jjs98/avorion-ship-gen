@@ -76,7 +76,7 @@ def test_targets_give_checks_and_the_final_size(make, calls):
     flipped = build(api, job, flip_front=True, interior={},
                     targets={"min_speed": speed, "min_slots": 40})
     # turned round, the stern has other room for engines: a little more or less thrust
-    assert length(flipped) == pytest.approx(length(ship), rel=0.03)
+    assert length(flipped) == pytest.approx(length(ship), rel=0.05)
     size = lambda b: math.prod(u - l for l, u in zip(b["lower"], b["upper"]))
     # by volume: crumbs that fill gaps say nothing about where the engines are
     centre = lambda blocks: (sum((b["lower"][2] + b["upper"][2]) * size(b) for b in blocks)

@@ -7,7 +7,7 @@ import pytest
 
 from avogen.blockshapes import block_vertices
 from avogen.calibration import components, probes
-from avogen.interior.values import Resized, ship_values
+from avogen.interior.values import Resized, measured_values, ship_values
 from avogen.shipfile import Block, Ship
 
 DATA = json.loads((probes.DATA_DIR / "components.json").read_text(encoding="utf-8"))
@@ -24,7 +24,7 @@ def one(type_id, material=1, lower=(0, 0, 0), upper=(4, 4, 4), look=1, up=3):
 
 @pytest.mark.parametrize("check", DATA["checks"], ids=lambda c: c["name"])
 def test_values_of_the_check_ships_match_the_game(check):
-    values = ship_values(ship(check["blocks"]))
+    values = measured_values(ship(check["blocks"]))
     measured = check["measured"]
     pairs = {
         "mass": values.mass, "max_velocity": values.max_velocity, "acceleration": values.acceleration,
@@ -40,6 +40,11 @@ def test_values_of_the_check_ships_match_the_game(check):
     assert values.sockets == check["sockets"]
     assert values.crew_needed == measured["engineers"] + measured["mechanics"]
     assert not values.estimated
+
+
+def test_only_ships_of_the_ai_have_least_values():
+    slow = ship([("Hull", 1, (0, 0, 0), (4, 4, 4))])
+    assert ship_values(slow).yaw == 0 < measured_values(slow).yaw
 
 
 def test_energy_use_is_the_demand_at_rest_without_the_engines():
@@ -71,7 +76,7 @@ def test_slanted_blocks_stand_at_the_box_centre_like_the_game_counts_them():
 @pytest.mark.parametrize("name", ["check/slanted", "check/large"])
 def test_values_of_the_second_check_ships_match_the_game(name):
     check = {c["name"]: c for c in DATA["round_2"]["checks"]}[name]
-    values = ship_values(ship(check["blocks"]))
+    values = measured_values(ship(check["blocks"]))
     measured = check["measured"]
     pairs = {
         "mass": values.mass, "max_velocity": values.max_velocity, "acceleration": values.acceleration,
@@ -126,7 +131,7 @@ TOO_HIGH = {"check/freighter": 3, "check/warship": 1}
 
 @pytest.mark.parametrize("check", DATA["checks"] + DATA["round_2"]["checks"], ids=lambda c: c["name"])
 def test_costs_match_the_game_to_the_unit(check):
-    values = ship_values(ship(check["blocks"]))
+    values = measured_values(ship(check["blocks"]))
     assert values.money == check["measured"]["money"] + TOO_HIGH.get(check["name"], 0)
     assert values.resources == check["measured"]["resources"]
 

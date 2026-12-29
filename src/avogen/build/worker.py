@@ -15,6 +15,7 @@ from PIL import Image
 from avogen.shape.cutout import (
     MAX_IMAGES, NO_MEMORY, ShapeError, background_remover, check_cutout, cutout, numbered, reason,
 )
+from avogen.shape import guns
 from avogen.shape.setup import MARKER, MODELS, MODELS_DIR, TRIPOSG_DIR
 
 _SETUP = "Bitte einmal ausführen: mise run setup-ai"
@@ -44,12 +45,26 @@ def _run(folder: Path, report) -> None:
         rgba = cutout(picture)
     check_cutout(rgba)
     rgba.save(folder / "cutout.png")
+    _find_guns(folder, [1], report)
 
     report(step="3D-Form erzeugen")
     from avogen.shape.triposg import image_to_mesh
 
     # the cutout has a usable alpha channel, so it is not cut out a second time
     image_to_mesh(folder / "cutout.png", folder / "mesh.glb")
+
+
+def _find_guns(folder: Path, numbers: list[int], report) -> None:
+    """The ship also gets built without them, whatever goes wrong here."""
+    report(step="Geschütze suchen")
+    try:
+        pictures = {}
+        for n in numbers:
+            with Image.open(folder / numbered("cutout.png", n)) as picture:
+                pictures[n] = picture.convert("RGBA")
+        guns.save(folder, guns.find_guns(pictures))
+    except Exception:
+        traceback.print_exc()
 
 
 def _run_several(folder: Path, numbers: list[int], report) -> None:
@@ -73,6 +88,7 @@ def _run_several(folder: Path, numbers: list[int], report) -> None:
     remove = None  # BiRefNet leaves the GPU before TripoSG is loaded
 
     if cut:
+        _find_guns(folder, cut, report)
         from avogen.shape.triposg import cutouts_to_meshes
 
         errors = cutouts_to_meshes(
