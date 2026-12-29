@@ -23,6 +23,8 @@ _STEEP = 9
 _LEAST = 2  # shortest ramp, in lattice units
 # a ramp over more cells than this has to follow the ship: this share of its cells is inside
 _LARGE, _INSIDE = 6, 0.08
+# and it buries at most so much free room, as a share of the ship's length: no filled gaps
+_BURIED = 0.02
 # ramps in a groove are hardly seen: they come after the others
 _GROOVE = 0.2
 _FREE = 3  # empty cells around the ship
@@ -226,7 +228,9 @@ def _ramps(long: int, axis: int, side: int, up: int, out: int, solid, busy, colo
             lower, upper = bounds(start, stop, a, b, height, depth)
             if height * depth > _LARGE and inside is not None:
                 cells = _seen(inside, lower, upper, low)
-                if cells is not None and cells.mean() < _INSIDE:
+                if cells is not None and (cells.mean() < _INSIDE or _buried(
+                        cells, long, height, depth, _signs(axis, up, side, out))
+                        > _BURIED * (max(solid.shape) - 2 * _FREE)):
                     # far from the ship: only break the edge, if the wall is low
                     if not height <= min(depth, _LARGE // 2):
                         continue
@@ -238,9 +242,19 @@ def _ramps(long: int, axis: int, side: int, up: int, out: int, solid, busy, colo
     return result
 
 
+def _buried(cells, long: int, height: int, depth: int, signs: tuple) -> float:
+    """How thick the part of a ramp is that lies outside the ship, at its thickest place."""
+    wedge = _below(*cells.shape, wedge=(long, *signs))
+    return height * depth / np.hypot(height, depth) * (1 - float(cells[wedge].mean()))
+
+
+def _signs(axis: int, up: int, side: int, out: int) -> tuple:
+    signs = {axis: up, side: out}
+    return tuple(signs[k] for k in sorted(signs))
+
+
 def _wedge(ramp: dict) -> tuple:
-    signs = {ramp["axis"]: ramp["up"], ramp["side"]: ramp["out"]}
-    return ramp["long"], *(signs[k] for k in sorted(signs))
+    return ramp["long"], *_signs(ramp["axis"], ramp["up"], ramp["side"], ramp["out"])
 
 
 def _length(row: np.ndarray) -> int:

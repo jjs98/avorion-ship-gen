@@ -149,3 +149,15 @@ def test_a_low_wall_far_from_the_ship_is_only_bevelled():
     added, _ = ramps.smooth([BASE, top], True, 500, None, inside)
     sizes = [np.subtract(p[1], p[0]) for p in added if p[2] == (2, 1, 1)]
     assert [tuple(s[:2]) for s in sizes] == [(3, 2)]
+
+
+def test_a_gap_between_two_arms_stays_open():
+    # two long arms in front of the hull, with hardly any ship between them
+    arms = [((-14, 0, 30), (-8, 6, 60), None, 0), ((8, 0, 30), (14, 6, 60), None, 0)]
+    body = ((-14, 0, 0), (14, 6, 30), None, 0)
+    inside = np.zeros((20, 20, 70))
+    inside[:14, :6, :30] = inside[8:14, :6, 30:60] = 1
+    inside[6:8, :6, 30:60] = 0.4  # the arms are a little wider than their blocks
+    added, _ = ramps.smooth([body, *arms], True, 500, None, inside)
+    in_gap = [p for p in added if p[0][2] >= 30 and p[1][0] <= 8 and p[0][0] >= -8]
+    assert all(min(np.subtract(p[1], p[0])[[0, 2]]) <= 3 for p in in_gap)

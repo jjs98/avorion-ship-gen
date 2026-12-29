@@ -233,7 +233,7 @@ class _Model:
             raise ValueError(f"resolution muss zwischen 16 und {hull.MAX_RESOLUTION} liegen")
         triangles = hull._triangles(mesh)
         raster = occupancy.rasterise(
-            triangles, options.resolution, options.symmetry, hull.SYMMETRY_THRESHOLD,
+            triangles, options.resolution, options.symmetry, hull.symmetric_from(options),
             options.mirror)
         if not raster.inside.any():
             raise hull.BuildError("Die Form hat kein Volumen (leer, flach oder zu dünn).")

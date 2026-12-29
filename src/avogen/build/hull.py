@@ -24,6 +24,8 @@ MAX_COLORS = coloring.MAX_COLORS  # of a ship
 _PAINTS = 5
 # share of the mirrored volume from which a mesh counts as symmetric
 SYMMETRY_THRESHOLD = 0.8
+# and from which on if orient.align found its mirror plane
+MIRROR_THRESHOLD = 0.7
 # parts below this share of the volume are dropped
 CRUMB_SHARE = 0.002
 DEFAULT_COLOR = "ffb8a89c"
@@ -115,6 +117,11 @@ class BuildError(RuntimeError):
     """No ship can be built from this mesh."""
 
 
+def symmetric_from(options: HullOptions) -> float:
+    """The share of the mirrored volume from which the mesh counts as symmetric."""
+    return SYMMETRY_THRESHOLD if options.mirror is None else MIRROR_THRESHOLD
+
+
 def build_cells(mesh, options: HullOptions) -> Cells:
     """Fit a block grid to the mesh with about options.detail blocks after merging."""
     return _Fitter(mesh, options).fit(options.detail)
@@ -128,7 +135,7 @@ class _Fitter:
             raise ValueError(f"resolution muss zwischen 16 und {MAX_RESOLUTION} liegen")
         triangles = _triangles(mesh)
         raster = occupancy.rasterise(
-            triangles, options.resolution, options.symmetry, SYMMETRY_THRESHOLD, options.mirror)
+            triangles, options.resolution, options.symmetry, symmetric_from(options), options.mirror)
         if not raster.inside.any():
             raise BuildError("Die Form hat kein Volumen (leer, flach oder zu dünn).")
 

@@ -288,3 +288,11 @@ def test_blocks_that_touch_in_an_edge_are_one_part():
     apart = [box((0, 0, 5), (2, 2, 7))]
     assert plates._count_parts((set(), [(1, set(edge))])) == 1
     assert plates._count_parts((set(), [(1, set(edge + apart)), (-1, set(apart))])) == 3
+
+
+def test_a_known_mirror_plane_is_used_for_a_less_symmetric_mesh():
+    # the arms differ in length: 78 % of the volume has a counterpart
+    mesh = mesh_of([((0.5, 0.5, 3), (0, 0, 0)), ((1.4, 0.4, 1.6), (0.95, 0, 0)),
+                    ((1.4, 0.4, 1.1), (-0.95, 0, 0))])
+    assert not build_ship(mesh, None, options(mirror=None)).symmetric
+    assert build_ship(mesh, None, options(mirror=0.0)).symmetric
