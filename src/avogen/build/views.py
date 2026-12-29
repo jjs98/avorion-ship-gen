@@ -119,15 +119,19 @@ def moved(analysis: coloring.ImageColors, matrix: np.ndarray) -> coloring.ImageC
     """The analysis after the mesh was turned about the up axis."""
     rotation = np.asarray(matrix)[:3, :3].T
     dense = analysis.dense
+
+    def turned_places(found):
+        return tuple(
+            (score, tuple((np.array(at) @ rotation).tolist()),
+             tuple((np.array(normal) @ rotation).tolist()), size)
+            for score, at, normal, size in found)
+
     if dense is not None:
         dense = dense[0] @ rotation, dense[1] @ rotation, *dense[2:]
     return replace(
         analysis, points=analysis.points @ rotation, normals=analysis.normals @ rotation,
         camera=turned(analysis.camera, matrix), dense=dense,
-        guns=tuple(
-            (score, tuple((np.array(at) @ rotation).tolist()),
-             tuple((np.array(normal) @ rotation).tolist()), size)
-            for score, at, normal, size in analysis.guns))
+        guns=turned_places(analysis.guns), cockpits=turned_places(analysis.cockpits))
 
 
 class Stopped(RuntimeError):

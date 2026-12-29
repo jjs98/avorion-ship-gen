@@ -21,7 +21,7 @@ from scipy.sparse import csgraph
 
 from avogen.blockshapes import block_vertices
 from avogen.build import colors as coloring
-from avogen.build import decals, guns, merge, occupancy, outline, ramps, solver
+from avogen.build import cockpit, decals, guns, merge, occupancy, outline, ramps, solver
 from avogen.build import hull
 from avogen.shipfile import Block, Ship
 
@@ -1060,6 +1060,29 @@ class _Model:
         union = np.maximum(share, solid).sum()
         return float(np.minimum(share, solid).sum() / union) if union else 0.0
 
+    def cockpits(self, found) -> tuple[list, list]:
+        """(cockpits, fronts of the one-sided parts) in ship coordinates, see cockpit.build."""
+        shape = np.array(self.raster.inside.shape)
+        places = [
+            (best, score, ((np.asarray(point, float) - self.raster.origin) / self.raster.step
+                     - shape / 2) * self.unit, size / self.raster.step * self.unit)
+            for best, score, point, size in cockpit.spots(found, self.size * self.raster.step)]
+        fronts = []
+        for side, box in self.part_boxes.items():
+            solid = dict(self.parts)[side] > 0
+            front = box[2].stop
+            end = solid[:, :, max(front - round(cockpit.END * self.size), 0):front].any(2)
+            x, y = (np.flatnonzero(end.any(1 - a)) for a in (0, 1))
+            low = np.array([x[0], y[0] + self.start[1], box[2].start + self.start[2]], float)
+            high = np.array([x[-1] + 1, y[-1] + 1 + self.start[1], front + self.start[2]], float)
+            low[1:] -= shape[1:] / 2
+            high[1:] -= shape[1:] / 2
+            if side < 0:
+                low[0], high[0] = -high[0], -low[0]
+            low[2] = high[2] - (high[0] - low[0])
+            fronts.append((low * self.unit, high * self.unit))
+        return places, fronts
+
     def ship(self, pieces: list, pitch: int, image, options, fields: int = 0) -> Ship:
         """fields: how many of the last pieces are colour fields."""
         sizes = self.lattice(pitch)[1]
@@ -1091,9 +1114,15 @@ class _Model:
                 type=types[shape], material=0, look=look, up=up,
                 color=palette[colour])
             blocks.append(block)
+
         def linked(blocks):
             return hull.link(blocks, [(b.lower, b.upper, block_vertices(b)) for b in blocks])
 
+        if image and image.cockpits:
+            glazed, loose = cockpit.build(blocks, fields, *self.cockpits(image.cockpits))
+            with contextlib.suppress(hull.BuildError):
+                linked(glazed)
+                blocks, fields = glazed, loose
         if self.bases:
             seated = guns.seat([guns.Base(
                 tuple(float(v - m) * self.unit for v, m in zip(centre, middle)),

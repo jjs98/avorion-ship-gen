@@ -274,14 +274,19 @@ class _Hull:
         those of them with hull around, the colour) for engines, which may replace wedges."""
         if ("back", self.cut) not in self._exposed:
             body, own, color = self.occupied.copy(), self.full.copy(), self.color.copy()
-            for block, region in zip(self.blocks, self.regions):
-                if block.type not in ARMOR_OF and block.type not in LIGHTS:
-                    continue
+            slopes = [
+                (block, region) for block, region in zip(self.blocks, self.regions)
+                if block.type in ARMOR_OF or block.type in LIGHTS]
+            for _, region in slopes:
+                body[region] = False
+            # two of them may share a place, each with its half
+            for block, region in slopes:
                 solid = _inside(block, [c[r] for c, r in zip(self.centres(), region)])
-                body[region] = solid
+                body[region] |= solid
                 if self.cut:
-                    own[region] = solid
-                    color[region] = self.colors.index(block.color)
+                    own[region] |= solid
+                    color[region] = np.where(
+                        solid | (color[region] < 0), self.colors.index(block.color), color[region])
             usable = eroded(self.grid, own, 0.5 * self.skin, (2, -1))
             self._exposed["back", self.cut] = body, own, usable, color
         return self._exposed["back", self.cut]
@@ -1002,9 +1007,15 @@ def _rest(hull: _Hull, block: Block, box: tuple, mouths: list) -> list:
     near = [m for m in mouths if all(m[1][a] > box[0][a] and m[0][a] < box[1][a] for a in range(3))]
     if not near or block.type not in ARMOR_OF and block.type not in LIGHTS:
         return [(box, block.type)]
-    result, body = [], hull.back()[0]
+    result = []
+    others = [b for b in hull.blocks
+              if b is not block and b.lower == block.lower and b.upper == block.upper]
     for part in subtract(box, near):
-        solid = float(body[_slices(part)].mean())
+        cells = [c[s] for c, s in zip(hull.centres(), _slices(part))]
+        solid = float(_inside(block, cells).mean())
+        # another wedge that fills the rest of the place, and may become the full box
+        if any(_inside(other, cells).mean() >= max(_FULL, solid) for other in others):
+            continue
         # smaller wedge or full box, whichever is closer to what was there
         if solid > _GONE:
             result.append((part, block.type if solid < _FULL else 1))

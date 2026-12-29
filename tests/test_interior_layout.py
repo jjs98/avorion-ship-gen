@@ -839,6 +839,18 @@ def test_a_full_hull_gets_smaller_mandatory_parts_instead_of_none(monkeypatch):
     assert {b.look // 2 for b in result.ship.blocks if b.type == 14} == {0, 1, 2}
 
 
+def test_all_of_a_curved_glowing_stern_becomes_engines():
+    light = "ff56aeff"
+    ship = ship_of(
+        box((-6, -1, 0), (6, 1, 20)),
+        *(box((side * x - 0.75, -0.6, -1.5 + 0.35 * x), (side * x + 0.75, 0.6, 0), light, 150)
+          for x in (0.75, 2.25, 3.75) for side in (-1, 1)))
+    result = build_interior(ship, InteriorOptions())
+    assert check_ship(result.ship) == []
+    assert sum(b.type in (150, 151) for b in result.ship.blocks) == 0
+    assert min(b.lower[0] for b in result.ship.blocks if b.type == 3) == pytest.approx(-4.5)
+
+
 def test_only_the_glowing_part_of_the_stern_gets_engines():
     ship = ship_of(
         box((-6, -1, 0), (6, 1, 20)), box((-3, 1, 7), (3, 3, 18)),

@@ -31,7 +31,7 @@ from avogen.app.process import AiLock as _AiLock
 from avogen.app.process import Process as _Process
 from avogen.app.process import old_folders
 from avogen.blockshapes import SHAPES_FILE
-from avogen.build import orient, views, visual_hull
+from avogen.build import heights, orient, views, visual_hull
 from avogen.build import colors as coloring
 from avogen.build.hull import BuildError, BuildResult, HullOptions, build_ship
 from avogen.interior.layout import build_interior
@@ -57,6 +57,7 @@ _JOB_ID = re.compile(r"[0-9a-f]{16}")
 _WORKER = (sys.executable, "-m", "avogen.build.worker")
 _BUILDING = "Blöcke und Farben bauen"
 _COMPARING = "Formen vergleichen"
+_LEVEL_FILE = "level.glb"
 _AI_BUSY = (
     "Die KI ist gerade belegt: Die App oder „mise run ship“ erzeugt schon ein Schiff oder "
     "Bilder. Bitte warten."
@@ -150,6 +151,7 @@ class Job:
     choice: "views.Choice | None" = None
     combine_failed: bool = False  # with an error: the next request for that shape tries again
     cameras: dict[tuple, dict] = field(default_factory=dict)
+    leveled: set[int] = field(default_factory=set)  # shapes with corrected heights
     # and the colours of all images on such a pose, which any further turn keeps
     analyses: dict[tuple, object] = field(default_factory=dict)
 
@@ -201,15 +203,21 @@ def check_count(count: int) -> None:
         raise JobError(422, f"Bitte 1 bis {MAX_IMAGES} Bilder hochladen.")
 
 
+def _note_finds(rgba: Image.Image, folder: Path, number: int) -> None:
+    """The guns and cockpits found in this image, for colors.py."""
+    for name, file in (("guns", guns.FILE), ("cockpits", guns.COCKPITS)):
+        rgba.info[name] = guns.load(folder, file).get(number, [])
+
+
 def _images(folder: Path) -> dict[int, tuple]:
     """(cutout as RGBA, mask of the ship) by image number, for those that show a ship."""
-    found, seen = {}, guns.load(folder)
+    found = {}
     for n in range(1, MAX_IMAGES + 1):
         path = folder / numbered("cutout.png", n)
         if path.is_file():
             with Image.open(path) as picture:
                 rgba = picture.convert("RGBA")
-            rgba.info["guns"] = seen.get(n, [])  # for colors.py
+            _note_finds(rgba, folder, n)
             mask = coloring.ship_mask(rgba)
             if mask is not None:
                 found[n] = rgba, mask
@@ -221,11 +229,16 @@ def _pose(laid: bool, turned_over: bool) -> np.ndarray:
     return views.TURNED_OVER @ matrix if turned_over else matrix
 
 
+def _mesh_file(job: "Job", number: int) -> Path:
+    """The shape of an image, with its heights put right if they were wrong."""
+    return job.folder / numbered(_LEVEL_FILE if number in job.leveled else "mesh.glb", number)
+
+
 def _analysis_task(job: Job, key: tuple, pictures: list) -> tuple:
     """The arguments of views.analyse for a (shape, laid flat, turned over)."""
     number, laid, turned_over = key
     return (
-        job.folder / numbered("mesh.glb", number), _pose(laid, turned_over), pictures,
+        _mesh_file(job, number), _pose(laid, turned_over), pictures,
         [job.cameras[key][n] for n, _ in pictures],
         None if turned_over else job.choice.sides.get((number, laid)))
 
@@ -233,7 +246,7 @@ def _analysis_task(job: Job, key: tuple, pictures: list) -> tuple:
 def _search_tasks(job: Job, key: tuple, masks: dict) -> list[tuple]:
     """The camera searches for a (shape, laid flat, turned over) with all images."""
     number, laid, turned_over = key
-    path = job.folder / numbered("mesh.glb", number)
+    path = _mesh_file(job, number)
     matrix = _pose(laid, turned_over)
     if turned_over:
         return [(path, matrix, mask) for mask in masks.values()]
@@ -571,6 +584,7 @@ class JobStore:
                 meshes |= self._combine(job, meshes, masks)
                 job.choice = views.choose(meshes, masks, lambda: job.cancel)
                 job.cameras = {(*key, False): found for key, found in job.choice.cameras.items()}
+                self._level(job, masks)
             except views.Stopped as error:
                 raise BuildError("Abgebrochen.") from error
             finally:
@@ -580,6 +594,38 @@ class JobStore:
             if job.cancel:
                 raise BuildError("Abgebrochen.")
         return job.choice
+
+    def _level(self, job: Job, masks: dict) -> None:
+        """Put the heights of the best shape right by one that was made from an oblique image,
+        if its own image looked straight down."""
+        choice, job.leveled = job.choice, set()
+        best = choice.shape
+        key = best, choice.laid[best], False
+        if best not in masks or not heights.straight(job.cameras[key][best]):
+            return
+        numbers = [n for n in masks if (job.folder / numbered("mesh.glb", n)).is_file()]
+        keys = [(n, self._lies(job, n), False) for n in numbers]
+        self._search(job, keys)
+        poses = {key[0]: job.cameras[key] for key in keys}
+        other = heights.judge(poses, best)
+        if other is None:
+            return
+        meshes = []
+        for n in (best, other):
+            mesh = trimesh.load(job.folder / numbered("mesh.glb", n), force="mesh")
+            meshes.append(mesh.apply_transform(_pose(choice.laid[n], False)))
+        mesh = heights.level(*meshes, heights.between(poses[best], poses[other]))
+        if mesh is None:
+            return
+        mesh.apply_transform(np.linalg.inv(_pose(choice.laid[best], False)))
+        (job.folder / numbered(_LEVEL_FILE, best)).write_bytes(mesh.export(file_type="glb"))
+        job.leveled = {best}
+        # the views again on the new shape, from the old ones
+        old = job.cameras.pop(key)
+        choice.starts[key[:2]] = {n: (camera, *camera.rivals) for n, camera in old.items()}
+        choice.sides.pop(key[:2], None)
+        for flat in (False, True):
+            job.cameras.pop((best, flat, False), None)
 
     def _combine(self, job: Job, meshes: dict[int, Path], masks: dict) -> dict[int, Path]:
         """The file of the shape made from all images; empty if there is none. The job goes on
@@ -617,7 +663,7 @@ class JobStore:
             elif not (job.folder / numbered("mesh.glb", n)).is_file():
                 notes.append(f"Aus Bild {n} ließ sich keine 3D-Form erzeugen.")
 
-        path = job.folder / numbered("mesh.glb", number)
+        path = _mesh_file(job, number)
         mesh = trimesh.load(path, force="mesh")
         solid = len(mesh.faces) > 0 and mesh.area > 0
         automatic = options.lay == "auto" and options.align == "auto"
@@ -658,7 +704,7 @@ class JobStore:
                 if (job.folder / numbered("cutout.png", n)).is_file())
             with Image.open(job.folder / numbered("cutout.png", first)) as cutout:
                 rgba = cutout.convert("RGBA")
-            rgba.info["guns"] = guns.load(job.folder).get(first, [])
+            _note_finds(rgba, job.folder, first)
             return mesh, mirror, notes, rgba, None
 
         pictures = [(n, picture) for n, (picture, _) in found.items()]

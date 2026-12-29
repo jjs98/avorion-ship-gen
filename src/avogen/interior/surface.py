@@ -23,6 +23,9 @@ _LEAST_HOUSING = 0.2
 _ASTERN, _AHEAD, _LARGE = 0.1, 0.35, 0.5
 # where the stern glows on at least this share of its area, only the light is made of engines
 _LIT = 0.04
+# all of that light is made of engines then: many small ones, down to this share of the largest,
+# with edges of at least this many times the skin
+_LIT_HOUSINGS, _LEAST_LIT, _LIT_EDGE = 24, 0.02, 1.5
 # a face longer than this many times its height counts as smaller: a bar is no housing
 _LONG = 3.0
 # least depth of an engine as a share of the shorter edge of its face
@@ -195,13 +198,13 @@ class Surface:
         key = self.taken.tobytes(), sides, limit, self.hull.cut
         if key not in self.hull.housings:
             self.hull.housings[key] = self._find_housings(smallest, limit)
-        stern, patches = self.hull.housings[key]
+        stern, patches, lit = self.hull.housings[key]
         if not patches:
             return 0.0
         faces = [stern.face(patch) for patch in patches]
         # no plates: small faces are left out if the others alone are more than enough
         least = [max(_FLAT * stern.short(patch), smallest) for patch in patches]
-        while len(patches) > 1 and np.dot(faces, least) > _ENOUGH * target:
+        while not lit and len(patches) > 1 and np.dot(faces, least) > _ENOUGH * target:
             patches, faces, least = patches[:-1], faces[:-1], least[:-1]
         # one depth for all; what a shallow housing cannot take, the others reach further for
         runs = [max(self._run(stern, patch, min(depth, _SLIM * stern.short(patch))), low)
@@ -214,10 +217,10 @@ class Surface:
         return sum(self._engine(stern, patch, deep) for patch, deep in zip(patches, wanted))
 
     def _find_housings(self, smallest: float, limit: int | None) -> tuple:
-        """(columns of the stern, engine faces with the largest first)."""
+        """(columns of the stern, engine faces with the largest first, whether they glow)."""
         stern, patches = self._stern_columns(), []
         if stern is None:
-            return stern, patches
+            return stern, patches, False
         stern.least = max(smallest, _LEAST_FACE * self.hull.length)
         if _housing(stern) is None:
             stern.least = smallest
@@ -231,19 +234,23 @@ class Surface:
             if _housing(stern) is None:
                 stern.open[:] = True
                 stern.least, lit = smallest, None
+            else:
+                stern.least = min(stern.least, _LIT_EDGE * self.hull.skin)
+                most = _LIT_HOUSINGS if limit is None else min(limit, _LIT_HOUSINGS)
+        smallest_share = _LEAST_HOUSING if lit is None else _LEAST_LIT
         while len(patches) < most:
             found = _housing(stern)
-            if found is None or patches and found[0] < _LEAST_HOUSING / 2 * patches[0][0]:
+            if found is None or patches and found[0] < smallest_share / 2 * patches[0][0]:
                 break
             # a pair of small nacelles that end behind the rest counts with both faces
             nacelles = self.half and found[3][0] > self.half and patches and found[1] < patches[0][1]
             shown = found[0] * (2 if nacelles else 1)
             forward = (float(self.grid.lines[2][found[1]]) - rear) / self.hull.length
-            share = _LARGE if forward > _ASTERN else _LEAST_HOUSING
+            share = _LARGE if forward > _ASTERN and lit is None else smallest_share
             if not patches or shown >= share * patches[0][0] and forward <= _AHEAD:
                 patches.append(found)
-            stern.close(found)
-        return stern, patches
+            stern.close(found, _MARGIN if lit is None else 0)
+        return stern, patches, lit is not None
 
     def _lit(self, stern: "_Stern", rear: float) -> np.ndarray | None:
         """The columns (of the right half) whose end glows at the stern, None if that is only a
@@ -456,13 +463,13 @@ class _Stern:
             width *= 2
         return min(width, float(self.grid.widths[1][y0:y1].sum()))
 
-    def close(self, patch) -> None:
-        """No further engine on or close to this one."""
+    def close(self, patch, margin: float) -> None:
+        """No further engine on this one, or closer than this share of its shorter edge."""
         _, _, _, lower, upper = patch
         edges = [float(self.grid.widths[a][lower[a]:upper[a]].sum()) for a in (0, 1)]
         if self.half and lower[0] == self.half:
             edges[0] *= 2
-        margin = _MARGIN * min(edges)
+        margin = margin * min(edges)
         region = []
         for a, start in enumerate((self.half, 0)):
             lines = self.grid.lines[a]

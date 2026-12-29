@@ -56,13 +56,15 @@ def _run(folder: Path, report) -> None:
 
 def _find_guns(folder: Path, numbers: list[int], report) -> None:
     """The ship also gets built without them, whatever goes wrong here."""
-    report(step="Geschütze suchen")
+    report(step="Geschütze und Cockpit suchen")
     try:
         pictures = {}
         for n in numbers:
             with Image.open(folder / numbered("cutout.png", n)) as picture:
                 pictures[n] = picture.convert("RGBA")
-        guns.save(folder, guns.find_guns(pictures))
+        found, cockpits = guns.find(pictures)
+        guns.save(folder, found)
+        guns.save(folder, cockpits, guns.COCKPITS)
     except Exception:
         traceback.print_exc()
 

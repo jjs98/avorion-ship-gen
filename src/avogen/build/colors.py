@@ -138,6 +138,7 @@ class ImageColors:
     dense: "tuple[np.ndarray, ...] | None" = None
     # (score, point, normal, size) of the guns in the images, in mesh coordinates
     guns: tuple = ()
+    cockpits: tuple = ()  # the same
 
 
 def color_cells(
@@ -169,14 +170,15 @@ def analyse_image(mesh, image_rgba: Image.Image, max_colors: int = 5) -> ImageCo
 
     points, normals = _sample(mesh)
     dense = _sample(mesh, _DENSE_SAMPLES, 2)
-    view = _view(mesh, points, normals, image, mask, camera, dense, _gun_boxes(image_rgba))
+    view = _view(mesh, points, normals, image, mask, camera, dense, *_boxes(image_rgba))
     if len(view.index) < _MIN_VISIBLE:
         return plain(np.median(image[mask], axis=0), camera, *notes, _NO_CAMERA_NOTE)
     found = _from_samples(
         points[view.index], normals[view.index], view.rgb, view.lit, view.patch, view.soft,
         [(image, _core(mask))], camera, notes, max_colors)
     return replace(
-        found, dense=_dense(dense, [(view, mask, camera, np.ones(3))]), guns=tuple(view.guns))
+        found, dense=_dense(dense, [(view, mask, camera, np.ones(3))]), guns=tuple(view.guns),
+        cockpits=tuple(view.cockpits))
 
 
 def analyse_images(mesh, images, cameras, max_colors: int = 5) -> ImageColors:
@@ -221,8 +223,8 @@ def analyse_images(mesh, images, cameras, max_colors: int = 5) -> ImageColors:
     points, normals = _sample(mesh)
     dense = _sample(mesh, _DENSE_SAMPLES, 2)
     # one after the other: the matrix products crash on Windows when run in threads
-    boxes = {n: _gun_boxes(picture) for n, picture in images}
-    views = [_view(mesh, points, normals, s[1], s[2], s[3], dense, boxes[s[0]]) for s in used]
+    boxes = {n: _boxes(picture) for n, picture in images}
+    views = [_view(mesh, points, normals, s[1], s[2], s[3], dense, *boxes[s[0]]) for s in used]
     if sum(len(v.index) for v in views) < _MIN_VISIBLE:
         return plain(_NO_CAMERA_NOTE)
 
@@ -258,8 +260,10 @@ def analyse_images(mesh, images, cameras, max_colors: int = 5) -> ImageColors:
     found = _from_samples(
         points[index], normals[index], raw, lit, patch, soft, pixels, camera, notes, max_colors)
     # an image with an unsure camera would put them somewhere
-    guns = [gun for s, v in zip(used, views) if s[3].score >= SURE_SCORE for gun in v.guns]
-    return replace(found, dense=_dense(dense, seen), guns=tuple(guns))
+    sure = [v for s, v in zip(used, views) if s[3].score >= SURE_SCORE]
+    return replace(
+        found, dense=_dense(dense, seen), guns=tuple(gun for v in sure for gun in v.guns),
+        cockpits=tuple(cockpit for v in sure for cockpit in v.cockpits))
 
 
 @dataclass
@@ -274,7 +278,8 @@ class _View:
     # of the dense points: which are seen, their pixels without light
     dense_index: np.ndarray
     dense_lit: np.ndarray
-    guns: list = field(default_factory=list)  # as ImageColors.guns
+    guns: list = field(default_factory=list)  # as in ImageColors
+    cockpits: list = field(default_factory=list)
 
 
 def _dense(dense, views) -> tuple:
@@ -303,7 +308,7 @@ def _sample(mesh, count: int = _SAMPLES, seed: int = 0):
     return np.asarray(points), normals
 
 
-def _view(mesh, points, normals, image, mask, camera, dense, boxes=()) -> _View:
+def _view(mesh, points, normals, image, mask, camera, dense, guns=(), cockpits=()) -> _View:
     smooth = ndimage.median_filter(image, (3, 3, 1))  # without noise and single pixels
     count = len(points)
     visible, rgb, near, patch, soft, spots = _visible_colors(
@@ -320,12 +325,13 @@ def _view(mesh, points, normals, image, mask, camera, dense, boxes=()) -> _View:
         _, nearest = cKDTree(np.c_[points[index], normals[index] * width]).query(
             np.c_[dense[0][there], dense[1][there] * width])
         other = np.clip((other + 8) * ((lit + 8) / (raw + 8))[nearest] - 8, 0, 255)
-    guns = _guns(boxes, dense[0][there], dense[1][there], spots[count + there], camera)
-    return _View(index, raw, lit, patch[index], soft[index], there, other, guns)
+    places = [_places(boxes, dense[0][there], dense[1][there], spots[count + there], camera)
+              for boxes in (guns, cockpits)]
+    return _View(index, raw, lit, patch[index], soft[index], there, other, *places)
 
 
-def _guns(boxes, points, normals, spots, camera) -> list:
-    """Where on the mesh the guns are that the image shows in these boxes."""
+def _places(boxes, points, normals, spots, camera) -> list:
+    """Where on the mesh the parts are that the image shows in these boxes."""
     if not len(boxes) or len(points) < 2:
         return []
     right = points @ view_axes(camera.yaw, camera.pitch, camera.roll)[0]
@@ -467,18 +473,21 @@ def ship_mask(image_rgba: Image.Image) -> np.ndarray | None:
     return _cut_to_ship(image_rgba)[1]
 
 
-def _gun_boxes(image_rgba: Image.Image) -> list:
-    """The guns noted in the image (jobs.py), in pixels of the image cut to the ship."""
-    guns = image_rgba.info.get("guns")
-    if not guns:
-        return []
+def _boxes(image_rgba: Image.Image) -> tuple[list, list]:
+    """The guns and the cockpits noted in the image (jobs.py), in pixels of the image cut to
+    the ship."""
+    noted = [image_rgba.info.get(name) or [] for name in ("guns", "cockpits")]
+    if not any(noted):
+        return [], []
     _, mask, _, area = _crop(image_rgba)
     if mask is None:
-        return []
+        return [], []
     shrink = mask.shape[1] / (area[2] - area[0])
     left, top = area[:2]
-    return [(score, (x0 - left) * shrink, (y0 - top) * shrink,
-             (x1 - left) * shrink, (y1 - top) * shrink) for score, x0, y0, x1, y1 in guns]
+    return tuple(
+        [(score, (x0 - left) * shrink, (y0 - top) * shrink,
+          (x1 - left) * shrink, (y1 - top) * shrink) for score, x0, y0, x1, y1 in boxes]
+        for boxes in noted)
 
 
 def _cut_to_ship(image_rgba: Image.Image):

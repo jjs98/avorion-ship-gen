@@ -67,7 +67,7 @@ def models(monkeypatch, tmp_path):
         return "pipe"
 
     monkeypatch.setattr(worker, "_check_environment", lambda: None)
-    monkeypatch.setattr(worker.guns, "find_guns", lambda pictures: {n: [] for n in pictures})
+    monkeypatch.setattr(worker.guns, "find", lambda pictures: ({n: [] for n in pictures}, {}))
     monkeypatch.setattr(worker, "background_remover", lambda: remove)
     monkeypatch.setitem(sys.modules, "torch", SimpleNamespace())
     monkeypatch.setattr(triposg, "_add_triposg", lambda: None)
@@ -92,7 +92,7 @@ def test_all_images_with_one_model_and_numbered_progress(models):
     assert meshes(models.folder) == [1, 2, 3] and models.calls["load"] == 1
     assert models.events[-7:] == [
         "Bild 1 von 3 freistellen", "Bild 2 von 3 freistellen", "Bild 3 von 3 freistellen",
-        "Geschütze suchen",
+        "Geschütze und Cockpit suchen",
         "3D-Form 1 von 3 erzeugen", "3D-Form 2 von 3 erzeugen", "3D-Form 3 von 3 erzeugen"
     ]
 

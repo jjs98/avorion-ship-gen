@@ -1,4 +1,4 @@
-"""Find the guns in the pictures of a ship with OWLv2, which looks for what words describe."""
+"""Find the guns and cockpits in the pictures of a ship with OWLv2, which looks for what words describe."""
 
 import json
 from pathlib import Path
@@ -8,13 +8,21 @@ from PIL import Image
 
 from avogen.shape.setup import MODELS_DIR
 
-FILE = "guns.json"  # in the folder of a job: boxes by image number
+FILE, COCKPITS = "guns.json", "cockpits.json"  # in the folder of a job: boxes by image number
 _GUNS = (
     "a gun turret", "a turret with gun barrels", "a quad laser cannon", "a naval gun turret",
     "a machine gun")
 # what looks similar: a box counts only if no other word fits better
 _OTHERS = (
     "a radar dish", "a satellite dish", "an antenna", "a cockpit window", "a rocket engine nozzle",
+    "an exhaust pipe", "a wing", "a hatch", "a spaceship", "a round vent", "a hull panel",
+    "a jet engine")
+# the same for cockpits
+_COCKPITS = (
+    "a cockpit", "a cockpit window", "a glass cockpit canopy", "a spaceship cockpit with windows",
+    "a ship's bridge with windows")
+_NO_COCKPITS = (
+    "a gun turret", "a radar dish", "a satellite dish", "an antenna", "a rocket engine nozzle",
     "an exhaust pipe", "a wing", "a hatch", "a spaceship", "a round vent", "a hull panel",
     "a jet engine")
 _LEAST = 0.15
@@ -24,8 +32,9 @@ _SAME = 0.3  # boxes that overlap by this share mean the same gun
 _BATCH = 4
 
 
-def find_guns(cutouts: dict[int, Image.Image]) -> dict[int, list]:
-    """[score, left, top, right, bottom] in pixels of every gun by image number."""
+def find(cutouts: dict[int, Image.Image]) -> tuple[dict[int, list], dict[int, list]]:
+    """[score, left, top, right, bottom] in pixels by image number, of every gun and of every
+    cockpit."""
     import torch
     from transformers import Owlv2ForObjectDetection, Owlv2Processor
 
@@ -34,19 +43,23 @@ def find_guns(cutouts: dict[int, Image.Image]) -> dict[int, list]:
     model = Owlv2ForObjectDetection.from_pretrained(
         folder, local_files_only=True, torch_dtype=torch.float16).to("cuda").eval()
 
-    def look(parts):
+    def look(parts, words):
         inputs = processor(
-            text=[[*_GUNS, *_OTHERS]] * len(parts), images=parts, return_tensors="pt").to("cuda")
+            text=[words] * len(parts), images=parts, return_tensors="pt").to("cuda")
         inputs["pixel_values"] = inputs["pixel_values"].half()
         with torch.no_grad():
             found = model(**inputs)
         return (found.logits.float().sigmoid().cpu().numpy(),
                 found.pred_boxes.float().cpu().numpy())
 
-    return {n: _in_picture(picture, look) for n, picture in cutouts.items()}
+    return tuple(
+        {n: _in_picture(picture, lambda parts: look(parts, [*wanted, *others]), len(wanted))
+         for n, picture in cutouts.items()}
+        for wanted, others in ((_GUNS, _OTHERS), (_COCKPITS, _NO_COCKPITS)))
 
 
-def _in_picture(rgba: Image.Image, look) -> list:
+def _in_picture(rgba: Image.Image, look, wanted: int) -> list:
+    """look: the scores of all words and the boxes; the first `wanted` words count."""
     ys, xs = np.nonzero(np.asarray(rgba.convert("RGBA"))[..., 3] > 127)
     if not len(xs):
         return []
@@ -59,7 +72,7 @@ def _in_picture(rgba: Image.Image, look) -> list:
         for tile, scores, boxes in zip(batch, *look([rgb.crop(tile) for tile in batch])):
             # the model sees the tile filled up to a square
             side = max(tile[2] - tile[0], tile[3] - tile[1])
-            gun, other = scores[:, :len(_GUNS)].max(1), scores[:, len(_GUNS):].max(1)
+            gun, other = scores[:, :wanted].max(1), scores[:, wanted:].max(1)
             for k in np.flatnonzero((gun > _LEAST) & (gun > other)):
                 x, y, width, height = boxes[k] * side
                 if (max(width, height) < _LARGEST * longer
@@ -91,14 +104,14 @@ def _overlap(one, other) -> float:
     return shared / max(area - shared, 1e-9)
 
 
-def save(folder: Path, guns: dict[int, list]) -> None:
-    (folder / FILE).write_text(json.dumps(guns), encoding="utf-8")
+def save(folder: Path, guns: dict[int, list], file: str = FILE) -> None:
+    (folder / file).write_text(json.dumps(guns), encoding="utf-8")
 
 
-def load(folder: Path) -> dict[int, list]:
+def load(folder: Path, file: str = FILE) -> dict[int, list]:
     """What save wrote; empty for a job without."""
     try:
-        found = json.loads((folder / FILE).read_text(encoding="utf-8"))
+        found = json.loads((folder / file).read_text(encoding="utf-8"))
         return {int(n): [[float(v) for v in box] for box in boxes] for n, boxes in found.items()}
     except (OSError, ValueError, AttributeError, TypeError):
         return {}

@@ -130,9 +130,9 @@ def test_boxes_are_kept_only_where_a_gun_word_fits_best():
             scores[0, 2, 0], scores[0, 2, -1], boxes[0, 2] = 0.4, 0.5, (0.8, 0.1, 0.1, 0.1)
         return scores, boxes
 
-    (score, *box), = guns._in_picture(rgba, look)
+    (score, *box), = guns._in_picture(rgba, look, len(guns._GUNS))
     assert score == 0.4 and box == pytest.approx([180, 70, 220, 110])
-    assert guns._in_picture(Image.new("RGBA", (9, 9)), look) == []
+    assert guns._in_picture(Image.new("RGBA", (9, 9)), look, 1) == []
 
 
 def test_guns_are_kept_in_the_folder_of_the_job(tmp_path):
@@ -144,7 +144,7 @@ def test_guns_are_kept_in_the_folder_of_the_job(tmp_path):
 
 
 def test_a_failed_search_does_not_stop_the_job(tmp_path, monkeypatch):
-    monkeypatch.setattr(guns, "find_guns", lambda pictures: 1 / 0)
+    monkeypatch.setattr(guns, "find", lambda pictures: 1 / 0)
     Image.new("RGBA", (9, 9)).save(tmp_path / "cutout.png")
     worker._find_guns(tmp_path, [1], lambda **event: None)
     assert guns.load(tmp_path) == {}
