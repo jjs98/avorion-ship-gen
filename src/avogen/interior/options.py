@@ -39,6 +39,11 @@ class ShipClass:
     # relative shares of the interior at "normal"; optional parts are off unless preset
     shares: dict
     preset: tuple[str, ...] = ()
+    # a ship that needs longer for a full turn (seconds) gets more gyros, then this armour; it
+    # keeps at least this share of its thrust and brakes
+    turn: float = 12.0
+    lively: float = 0.6
+    thinner: str | None = None
 
     def defaults(self, material: int) -> tuple[str, ...]:
         """The optional components that are on: preset ones that the material offers."""
@@ -64,7 +69,7 @@ def _shares(**own) -> dict:
 CLASSES = {
     "fighter": ShipClass("Fighter", "low", 0.8, _shares(
         Engine=50, Thruster=28, Gyro=31, InertiaDampener=17, Generator=17, Quarters=6,
-        EnergyContainer=7)),
+        EnergyContainer=7), turn=7.0, lively=1.0, thinner="none"),
     "freighter": ShipClass("Frachter", "low", 0.5, _shares(
         Engine=20, Thruster=9, Gyro=12, InertiaDampener=8, Generator=10, Quarters=5,
         EnergyContainer=3, CargoBay=70),
@@ -72,11 +77,12 @@ CLASSES = {
     "warship": ShipClass("Kampfschiff", "medium", 0.8, _shares(
         Engine=42, Thruster=16, Gyro=40, InertiaDampener=21, Generator=19, Quarters=8,
         EnergyContainer=10),
-        ("ShieldGenerator", "IntegrityGenerator", "ComputerCore", "HyperspaceCore", "Torpedoes")),
+        ("ShieldGenerator", "IntegrityGenerator", "ComputerCore", "HyperspaceCore", "Torpedoes"),
+        thinner="low"),
     "miner": ShipClass("Miner", "medium", 0.6, _shares(
         Engine=28, Thruster=20, Gyro=26, InertiaDampener=13, Generator=12, Quarters=7,
         EnergyContainer=5, CargoBay=34),
-        ("CargoBay", "ShieldGenerator", "HyperspaceCore")),
+        ("CargoBay", "ShieldGenerator", "HyperspaceCore"), thinner="low"),
 }
 
 

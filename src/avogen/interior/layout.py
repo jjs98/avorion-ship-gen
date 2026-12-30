@@ -126,13 +126,11 @@ _CORNERS = tuple((np.array(pick, bool), (-1) ** (3 - sum(pick)))
 _FIELD_SHARE = 0.03
 _GYRO_AXES = ((1, 3), (3, 5), (5, 1))
 # A ship twice as long turns four times slower with the same share of gyros. So a slow one gets
-# more of them, up to this multiple, until it turns fully in 12 seconds, and thinner armour if
-# that is not enough. It still has to speed up and brake: with this many m/s² and this share of
-# what it had.
-_NIMBLE, _MOST_GYROS = 2 * np.pi / 12, 6.0
-_LIVELY, _LIVELY_SHARE = 20.0, 0.6
+# more of them, up to this multiple, until it turns as fast as its class should, and thinner armour if
+# that is not enough. It still has to speed up and brake: with this many m/s² and the
+# share of what it had that its class asks for.
+_MOST_GYROS, _LIVELY = 6.0, 20.0
 _GYRO_ROUNDS = 5
-_THINNER = {"high": "medium", "medium": "low"}
 
 
 @dataclass
@@ -1231,6 +1229,7 @@ def _coarser(number: int, blocks: int) -> int:
 
 
 _THIN_ARMOR = "Die Panzerung ist dünner als in der Klasse üblich, damit sich das Schiff schneller dreht."
+_NO_ARMOR = "Ohne Panzerung, damit sich das Schiff schneller dreht. Wer sie will, wählt sie selbst aus."
 
 
 def build_interior(ship: Ship, options: InteriorOptions,
@@ -1246,23 +1245,25 @@ def build_interior(ship: Ship, options: InteriorOptions,
     if (not options.enabled or not best.placed.get("Gyro")
             or options.amounts.get("Gyro") == "less" or options.amounts.get("Engine") == "more"):
         return best
+    spec = CLASSES[options.ship_class]
+    nimble = 2 * np.pi / spec.turn
     first = _liveliness(best.values)
-    lively = max(_LIVELY_SHARE * first, min(_LIVELY, first))
-    known, gyros = {*best.notes, _THIN_ARMOR}, 1.0
-    thinner = _THINNER.get(CLASSES[options.ship_class].armor) if options.armor is None else None
+    lively = max(spec.lively * first, min(_LIVELY, first))
+    known, gyros = {*best.notes, _THIN_ARMOR, _NO_ARMOR}, 1.0
+    thinner = spec.thinner if options.armor is None else None
     own, wanted = options.armor, 0.0
     for _ in range(_GYRO_ROUNDS):
         rate = _turning(best.values)
-        if rate >= _NIMBLE:
+        if rate >= nimble:
             break
-        wanted = wanted or min(1.1 * gyros * _NIMBLE / rate, _MOST_GYROS)
+        wanted = wanted or min(1.1 * gyros * nimble / rate, _MOST_GYROS)
         if wanted <= 1.05 * gyros:
             if not thinner:
                 break
             options, thinner = replace(options, armor=thinner), None
         found = _build(ship, options, analysis, wanted)
         if options.armor != own:
-            found.notes.append(_THIN_ARMOR)
+            found.notes.append(_NO_ARMOR if options.armor == "none" else _THIN_ARMOR)
         if (_liveliness(found.values) >= lively and _turning(found.values) > rate
                 and not set(found.notes) - known):
             best, gyros, wanted = found, wanted, 0.0

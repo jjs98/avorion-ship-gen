@@ -148,12 +148,12 @@ def test_a_slow_ship_gets_more_gyros(ship_class):
     ship, options = larger(3), InteriorOptions(ship_class=ship_class)
     plain = layout._build(ship, options, Analysis())
     nimble = build_interior(ship, options)
-    assert turning(plain) < layout._NIMBLE
-    assert turning(nimble) > min(1.3 * turning(plain), layout._NIMBLE)
+    assert turning(plain) < 2 * np.pi / 12
+    assert turning(nimble) > min(1.3 * turning(plain), 2 * np.pi / 12)
     for name in ("acceleration", "brake"):
         assert getattr(nimble.values, name) >= 0.6 * min(plain.values.acceleration, plain.values.brake)
     assert check_ship(nimble.ship) == []
-    assert (layout._THIN_ARMOR in nimble.notes) == (
+    assert bool({layout._THIN_ARMOR, layout._NO_ARMOR} & {*nimble.notes}) == (
         armour_volume(nimble.ship) < 0.9 * armour_volume(plain.ship))
 
 
@@ -1026,3 +1026,22 @@ def test_a_body_that_ends_before_glowing_nacelles_keeps_its_engine(end):
     middle = [b for b in seen if abs(b.lower[0] + b.upper[0]) < 6]
     # if the body ends at the stern as well, only what glows there is an engine
     assert {b.lower[1] > 0 for b in middle} == ({True, False} if end == 12 else set())
+
+
+def test_a_fighter_with_far_wings_gives_up_its_armour_to_turn():
+    wings = [box((s * 13 - 0.5, -17, -9), (s * 13 + 0.5, 17, 9)) for s in (1, -1)]
+    arms = [box((4, -2, -2), (12.5, 2, 2)), box((-12.5, -2, -2), (-4, 2, 2))]
+    ship = ship_of(box((-4, -4, -4), (4, 4, 4)), *arms, *wings)
+    armoured = build_interior(ship, InteriorOptions(ship_class="fighter", armor="low"))
+    nimble = build_interior(ship, InteriorOptions(ship_class="fighter"))
+    assert layout._NO_ARMOR in nimble.notes and layout._NO_ARMOR not in armoured.notes
+    assert not any(b.type in layout._ARMOR_TYPES for b in nimble.ship.blocks)
+    assert any(b.type in layout._ARMOR_TYPES for b in armoured.ship.blocks)
+    for name in ("yaw", "pitch", "acceleration", "brake"):
+        assert getattr(nimble.values, name) > getattr(armoured.values, name)
+
+
+def test_a_compact_fighter_keeps_its_armour():
+    ship = ship_of(box((-3, -2, -10), (3, 2, 10)))
+    result = build_interior(ship, InteriorOptions(ship_class="fighter"))
+    assert any(b.type in layout._ARMOR_TYPES for b in result.ship.blocks)
