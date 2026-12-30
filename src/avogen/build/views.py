@@ -107,8 +107,8 @@ def analyse(
 ) -> coloring.ImageColors:
     """The colours of all images on a mesh file in this pose. Images that were laid on one side
     but contradict each other are spread over the sides first; fits is what choose found out
-    about that. told: the numbers of the images of which the user said what they
-    show, None if of none: then all stay where they are. Raises Stopped if stop says
+    about that. told: the sides that images show, by number, if the user said so,
+    None if of none: then all stay where they are. Raises Stopped if stop says
     so during a search for the sides."""
     mesh = _placed(str(path), matrix)
     if told is not None:
@@ -117,7 +117,8 @@ def analyse(
             replace(camera, score=max(camera.score, coloring.SURE_SCORE))
             if number in told and camera.score >= coloring.MIN_SCORE else camera
             for (number, _), camera in zip(pictures, found)]
-        return coloring.analyse_images(mesh, pictures, found, other_sides=True)
+        return coloring.analyse_images(mesh, pictures, found, other_sides=True,
+            front=next((n for n, side in told.items() if side == "front"), None))
     count = sum(map(len, sides.frames(mesh.extents, found).values()))
     if fits is None and count:
         masks = [coloring.ship_mask(picture) for _, picture in pictures]
@@ -146,7 +147,8 @@ def moved(analysis: coloring.ImageColors, matrix: np.ndarray) -> coloring.ImageC
     return replace(
         analysis, points=analysis.points @ rotation, normals=analysis.normals @ rotation,
         camera=turned(analysis.camera, matrix), dense=dense,
-        guns=turned_places(analysis.guns), cockpits=turned_places(analysis.cockpits))
+        guns=turned_places(analysis.guns), cockpits=turned_places(analysis.cockpits),
+        dome=analysis.dome and (*turned_places([analysis.dome[:4]])[0], analysis.dome[4]))
 
 
 class Stopped(RuntimeError):

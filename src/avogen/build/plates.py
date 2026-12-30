@@ -21,7 +21,8 @@ from scipy.sparse import csgraph
 
 from avogen.blockshapes import block_vertices
 from avogen.build import colors as coloring
-from avogen.build import cockpit, decals, guns, merge, occupancy, outline, ramps, solver, tubes
+from avogen.build import (
+    cockpit, decals, guns, merge, occupancy, outline, panels, ramps, solver, tubes)
 from avogen.build import hull
 from avogen.shipfile import Block, Ship
 
@@ -273,6 +274,7 @@ class _Model:
         self.part_fields: dict = {}
         self.palette: list = []  # paints and tones
         self.accents = ()
+        self.told = False
         self.fine = False
         # smallest colour patch in the plates, and what their colours may cost
         self.patch, self.too_many = _PATCH, _TOO_MANY_OFF
@@ -290,6 +292,7 @@ class _Model:
         points, and of their mirror images for the places that the image does not show."""
         if not len(image.points):
             return
+        self.told = image.told
         # a little inwards, so that the point lies behind the surface
         extent = np.ptp(image.points, axis=0).max()
         points = image.points - image.normals * extent * 2 / self.size
@@ -754,8 +757,8 @@ class _Model:
         others: it becomes the typical colour of that, without the accents, which are fields.
         Typical is the median of small regions, each with its mean colour: a texture of black
         and grey reads as dark grey, though the median of its pixels is nearly black."""
-        if not self.samples:
-            return
+        if not self.samples or self.told:
+            return  # images of all sides: the paint of the hull is known
         points, _, colours, weights = self.field_samples
         plain = coloring.accent_of(colours, [self.palette[k] for k in self.accents]) < 0
         counts, sizes = self.lattice(plates.pitch)
@@ -1127,6 +1130,11 @@ class _Model:
             fronts.append((low * self.unit, high * self.unit))
         return places, fronts
 
+    def placed(self, points: np.ndarray) -> np.ndarray:
+        """Points of the mesh in ship coordinates."""
+        return ((points - self.raster.origin) / self.raster.step
+                - np.array(self.raster.inside.shape) / 2) * self.unit
+
     def ship(self, pieces: list, pitch: int, image, options, fields: int = 0) -> Ship:
         """fields: how many of the last pieces are colour fields."""
         sizes = self.lattice(pitch)[1]
@@ -1163,7 +1171,28 @@ class _Model:
         def linked(blocks):
             return hull.link(blocks, [(b.lower, b.upper, block_vertices(b)) for b in blocks])
 
-        if image and image.cockpits:
+        if image and image.told and image.dense:
+            points, *rest = image.dense
+            if self.symmetric:
+                sided = panels.build(
+                    blocks, fields, (self.placed(points), *rest), _FIELD * options.length)
+                firm = len(sided[0]) - sided[1]
+                sided = cockpit.connected(sided[0][:firm], sided[0][firm:])
+                with contextlib.suppress(hull.BuildError):
+                    linked(sided[0])
+                    blocks, fields = sided
+        if image and image.dome:
+            _, point, _, wide, colour = image.dome
+            point = self.placed(np.array(point, float))
+            if self.symmetric:
+                point[0] = 0.0
+            glazed = cockpit.dome(
+                blocks, fields, point, wide / 2 / self.raster.step * self.unit,
+                "ff%02x%02x%02x" % colour)
+            with contextlib.suppress(hull.BuildError):
+                linked(glazed[0])
+                blocks, fields = glazed
+        elif image and image.cockpits:
             glazed, loose = cockpit.build(blocks, fields, *self.cockpits(image.cockpits))
             with contextlib.suppress(hull.BuildError):
                 linked(glazed)

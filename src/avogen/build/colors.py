@@ -9,7 +9,7 @@ from typing import TYPE_CHECKING
 import numpy as np
 import trimesh
 from PIL import Image
-from scipy import ndimage, sparse
+from scipy import ndimage, signal, sparse
 from scipy.sparse import csgraph
 from scipy.spatial import cKDTree
 
@@ -99,6 +99,10 @@ _WINDOW_ABOVE, _WINDOW_AROUND, _WINDOW_SIZE, _WINDOW_NEAR = 70, 140, 1 / 45, 1 /
 # (brightest red, green as a share of it) of a spot that is a light for sure, and of any other
 # on a ship with this many sure ones; paint and shining edges are duller or more orange
 _WINDOW_SURE, _WINDOW_MAYBE, _WINDOWS = (225, 0.68), (190, 0.6), 5
+# a round cockpit window: at most and at least so bright as shares of the hull are its dark and
+# the hull around it; radii as shares of the height of the ship; how much of the disc is dark
+# and of the ring around it bright
+_WINDOW_DARK, _WINDOW_HULL, _WINDOW_RADII, _WINDOW_FULL = 0.8, 0.85, (0.04, 0.35), (0.75, 0.55)
 WINDOW_COLOR = (255, 214, 150)
 
 _NO_CAMERA_NOTE = (
@@ -157,6 +161,9 @@ class ImageColors:
     guns: tuple = ()
     cockpits: tuple = ()  # the same
     windows: tuple = ()  # (point, normal) of the lit windows, which have WINDOW_COLOR
+    told: bool = False  # the user said which sides the images show
+    # (1, point, normal, size, colour) of a round cockpit window in the image of the front
+    dome: tuple | None = None
 
 
 def color_cells(
@@ -201,6 +208,7 @@ def analyse_image(mesh, image_rgba: Image.Image, max_colors: int = 5) -> ImageCo
 
 def analyse_images(
     mesh, images, cameras, max_colors: int = 5, other_sides: bool = False,
+    front: int | None = None,
 ) -> ImageColors:
     """The colours of a ship from several images: (number, cut out image) pairs and the camera
     of each on this mesh.
@@ -208,6 +216,7 @@ def analyse_images(
     Images that do not fit the mesh are left out. The others are brought to the exposure of
     the best one, and every surface point takes the colour of the image that sees it best.
     other_sides: they are known to show different sides, whose main paint may be another one.
+    front: the number of the one that is known to show the front.
     """
     cuts = [(n, *_cut_to_ship(picture), camera) for (n, picture), camera in zip(images, cameras)]
     shown = [(n, image, mask, camera) for n, image, mask, problem, camera in cuts if not problem]
@@ -292,8 +301,16 @@ def analyse_images(
         any(v.windows for v in views))
     # an image with an unsure camera would put them somewhere
     sure = [v for s, v in zip(used, views) if s[3].score >= SURE_SCORE]
+    dome = None
+    for number, image, mask, camera in used:
+        window = _round_window(image, mask) if number == front else None
+        if window:
+            (x, y, radius), colour = window
+            box = 1.0, x - radius, y - radius, x + radius, y + radius
+            placed = _view(mesh, points, normals, image, mask, camera, dense, (), [box]).cockpits
+            dome = (*placed[0], colour) if placed else None
     return replace(
-        found, dense=_dense(dense, seen), guns=tuple(gun for v in sure for gun in v.guns),
+        found, told=other_sides, dome=dome, dense=_dense(dense, seen), guns=tuple(gun for v in sure for gun in v.guns),
         cockpits=tuple(cockpit for v in sure for cockpit in v.cockpits),
         windows=tuple(window for v in sure for window in v.windows))
 
@@ -398,6 +415,41 @@ def window_spots(image: np.ndarray, mask: np.ndarray) -> np.ndarray:
         return found[cKDTree(found).query(found, 3)[0][:, 2] < _WINDOW_NEAR * longer]
 
     return groups(_WINDOW_MAYBE) if len(groups(_WINDOW_SURE)) >= _WINDOWS else none
+
+
+def _round_window(image: np.ndarray, mask: np.ndarray) -> tuple | None:
+    """((x, y, radius), colour) of a large dark round window in the picture of the front, in
+    pixels: the disc that is dark, also with struts, in a ring of bright hull."""
+    values = image @ (0.3, 0.59, 0.11)
+    hull = np.median(values[mask & (values > 0.5 * np.median(values[mask]))])
+    # shares of dark and of bright cells; what lies outside of the ship is neither
+    dark, bright = mask & (values < _WINDOW_DARK * hull), mask & (values > _WINDOW_HULL * hull)
+    rows, columns = np.nonzero(mask)
+    height = np.ptp(rows) + 1
+    best = None
+    for radius in range(max(4, round(_WINDOW_RADII[0] * height)),
+                        round(_WINDOW_RADII[1] * height) + 1):
+        reach = int(np.ceil(1.35 * radius))
+        y, x = np.ogrid[-reach:reach + 1, -reach:reach + 1]
+        away = np.hypot(x, y) / radius
+        inner, ring = (away <= 0.95).astype(float), ((away > 1.12) & (away <= 1.3)).astype(float)
+
+        def share(cells, kernel):
+            return signal.fftconvolve(cells.astype(float), kernel, "same") / kernel.sum()
+
+        inside, around = share(dark, inner), share(bright, ring)
+        score = np.where((inside >= _WINDOW_FULL[0]) & (around >= _WINDOW_FULL[1]),
+                         inside + around, 0)
+        at = np.unravel_index(score.argmax(), score.shape)
+        # the largest of about equally good ones
+        if score[at] > 0 and (best is None or score[at] >= best[0] - 0.02):
+            best = score[at], (float(at[1]), float(at[0]), float(radius))
+    if best is None:
+        return None
+    x, y, radius = best[1]
+    v, u = np.nonzero(dark)
+    pane = np.hypot(u - x, v - y) <= 0.9 * radius
+    return best[1], tuple(int(c) for c in np.median(image[v[pane], u[pane]], 0))
 
 
 def _places(boxes, points, normals, spots, camera) -> list:

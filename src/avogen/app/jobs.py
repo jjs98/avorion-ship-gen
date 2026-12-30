@@ -828,7 +828,7 @@ class JobStore:
             try:
                 job.analyses[key] = views.analyse(
                     *_analysis_task(job, key, pictures), stop=lambda: job.cancel,
-                    told=set(job.known) if told else None)
+                    told=dict(job.known) if told else None)
             except views.Stopped as error:
                 raise BuildError("Abgebrochen.") from error
         return mesh, mirror, notes, pictures[0][1], orient.moved(job.analyses[key], turn)
