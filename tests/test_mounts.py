@@ -1,0 +1,114 @@
+"""Turret bases get the sizes of turrets, and point defence and lasers get places."""
+
+import pytest
+
+from avogen.build import mounts, turrets
+from avogen.build.guns import TURRET_BASE
+from avogen.build.hull import check_ship
+from avogen.interior.layout import InteriorOptions
+from avogen.interior.targets import Targets, build_with_targets
+from avogen.shipfile import Block, Ship
+
+
+def block(lower, upper, kind=1, color="ff808080", parent=0, number=0, look=1, up=3):
+    return Block(number, parent, tuple(map(float, lower)), tuple(map(float, upper)), kind, 0,
+                 look, up, color)
+
+
+def slab(*more, half=(6, 2, 15)):
+    x, y, z = half
+    blocks = [block((-x, -y, -z), (x, y, z), parent=-1), *more]
+    for number, b in enumerate(blocks):
+        b.id = number
+    return Ship(blocks)
+
+
+def base(at, edge, up=1):
+    """A turret base that stands on the slab."""
+    x, z = at
+    low, high = sorted((2 * up, 2.3 * up))
+    return block((x - edge / 2, low, z - edge / 2), (x + edge / 2, high, z + edge / 2), TURRET_BASE)
+
+
+def bases(ship, role=None):
+    return [b for b in ship.blocks
+            if b.type == TURRET_BASE and (role is None or b.mount == role)]
+
+
+def edges(ship, role=None):
+    return sorted(round(b.size[0], 6) for b in bases(ship, role))
+
+
+@pytest.mark.parametrize("edge, size", [
+    (0.6, 0.5), (0.9, 1), (1.5, 2), (1.75, 2), (2.4, 2), (2.5, 3), (3.4, 3), (6, 4)])
+def test_a_base_gets_the_size_of_a_turret(edge, size):
+    ship = mounts.fit(slab(base((0, 0), edge)), extra=False)
+    found, = bases(ship)
+    assert found.size[0] == pytest.approx(size) and found.size[2] == pytest.approx(size)
+    assert found.lower[0] == pytest.approx(-size / 2)
+    assert check_ship(ship) == []
+
+
+def test_bases_above_and_below_are_equal():
+    ship = mounts.fit(slab(base((0, 1), 0.8), base((0, 0), 1.75, up=-1)), extra=False)
+    assert edges(ship) == [2, 2]
+    # far apart they are different turrets
+    ship = mounts.fit(slab(base((0, 10), 0.8), base((0, -5), 1.75, up=-1)), extra=False)
+    assert edges(ship) == [1, 2]
+
+
+def test_a_pair_stays_a_mirror_image():
+    ship = mounts.fit(slab(base((4, 3), 1.2), base((-4, 3), 1.2)), extra=False)
+    left, right = sorted(bases(ship), key=lambda b: b.lower[0])
+    assert left.lower[0] == pytest.approx(-right.upper[0]) and left.lower[2] == right.lower[2]
+    assert edges(ship) == [1, 1]
+
+
+def test_a_base_on_a_narrow_ridge_gets_hull_below_it():
+    ridge = block((-0.4, 2, -8), (0.4, 3.5, 8))
+    top = block((-0.4, 3.5, -0.4), (0.4, 3.6, 0.4), TURRET_BASE)
+    ship = mounts.fit(slab(ridge, top, base((0, 0), 2, up=-1)), extra=False)
+    assert edges(ship) == [2, 2] and check_ship(ship) == []
+
+
+def test_places_for_point_defence_and_lasers():
+    ship = mounts.fit(slab())
+    assert edges(ship, mounts.DEFENCE) == [0.5] * 4 and edges(ship, mounts.LASER) == [1, 1]
+    up = [b for b in bases(ship, mounts.DEFENCE) if b.upper[1] == pytest.approx(2)]
+    down = [b for b in bases(ship, mounts.DEFENCE) if b.lower[1] == pytest.approx(-2)]
+    assert len(up) == len(down) == 2
+    assert check_ship(ship) == []
+    assert edges(mounts.fit(slab(half=(9, 3, 30))), mounts.LASER) == [2, 2]
+
+
+def test_without_a_place_the_ship_stays_as_it_is():
+    plain = slab()
+    assert mounts.fit(plain, extra=False) is plain
+    thin = slab(half=(0.1, 0.1, 15))
+    assert mounts.fit(thin) is thin
+
+
+def test_windows_are_not_built_over():
+    glass = [block((-6, 2, -15), (6, 2.2, 15), 170)]
+    ship = mounts.fit(slab(*glass))
+    assert sum(b.type == 170 for b in ship.blocks) == 1
+    assert all(b.lower[1] == pytest.approx(-2) for b in bases(ship))
+
+
+@pytest.mark.parametrize("kind, laser", [("quad", "laser"), ("mining", "mining")])
+def test_the_designs_go_by_what_the_base_is_for(kind, laser):
+    ship = turrets.equip(mounts.fit(slab(base((0, 0), 2))), kind)
+    role = {b.id: b.mount for b in ship.blocks}
+    paint = turrets.paint_of(ship)
+    wanted = {"": kind, "laser": laser, "defence": "defence"}
+    assert len(ship.turrets) == 7
+    for turret in ship.turrets:
+        assert turret.barrel == turrets.design(wanted[role[turret.block]], turret.size, paint).barrel
+
+
+def test_bases_do_not_grow_with_the_targets():
+    result = build_with_targets(
+        slab(base((0, 0), 2), half=(4, 2, 9)), InteriorOptions(), Targets(min_slots=5), fitted=mounts.fit)
+    assert result.scale > 1.05 and all(c.met for c in result.checks)
+    assert set(edges(result.result.ship)) <= set(mounts.SIZES)
+    assert edges(result.result.ship, mounts.DEFENCE) == [0.5] * 4

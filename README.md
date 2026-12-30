@@ -9,7 +9,8 @@ Ziel: aus einem Bild oder einer Beschreibung ein flugfähiges Avorion-Schiff erz
 - **Geht:** aus einem oder mehreren Bildern ein farbiges Blockschiff erzeugen und nach Avorion exportieren.
 - **Geht:** Panzerung und Innenleben (Antrieb, Strom, Crew, Schild, Fracht und mehr) nach Klasse und Auswahl; noch nicht im Spiel geprüft.
 - **Geht:** Geschütze auf den Bildern erkennen ([OWLv2](https://huggingface.co/google/owlv2-base-patch16-ensemble), Apache-2.0): Dort sitzen Turmbasen statt Hüllenblöcken. Aufträge von früher haben keine; dafür das Schiff neu erzeugen.
-- **Geht:** Geschützdesigns auf den Turmbasen, in den Farben des Schiffs und in derselben Schiffsdatei: Zwilling, Vierling, schwere Kanone, Gatling, Raketenwerfer, Bergbaulaser. Die Bauart kommt von der Klasse oder aus der Auswahl „Geschütze“. Im Spiel sind sie zu sehen, sobald ein Geschütz auf der Basis steht.
+- **Geht:** Geschützdesigns auf den Turmbasen, in den Farben des Schiffs und in derselben Schiffsdatei: Zwilling, Vierling, schwere Kanone, Gatling, Raketenwerfer, Bergbaulaser, Laser, Point Defense. Die Bauart kommt von der Klasse oder aus der Auswahl „Geschütze“. Im Spiel sind sie zu sehen, sobald ein Geschütz auf der Basis steht.
+- **Geht:** Turmbasen genau in Geschützgröße (0,5, 1, 2, 3 oder 4), auch nach einer Längenänderung. Gegenüberliegende Basen oben und unten sind gleich groß. Dazu kommen auf ebenen Flächen Plätze für Point Defense (Größe 0,5) und Laser (1, ab 45 m Länge 2; beim Miner Bergbaulaser), abschaltbar im Innenleben.
 - **Geht:** Zielvorgaben für Kosten, Slots, Jäger, Torpedos, Tempo und Wendigkeit.
 - **Geht:** vier Bilder aus einer Beschreibung erzeugen, eins wählen und daraus das Schiff bauen.
 
@@ -81,7 +82,7 @@ Nach dem Erzeugen steht im Reiter **Erzeugen** der Abschnitt **Innenleben** (Vor
 
 **Höchstkosten** (eigener Abschnitt): Credits, Material gesamt und jeder Rohstoff einzeln. **Zielvorgaben** (unter der Klasse): Mindestwerte für Slots, kleine Jäger, Torpedo-Lagerplatz, Tempo und Wendigkeit; leer heißt egal. Mit einer Vorgabe wird das Schiff gleichmäßig größer oder kleiner, die **Länge** kann sich also ändern. Neben den Werten steht je Vorgabe, ob sie erfüllt ist, und sonst der Grund. Was gar nicht geht (etwa ein Hangar unter Trinium), steht schon am Feld. Ohne Innenleben wirken die Vorgaben nicht. Auf der Kommandozeile: `--kosten`, `--materialmenge`, `--max-eisen` bis `--max-avorion`, `--slots`, `--jaeger`, `--torpedos`, `--tempo`, `--wendigkeit`.
 
-Ohne Oberfläche baut `mise run ship` ebenfalls ein Innenleben: `--innen aus` schaltet es ab, `--klasse`, `--material`, `--panzerung`, `--geschuetz`, `--mit` und `--ohne` stellen es ein. `mise run ship -- --help` listet alles auf.
+Ohne Oberfläche baut `mise run ship` ebenfalls ein Innenleben: `--innen aus` schaltet es ab, `--klasse`, `--material`, `--panzerung`, `--geschuetz`, `--nebengeschuetze`, `--mit` und `--ohne` stellen es ein. `mise run ship -- --help` listet alles auf.
 
 ## Schiffe ansehen
 

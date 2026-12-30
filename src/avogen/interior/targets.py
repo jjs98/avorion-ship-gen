@@ -30,6 +30,8 @@ _ABOVE = {"slots": 1.03, "fighters": 1.04, "torpedoes": 1.04, "speed": 1.005}
 _BELOW = 0.98
 # growth from which a note names the target that asks for it
 _MUCH_LONGER = 5
+# sizes to try for the ship with fitted turret bases, which weighs a little more or less
+_REFITS = (1.0, 0.985, 1.015)
 # in this order: a later one never costs an earlier one
 _ORDER = ("slots", "fighters", "torpedoes", "speed", "agility")
 _FIELDS = {
@@ -518,37 +520,55 @@ class _Search:
 
 
 def build_with_targets(ship: Ship, options: InteriorOptions, targets: Targets,
-                       check: Callable[[], None] | None = None) -> TargetResult:
+                       check: Callable[[], None] | None = None,
+                       fitted: Callable[[Ship], Ship] = lambda ship: ship) -> TargetResult:
     """The hull with armour and functional blocks in the size that meets the targets best.
 
     Material and the cost limits are fixed; then slots, fighters, torpedoes, speed and agility
     count in this order. Without targets this is `build_interior`.
-    `check` is called before every build and raises to stop.
+    `check` is called before every build and raises to stop. `fitted` gives a hull what does not
+    grow with it; the ship is built with that once its size is found.
     """
     wanted = targets.set()
     if not wanted:
         if check:
             check()
-        return TargetResult(build_interior(ship, options))
+        return TargetResult(build_interior(fitted(ship), options))
     if not ship.blocks:
         raise ValueError("Das Schiff hat keine Blöcke, Zielvorgaben sind nicht möglich.")
     search = _Search(ship, options, targets, check)
     build = search.run()
+
+    def meets(name: str, value, values) -> bool:
+        reached = _reached(name, value, values, options.material)
+        if name in _LIMITS:
+            return reached <= value
+        if name == "agility":
+            return _ratio(name, value, values, options.material) >= 1
+        return reached >= value
+
+    met = {n for n, value in wanted.items() if meets(n, value, build.result.values)}
+    notes = []
+    for factor in _REFITS:
+        hull = _scaled(ship, build.scale * factor)
+        final = fitted(hull)
+        if final is hull:
+            break
+        if check:
+            check()
+        other = build_interior(final, build.options)
+        if all(meets(n, wanted[n], other.values) for n in met):
+            build = _Build(build.scale * factor, build.options, other)
+            break
+    else:
+        notes.append("Wegen der Zielvorgaben passen die Turmbasen nicht genau auf Geschützgrößen.")
     result, scale = build.result, build.scale
 
-    checks = []
-    for name, value in wanted.items():
-        reached = _reached(name, value, result.values, options.material)
-        if name in _LIMITS:
-            met = reached <= value
-        elif name == "agility":
-            met = _ratio(name, value, result.values, options.material) >= 1
-        else:
-            met = reached >= value
-        checks.append(Check(
-            name, value, reached, met, None if met else search.reason(name, build)))
+    checks = [
+        Check(name, value, _reached(name, value, result.values, options.material), name in met,
+              None if name in met else search.reason(name, build))
+        for name, value in wanted.items()]
 
-    notes = []
     cause = search.cause(build) if scale > _MUCH_LONGER else None
     if cause:
         notes.append(

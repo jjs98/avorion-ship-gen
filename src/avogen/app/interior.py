@@ -76,10 +76,12 @@ class InteriorSettings(BaseModel):
     extras: list[Literal[EXTRAS]] = Field(default_factory=list)
     # the design on the turret bases; None: as the class has it
     turret: Literal[("none", *turrets.KINDS)] | None = None
+    # turret bases for point defence and lasers as well
+    mounts: bool = True
 
     def options(self) -> InteriorOptions:
         return InteriorOptions(
-            **{**self.model_dump(exclude={"turret"}), "extras": frozenset(self.extras)})
+            **{**self.model_dump(exclude={"turret", "mounts"}), "extras": frozenset(self.extras)})
 
     def turret_kind(self) -> str:
         return self.turret or turrets.OF_CLASS[self.ship_class]

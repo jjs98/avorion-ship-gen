@@ -27,6 +27,7 @@ class Block:
     up: int
     color: str
     secondary_color: str | None = None
+    mount: str = ""  # what a turret base is meant for (build/mounts.py); not in the file
 
     @property
     def size(self) -> Vec3:

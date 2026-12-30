@@ -283,7 +283,8 @@ def test_the_choices_come_from_the_options_and_the_measurements(make):
     assert "ShieldGenerator" in warship["preset"][2]
     assert choices["defaults"] == {
         "enabled": True, "ship_class": "warship", "material": 1, "armor": None,
-        "amounts": {}, "select": {}, "extras": [], "turret": None}
+        "amounts": {}, "select": {}, "extras": [], "turret": None,
+        "mounts": True}
 
 
 def run_cli(tmp_path, monkeypatch, *words):

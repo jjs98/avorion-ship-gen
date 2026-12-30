@@ -19,7 +19,7 @@ from avogen.shipfile import Block, Ship, TurretDesign, TurretPart
 
 KINDS = {
     "twin": "Zwilling", "quad": "Vierling", "cannon": "Schwere Kanone", "gatling": "Gatling",
-    "missile": "Raketenwerfer", "mining": "Bergbaulaser",
+    "missile": "Raketenwerfer", "mining": "Bergbaulaser", "laser": "Laser",
 }
 OF_CLASS = {"warship": "quad", "fighter": "gatling", "freighter": "twin", "miner": "mining"}
 # the sizes of turrets go in these steps
@@ -261,11 +261,44 @@ def _mining(body: _Part, gun: _Part) -> list:
     return [(0, y, 0.62)]
 
 
+def _laser(body: _Part, gun: _Part) -> list:
+    # a slim housing with cooling fins, and a long emitter between two rails
+    _house(body, 0.24, 0.44, -0.32, 0.06)
+    for z in (-0.26, -0.17, -0.08):
+        body.pair((0.24, 0.33), (0.2, 0.4), (z, z + 0.04), "dark")
+    body.box((-0.05, 0.05), (0.44, 0.48), (-0.26, -0.02), "light")
+    y = 0.34
+    gun.box((-0.15, 0.15), (y - 0.08, y + 0.08), (0.04, 0.22))
+    gun.tube(0, y, 0.05, (0.22, 0.86), "light")
+    gun.pair((0.07, 0.12), (y - 0.05, y + 0.05), (0.22, 0.86))
+    gun.pair((0.07, 0.12), (y - 0.05, y + 0.05), (0.86, 1.0), "dark", ((_X, True), (_Z, False)))
+    for z in (0.32, 0.52, 0.72):
+        gun.tube(0, y, 0.08, (z, z + 0.05), "accent" if z > 0.7 else "dark")
+    return [(0, y, 1.02)]
+
+
+def _defence(body: _Part, gun: _Part) -> list:
+    # small and quick: a round dome with a sensor, and two short barrels at its sides
+    body.disc((0, -0.02), 0.24, (0.17, 0.3))
+    body.disc((0, -0.02), 0.17, (0.3, 0.42))
+    body.disc((0, -0.02), 0.09, (0.42, 0.48), color="accent")
+    body.box((-0.07, 0.07), (0.32, 0.39), (0.15, 0.18), "light")
+    y = 0.34
+    gun.box((-0.32, 0.32), (y - 0.03, y + 0.03), (-0.05, 0.01), "dark")
+    gun.pair((0.24, 0.36), (y - 0.09, y + 0.09), (-0.16, 0.14))
+    gun.pair((0.36, 0.38), (y - 0.04, y + 0.04), (-0.1, 0.08), "accent")
+    for x in (-0.3, 0.3):
+        gun.tube(x, y, 0.035, (0.14, 0.5))
+        gun.tube(x, y, 0.05, (0.5, 0.58), "main")
+    return [(x, y, 0.6) for x in (-0.3, 0.3)]
+
+
 # how the guns are built, and the point they move up and down around
 _BUILDERS = {
     "twin": (_twin, (0, 0.36, 0.1)), "quad": (_quad, (0, 0.43, -0.02)),
     "cannon": (_cannon, (0, 0.38, 0.08)), "gatling": (_gatling, (0, 0.42, -0.02)),
     "missile": (_missile, (0, 0.42, -0.02)), "mining": (_mining, (0, 0.36, 0.04)),
+    "laser": (_laser, (0, 0.34, 0.04)), "defence": (_defence, (0, 0.34, -0.02)),
 }
 
 
@@ -315,21 +348,24 @@ def _shade(color: str, factor: float, plus: float = 0.0) -> str:
 
 
 def equip(ship: Ship, kind: str) -> Ship:
-    """The ship with a design of this kind on every turret base that has room for a turret."""
+    """The ship with a design on every turret base that has room for a turret: of this kind, or
+    of what the base is meant for (mounts.py)."""
+    # a miner has its mining lasers there
+    kinds = {"defence": "defence", "laser": "mining" if kind == "mining" else "laser"}
     paint, found = None, []
     for block in ship.blocks:
         if block.type != TURRET_BASE:
             continue
-        axis, _ = _open_side(block, ship.blocks)
+        axis, _ = open_side(block, ship.blocks)
         size = _STEP * math.floor(min(
             s for a, s in enumerate(block.size) if a != axis) / _STEP + 1e-6)
         if size >= _STEP:
             paint = paint or paint_of(ship)
-            found.append(replace(design(kind, size, paint), block=block.id))
+            found.append(replace(design(kinds.get(block.mount, kind), size, paint), block=block.id))
     return replace(ship, turrets=found)
 
 
-def _open_side(base: Block, blocks: list[Block]) -> tuple[int, int]:
+def open_side(base: Block, blocks: list[Block]) -> tuple[int, int]:
     """(axis, direction) of the face of a base that other blocks cover least, up if in doubt."""
     def covered(side):
         axis, direction = side
@@ -358,7 +394,7 @@ def shown(ship: Ship) -> list[Block]:
         base = bases.get(turret.block)
         if base is None:
             continue
-        axis, direction = _open_side(base, ship.blocks)
+        axis, direction = open_side(base, ship.blocks)
         foot = [(l + u) / 2 for l, u in zip(base.lower, base.upper)]
         foot[axis] = (base.upper if direction > 0 else base.lower)[axis]
         for part in (turret.base, turret.body, turret.barrel):
