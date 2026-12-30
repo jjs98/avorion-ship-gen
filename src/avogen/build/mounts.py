@@ -30,6 +30,7 @@ _FREE = (0.1, 0.06), (0.4, 0.3)
 _SLIVER = 1e-3  # thinner rests of a block are dropped
 _SPACE = 1.4  # edges between the centres of two turrets
 _LONG = 45.0  # from this length on lasers get the larger base
+_GIANT = 0.02  # largest turret of a giant ship, as a share of its length
 
 
 @dataclass
@@ -143,9 +144,10 @@ class _Hull:
         return found
 
 
-def fit(ship: Ship, extra: bool = True) -> Ship:
+def fit(ship: Ship, extra: bool = True, giant: bool = False) -> Ship:
     """The ship with its turret bases in the sizes of turrets. extra: also with small ones for
-    point defence and with places for lasers, as far as there is flat hull."""
+    point defence and with places for lasers, as far as there is flat hull. giant: the ship is
+    meant to be so big that turrets look small on it."""
     own = [b for b in ship.blocks if b.type == TURRET_BASE]
     if not own and not extra or not ship.blocks:
         return ship
@@ -153,16 +155,18 @@ def fit(ship: Ship, extra: bool = True) -> Ship:
               for b in ship.blocks]
     both = _is_mirrored(blocks)
     length = max(b.upper[2] for b in blocks) - min(b.lower[2] for b in blocks)
+    largest = max([s for s in SIZES if s <= _GIANT * length + 1e-6], default=SIZES[0]) if (
+        giant) else SIZES[-1]
     seats: list[_Place] = []
     for place in _wanted(own, ship.blocks, both, length):
-        for size in [s for s in reversed(SIZES) if s <= place.size]:
+        for size in [s for s in reversed(SIZES) if s <= min(place.size, largest)]:
             found = _Hull(blocks).best(replace(place, size=size), both)
             built = found and _add(blocks, found, both, seats, "")
             if built:
                 blocks = built
                 break
     if extra:
-        laser = 2.0 if length >= _LONG else 1.0
+        laser = min(2.0 if length >= _LONG else 1.0, largest)
         for role, size, up, along in (
                 (LASER, laser, 1, 0.15), (DEFENCE, 0.5, 1, -0.25), (DEFENCE, 0.5, -1, 0.2)):
             built = next(filter(None, (

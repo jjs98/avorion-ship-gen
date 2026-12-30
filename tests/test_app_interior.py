@@ -284,7 +284,7 @@ def test_the_choices_come_from_the_options_and_the_measurements(make):
     assert choices["defaults"] == {
         "enabled": True, "ship_class": "warship", "material": 1, "armor": None,
         "amounts": {}, "select": {}, "extras": [], "turret": None,
-        "mounts": True}
+        "mounts": True, "giant": None}
 
 
 def run_cli(tmp_path, monkeypatch, *words):
@@ -300,6 +300,26 @@ def run_cli(tmp_path, monkeypatch, *words):
 def test_the_command_line_has_an_interior_by_default(tmp_path, monkeypatch):
     assert run_cli(tmp_path, monkeypatch) == jobs.InteriorSettings()
     assert run_cli(tmp_path, monkeypatch, "--innen", "aus") is None
+
+
+def test_the_command_line_takes_a_giant_ship(tmp_path, monkeypatch):
+    for word, giant in (("an", True), ("aus", False)):
+        assert run_cli(tmp_path, monkeypatch, "--riesenschiff", word).giant is giant
+
+
+def test_a_tiny_cockpit_keeps_the_turrets_small_unless_told_otherwise(make, monkeypatch):
+    api = make()
+    job = done_job(api)
+    seen = []
+    fit = jobs.mounts.fit
+    monkeypatch.setattr(jobs.mounts, "fit", lambda ship, extra, giant: (
+        seen.append(giant), fit(ship, extra, giant))[1])
+    monkeypatch.setattr(jobs, "_looks_giant", lambda folder: True)
+    first = build(api, job, interior={})
+    assert any("Riesenschiff" in note for note in first["notes"])
+    other = build(api, job, interior={"giant": False})
+    assert not any("Riesenschiff" in note for note in other["notes"])
+    assert seen == [True, False]
 
 
 def test_the_command_line_takes_the_interior(tmp_path, monkeypatch):

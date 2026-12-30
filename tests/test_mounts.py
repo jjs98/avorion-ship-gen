@@ -81,6 +81,14 @@ def test_places_for_point_defence_and_lasers():
     assert edges(mounts.fit(slab(half=(9, 3, 30))), mounts.LASER) == [2, 2]
 
 
+@pytest.mark.parametrize("half, main, laser", [(15, 0.5, 0.5), (30, 1, 1), (60, 2, 2)])
+def test_turrets_stay_small_on_a_giant_ship(half, main, laser):
+    ship = mounts.fit(slab(base((0, 0), 3.4), half=(9, 2, half)), giant=True)
+    assert edges(ship, "") == [main] and edges(ship, mounts.LASER) == [laser] * 2
+    assert edges(ship, mounts.DEFENCE) == [0.5] * 4
+    assert check_ship(ship) == []
+
+
 def test_without_a_place_the_ship_stays_as_it_is():
     plain = slab()
     assert mounts.fit(plain, extra=False) is plain

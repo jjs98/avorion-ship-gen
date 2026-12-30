@@ -72,6 +72,7 @@ export interface InteriorSettings {
   select: Record<string, boolean>; // parts switched by the user
   extras: string[];
   turret?: string | null; // null: as the class has it; missing from older servers
+  giant?: boolean | null; // small turrets only; null: as the pictures have it; missing from older servers
   mounts?: boolean; // more turret bases for point defence and lasers; missing from older servers
 }
 

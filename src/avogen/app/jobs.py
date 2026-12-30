@@ -72,6 +72,9 @@ _NO_COMBINED = (
     "zusammenpassen. Bitte die Form eines einzelnen Bildes wählen.")
 _COMBINE_FAILED = (
     "Die Form „Alle Ansichten“ konnte nicht berechnet werden, bitte erneut versuchen.")
+_GIANT = (
+    "Das Cockpit auf den Bildern ist sehr klein, das Schiff also als Riesenschiff gedacht: Die "
+    "Geschütze bleiben im Verhältnis klein.")
 _HULL_LIMITED = (
     f"Damit das Innenleben hineinpasst, hat die Hülle höchstens {HULL_WITH_INTERIOR} Blöcke. "
     "Farbfelder oder Details sind deshalb weggefallen.")
@@ -227,6 +230,18 @@ def _images(folder: Path) -> dict[int, tuple]:
             if mask is not None:
                 found[n] = rgba, mask
     return found
+
+
+def _looks_giant(folder: Path) -> bool:
+    """Whether the cockpit in the pictures of a job is tiny for the ship."""
+    cockpits, lengths = guns.load(folder, guns.COCKPITS), {}
+    for n in cockpits:
+        with contextlib.suppress(OSError), Image.open(
+                folder / numbered("cutout.png", n)) as picture:
+            box = picture.convert("RGBA").getchannel("A").point(lambda v: 255 * (v > 127)).getbbox()
+            if box:
+                lengths[n] = max(box[2] - box[0], box[3] - box[1])
+    return guns.is_giant(cockpits, lengths)
 
 
 def _pose(laid: bool, turned_over: bool) -> np.ndarray:
@@ -553,8 +568,12 @@ class JobStore:
         settings = options.interior and options.interior.model_dump()
         kind = (options.interior or InteriorSettings()).turret_kind()
 
+        giant = options.interior.giant if options.interior else None
+        if giant is None and (giant := _looks_giant(job.folder)):
+            result = replace(result, notes=[*result.notes, _GIANT])
+
         def fitted(ship: Ship) -> Ship:
-            return mounts.fit(ship, extra=bool(interior and interior.mounts))
+            return mounts.fit(ship, extra=bool(interior and interior.mounts), giant=giant)
 
         if not interior:
             return ShipResult(**hull_values | {"ship": _equip(fitted(ship), kind)}, interior=settings)
@@ -993,6 +1012,7 @@ _USAGE = f"""Aufruf: mise run ship -- [Schalter] <Bild> [weitere Bilder desselbe
   --panzerung keine|wenig|mittel|viel   (ohne: nach Klasse)
   --geschuetz keine|zwilling|vierling|kanone|gatling|raketen|bergbau|laser   (Aussehen auf Turmbasen; ohne: nach Klasse)
   --nebengeschuetze an|aus   (Turmbasen für Point Defense und Laser; ohne: an)
+  --riesenschiff an|aus      (nur kleine Geschütze; ohne: nach der Größe des Cockpits auf den Bildern)
   --mit Teil,...               zusätzlich einbauen
   --ohne Teil,...              weglassen
 Zielvorgaben (nur mit Innenleben, sie können die Länge ändern):
@@ -1043,6 +1063,7 @@ def _interior(argv: list[str]) -> InteriorSettings | None:
                 "gatling": "gatling", "raketen": "missile", "bergbau": "mining",
                 "laser": "laser"}, None),
         "mounts": one("--nebengeschuetze", {"an": True, "aus": False}, True),
+        "giant": one("--riesenschiff", {"an": True, "aus": False}, None),
         "select": {}, "extras": [],
     }
     # "--ohne" comes second: it wins over "--mit"

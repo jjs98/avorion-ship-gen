@@ -70,6 +70,7 @@ export class InteriorPanel {
     on("material", (c) => ({ material: Number(c.value) }));
     on("armor", (c) => ({ armor: c.value || null }));
     on("turret", (c) => ({ turret: c.value || null }));
+    on("giant", (c) => ({ giant: c.value ? c.value === "yes" : null }));
     on("mounts", (c) => ({ mounts: c.checked }));
     element("class-defaults").addEventListener("click", () =>
       this.patch({ armor: null, amounts: {}, select: {}, extras: [], ...(this.choices?.turrets && { turret: null }) }));
@@ -116,6 +117,9 @@ export class InteriorPanel {
     turret.disabled = !choices.turrets;
     write(turret.options[0], turretLabel(choices, settings.ship_class));
     turret.value = settings.turret ?? "";
+    const giant = element<HTMLSelectElement>("giant");
+    giant.disabled = choices.defaults.giant === undefined;
+    giant.value = settings.giant == null ? "" : settings.giant ? "yes" : "no";
     const mounts = element<HTMLInputElement>("mounts");
     mounts.disabled = choices.defaults.mounts === undefined;
     mounts.checked = settings.mounts ?? choices.defaults.mounts ?? false;

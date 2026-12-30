@@ -40,7 +40,7 @@ HELP = {
 # what the page calls the settings
 FIELD_LABELS = {
     "enabled": "An/Aus", "ship_class": "Klasse", "material": "Material", "armor": "Panzerung",
-    "turret": "Geschütze",
+    "turret": "Geschütze", "giant": "Gedachte Größe",
     "amounts": "Mengen", "select": "Wählbare Teile", "extras": "Extras",
 }
 TARGET_LABELS = {
@@ -78,10 +78,12 @@ class InteriorSettings(BaseModel):
     turret: Literal[("none", *turrets.KINDS)] | None = None
     # turret bases for point defence and lasers as well
     mounts: bool = True
+    # meant to be so big that turrets look small on it; None: as the pictures have it
+    giant: bool | None = None
 
     def options(self) -> InteriorOptions:
         return InteriorOptions(
-            **{**self.model_dump(exclude={"turret", "mounts"}), "extras": frozenset(self.extras)})
+            **{**self.model_dump(exclude={"turret", "mounts", "giant"}), "extras": frozenset(self.extras)})
 
     def turret_kind(self) -> str:
         return self.turret or turrets.OF_CLASS[self.ship_class]

@@ -135,6 +135,15 @@ def test_boxes_are_kept_only_where_a_gun_word_fits_best():
     assert guns._in_picture(Image.new("RGBA", (9, 9)), look, 1) == []
 
 
+@pytest.mark.parametrize("cockpits, giant", [
+    ({1: [[0.6, 0, 0, 40, 10]]}, True), ({1: [[0.8, 0, 0, 200, 90]]}, False),
+    ({1: [[0.4, 0, 0, 40, 10]]}, False),  # not sure
+    ({1: [[0.6, 0, 0, 40, 10]], 2: [[0.8, 0, 0, 40, 10]]}, False),  # image 2 is smaller
+    ({3: [[0.9, 0, 0, 1, 1]]}, False), ({1: []}, False), ({}, False)])
+def test_a_tiny_cockpit_means_a_giant_ship(cockpits, giant):
+    assert guns.is_giant(cockpits, {1: 1000, 2: 200}) is giant
+
+
 def test_guns_are_kept_in_the_folder_of_the_job(tmp_path):
     assert guns.load(tmp_path) == {}
     guns.save(tmp_path, {2: [[0.5, 1, 2, 3, 4]]})

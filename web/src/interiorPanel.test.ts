@@ -105,6 +105,18 @@ describe("panel", () => {
     expect(hint("parts-optional", "ShieldGenerator")).toBe("braucht Naonit (muss freigeschaltet sein)");
   });
 
+  it("takes how big the ship is meant to be", () => {
+    const { panel, changed } = shown({ ...defaults, giant: true });
+    expect(at("giant").value).toBe("yes");
+    for (const [value, giant] of [["", null], ["no", false], ["yes", true]] as const) {
+      at("giant").value = value;
+      at("giant").listeners.change();
+      expect(changed).toHaveBeenLastCalledWith({ ...defaults, giant });
+    }
+    panel.draw({ ...defaults, giant: null }, true);
+    expect(at("giant").value).toBe("");
+  });
+
   it("goes back to the class on the button", () => {
     const changed = shown({
       ...defaults, armor: "none", amounts: { Engine: "more" }, select: { ShieldGenerator: true },

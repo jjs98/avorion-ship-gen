@@ -221,6 +221,13 @@
             <label for="turret">Geschütze</label>
             <select id="turret" aria-describedby="turret-hint"></select>
             <p id="turret-hint" class="note">Aussehen auf den Turmbasen. Im Spiel zu sehen, sobald dort ein Geschütz steht.</p>
+            <label for="giant">Gedachte Größe</label>
+            <select id="giant" aria-describedby="giant-hint">
+              <option value="">Automatisch</option>
+              <option value="no">Normales Schiff</option>
+              <option value="yes">Riesenschiff</option>
+            </select>
+            <p id="giant-hint" class="note">Auf einem Riesenschiff bleiben die Geschütze im Verhältnis klein. Automatisch zählt, wie klein das Cockpit auf den Bildern ist.</p>
             <label><input type="checkbox" id="mounts" aria-describedby="mounts-hint"> Plätze für Point Defense und Laser</label>
             <p id="mounts-hint" class="note">Zusätzliche Turmbasen auf ebenen Flächen, auch wenn auf den Bildern keine Geschütze sind.</p>
             <button type="button" id="class-defaults">Vorgaben der Klasse</button>
