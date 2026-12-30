@@ -21,7 +21,7 @@ from scipy.sparse import csgraph
 
 from avogen.blockshapes import block_vertices
 from avogen.build import colors as coloring
-from avogen.build import cockpit, decals, guns, merge, occupancy, outline, ramps, solver
+from avogen.build import cockpit, decals, guns, merge, occupancy, outline, ramps, solver, tubes
 from avogen.build import hull
 from avogen.shipfile import Block, Ship
 
@@ -278,6 +278,8 @@ class _Model:
         self.patch, self.too_many = _PATCH, _TOO_MANY_OFF
         self.glowing = ()
         self.windows = np.empty((0, 3)), np.empty((0, 3))
+        self.tubes = tubes.find(self.solid, self.symmetric)
+        self._tube_segments: dict = {}
         self._lattices: dict = {}
         self._paints: dict = {}
         self._errors: dict = {}
@@ -379,6 +381,14 @@ class _Model:
             self._lattices[pitch] = share
         return self._lattices[pitch]
 
+    def segments(self, pitch: int) -> list:
+        """The round parts on the lattice, see tubes.py."""
+        if pitch not in self._tube_segments:
+            counts, sizes = self.lattice(pitch)
+            self._tube_segments[pitch] = [
+                s for tube in self.tubes for s in tubes.segments(tube, sizes, counts)]
+        return self._tube_segments[pitch]
+
     def part_cells(self, side: int, pitch: int):
         """Share of every lattice cell that is inside the part of this side."""
         if (side, pitch) not in self._part_cells:
@@ -396,8 +406,14 @@ class _Model:
         if self._stacks.get(axis, (None,))[0] != pitch:
             self._stacks.pop(axis, None)  # free the old one first
             counts, sizes = self.lattice(pitch)
+            solid = self.solid
+            if self.segments(pitch):
+                solid = solid.copy()
+                for segment in self.segments(pitch):
+                    solid[tuple(slice(max(round(a * n), 0), round(b * n)) for (a, b), n in zip(
+                        (segment.x, segment.y, segment.z), sizes))] = 0
             stack = np.moveaxis(
-                _resample(self.solid, axis, counts[axis], sizes[axis]), axis, 0)
+                _resample(solid, axis, counts[axis], sizes[axis]), axis, 0)
             total = np.zeros((len(stack) + 1, *stack.shape[1:]), np.float32)
             np.cumsum(stack, 0, out=total[1:])
             self._stacks[axis] = pitch, total
@@ -491,6 +507,17 @@ class _Model:
             pieces += _extrude(shapes, axis, a, b)
 
         pieces = self.even_ends(_join(pieces), pitch)
+        if self.segments(pitch):
+            pieces = _join(tubes.without(pieces, self.segments(pitch)))
+            inside = self.occupied(pitch)
+            for segment in self.segments(pitch):
+                for lower, upper, wedge in tubes.pieces(segment, inside):
+                    colour = 0
+                    if paints is not None:
+                        region = tuple(slice(a, b) for a, b in zip(lower, upper))
+                        colour = int(np.bincount(
+                            np.maximum(paints[0][region], 0).ravel(), minlength=1).argmax())
+                    pieces.append((lower, upper, wedge, colour))
         if self.symmetric:
             pieces = _mirror(pieces)
         pieces = self.connect(pieces, counts, self.symmetric)
