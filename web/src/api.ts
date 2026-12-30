@@ -19,6 +19,12 @@ export interface JobStatus {
   state: "running" | "done" | "failed" | "cancelled";
   step: string;
   message: string | null;
+  remaining?: number; // seconds, while the shapes are made; missing from older servers
+}
+
+export interface GpuMemory {
+  free: number | null; // MB, null if unknown
+  enough: number;
 }
 
 export interface BuildSettings {
@@ -160,6 +166,7 @@ const postJson = <T>(url: string, body: unknown) => requestJson<T>(url, {
 
 export const getImpossible = (interior: InteriorSettings, targets: TargetSettings) =>
   postJson<Record<string, string>>("/api/interior/impossible", { interior, targets });
+export const getGpu = () => requestJson<GpuMemory>("/api/gpu");
 export const getShips = () => requestJson<ShipList>("/api/ships");
 export const getTextures = () => requestJson<TextureInfo>("/api/textures");
 export const getCatalog = () => requestJson<Catalog>("/api/catalog");

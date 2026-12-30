@@ -1,6 +1,6 @@
 // State of "create a ship from an image". No DOM here; main.ts draws it.
 import {
-  ApiError, type BuildSettings, type GeneratedShip, type InteriorSettings, type jobApi, type JobStatus,
+  ApiError, type BuildSettings, type GeneratedShip, type GpuMemory, type InteriorSettings, type jobApi, type JobStatus,
 } from "./api";
 
 export type GeneratorApi = typeof jobApi;
@@ -21,6 +21,7 @@ export interface GeneratorState {
   images: number; // of the job
   step: string;
   startedAt: number;
+  remaining?: number; // seconds, as the server measures them
   cancelling: boolean;
   notice?: string; // passing trouble
   connectionLost: boolean;
@@ -62,11 +63,25 @@ export function checkFile(file: { type: string; size: number; name: string }): s
   return undefined;
 }
 
-/** How long the AI needs, roughly. */
-export function duration(images: number): string {
-  if (images < 2) return "Dauert meist etwa eine Minute.";
+/** How long the AI needs, roughly: `remaining` seconds, or as usual if they are not known yet. */
+export function duration(images: number, remaining?: number): string {
+  if (remaining !== undefined) {
+    const minutes = Math.round(remaining / 60);
+    return minutes < 2 ? "Noch etwa eine Minute." : `Noch etwa ${minutes} Minuten.`;
+  }
+  if (images < 2) return "Dauert etwa eine Minute, wenn die Grafikkarte frei ist.";
   const seconds = 60 + 35 * (images - 1);
-  return `Dauert meist etwa ${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")} Minuten.`;
+  const time = `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
+  return `Dauert etwa ${time} Minuten, wenn die Grafikkarte frei ist.`;
+}
+
+/** A warning if other programs leave too little memory of the GPU. */
+export function shortage(gpu?: GpuMemory): string {
+  if (gpu?.free == null || gpu.free >= gpu.enough) return "";
+  const gigabytes = (mb: number) => (mb / 1000).toLocaleString("de-DE", { maximumFractionDigits: 1 });
+  return `Nur ${gigabytes(gpu.free)} GB Grafikspeicher frei, nötig sind etwa ${gigabytes(gpu.enough)} GB. `
+    + "Das Erzeugen kann ein Vielfaches länger dauern. Andere Programme schließen, die die "
+    + "Grafikkarte nutzen, zum Beispiel Spiele.";
 }
 
 /** A ship name from the image file name that the server accepts. */
@@ -209,7 +224,9 @@ export class Generator {
     if (!canStart(this.state)) return;
     const before = { phase, step: this.state.step };
     this.cancelRequested = false;
-    this.set({ phase: "uploading", step: "Bild hochladen", startedAt: Date.now(), error: undefined });
+    this.set({
+      phase: "uploading", step: "Bild hochladen", startedAt: Date.now(), remaining: undefined, error: undefined,
+    });
     let id: string;
     try {
       ({ id } = await this.api.create(files));
@@ -355,7 +372,7 @@ export class Generator {
       this.failures = 0;
       this.restoring = false;
       if (status.state === "running") {
-        this.set({ step: status.step, notice: undefined });
+        this.set({ step: status.step, remaining: status.remaining, notice: undefined });
         this.pollTimer = setTimeout(() => void this.poll(generation), POLL);
       } else {
         this.finish(status, ship);

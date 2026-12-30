@@ -1,10 +1,10 @@
 import "./style.css";
 import {
-  getCatalog, getImpossible, getInteriorOptions, getShip, getShips, getTextures, jobApi, pictureApi,
-  type Ship, type ShipList,
+  getCatalog, getGpu, getImpossible, getInteriorOptions, getShip, getShips, getTextures, jobApi, pictureApi,
+  type GpuMemory, type Ship, type ShipList,
 } from "./api";
 import {
-  canBuild, canCancel, canExport, canStart, duration, Generator, MAX_IMAGES, type GeneratorState,
+  canBuild, canCancel, canExport, canStart, duration, Generator, MAX_IMAGES, shortage, type GeneratorState,
 } from "./generate";
 import { buildingText, choicesLoader } from "./interior";
 import { InteriorPanel } from "./interiorPanel";
@@ -396,6 +396,16 @@ function summary({ ship, settings }: GeneratorState): string {
 
 let notesShown: string[] | undefined;
 
+let gpu: GpuMemory | undefined;
+
+/** Look at the memory of the GPU while images wait to be made into a ship. */
+async function watchGpu(): Promise<void> {
+  const { files, phase } = generator.state;
+  if (document.hidden || !files.length || phase === "uploading" || phase === "running") return;
+  gpu = await getGpu().catch(() => undefined); // older servers do not know it
+  drawPanel();
+}
+
 function drawPanel(): void {
   const state = generator.state;
   const { phase, settings, ship } = state;
@@ -410,7 +420,8 @@ function drawPanel(): void {
   write("choose", first ? "Weitere Bilder hinzufügen" : "Bilder wählen");
   element<HTMLButtonElement>("choose").disabled = state.files.length >= MAX_IMAGES;
   element("clear").hidden = !first;
-  write("duration", duration(state.images));
+  write("duration", duration(state.images, state.remaining));
+  write("gpu-note", first && !working ? shortage(gpu) : "");
   showShapes(state);
   write("file-error", state.fileError ?? "");
   const views = state.sheet?.views.filter((view) => state.files.includes(view)).length ?? 0;
@@ -694,7 +705,11 @@ element("export-form").addEventListener("submit", (event) => {
   void generator.export();
 });
 
+let pickedBefore = 0;
 generator.onChange = () => {
+  const picked = generator.state.files.length;
+  if (picked && !pickedBefore) void watchGpu();
+  pickedBefore = picked;
   drawPanel();
   drawStage();
 };
@@ -705,6 +720,7 @@ setInterval(() => {
   const { phase, startedAt } = generator.state;
   if (phase === "uploading" || phase === "running") write("elapsed", clock(startedAt));
 }, 1000);
+setInterval(() => void watchGpu(), 5000);
 
 // the browser may restore form values after a reload
 showTextures(textureSwitch.state);

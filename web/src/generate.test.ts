@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ApiError, jobApi, type GeneratedShip, type JobStatus } from "./api";
 import {
   canBuild, canCancel, canExport, canStart, checkFile, DEFAULT_SETTINGS, duration, exportName,
-  Generator, MAX_FAILURES, MAX_IMAGES, type GeneratorApi, type Store,
+  Generator, MAX_FAILURES, MAX_IMAGES, shortage, type GeneratorApi, type Store,
 } from "./generate";
 
 const image = (name = "Frachter.png", type = "image/png", size = 10) =>
@@ -589,9 +589,29 @@ describe("several images", () => {
   });
 
   it("says how long it takes", () => {
-    expect(duration(1)).toBe("Dauert meist etwa eine Minute.");
-    expect(duration(2)).toBe("Dauert meist etwa 1:35 Minuten.");
-    expect(duration(5)).toBe("Dauert meist etwa 3:20 Minuten.");
+    expect(duration(1)).toBe("Dauert etwa eine Minute, wenn die Grafikkarte frei ist.");
+    expect(duration(2)).toBe("Dauert etwa 1:35 Minuten, wenn die Grafikkarte frei ist.");
+    expect(duration(5)).toBe("Dauert etwa 3:20 Minuten, wenn die Grafikkarte frei ist.");
+    expect(duration(5, 1485)).toBe("Noch etwa 25 Minuten.");
+    expect(duration(5, 50)).toBe("Noch etwa eine Minute.");
+  });
+
+  it("warns if the GPU is short of memory", () => {
+    expect(shortage({ free: 1187, enough: 7000 })).toMatch(/^Nur 1,2 GB Grafikspeicher frei, nötig sind etwa 7 GB\./);
+    expect(shortage({ free: 9000, enough: 7000 })).toBe("");
+    expect(shortage({ free: null, enough: 7000 })).toBe("");
+    expect(shortage()).toBe("");
+  });
+
+  it("takes the remaining time from the server and forgets it for the next job", async () => {
+    api.status.mockResolvedValueOnce({ ...status("running", "3D-Form 1 von 2 erzeugen"), remaining: 400 });
+    api.status.mockResolvedValueOnce(status("running", "Blöcke und Farben bauen"));
+    generator.pick([image()]);
+    await generator.start();
+    await wait();
+    expect(state().remaining).toBe(400);
+    await wait(1000);
+    expect(state().remaining).toBeUndefined();
   });
 
   it("asks for the shape of one image", async () => {

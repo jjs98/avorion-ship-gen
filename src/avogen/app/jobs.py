@@ -31,6 +31,7 @@ from avogen.app.interior import (
 from avogen.app.process import AiLock as _AiLock
 from avogen.app.process import Process as _Process
 from avogen.app.process import old_folders
+from avogen.app.progress import Timing
 from avogen.blockshapes import SHAPES_FILE
 from avogen.build import heights, mounts, orient, turrets, views, visual_hull
 from avogen.build import colors as coloring
@@ -142,6 +143,7 @@ class Job:
     step: str = "Bild prüfen"
     message: str | None = None
     worker: "_Process | None" = None
+    timing: Timing = field(default_factory=Timing)
     cancel: bool = False
     ai_done: bool = False
     requests: int = 0  # number of the newest build request
@@ -355,7 +357,9 @@ class JobStore:
     def status(self, job_id: str) -> dict:
         job = self.get(job_id)
         with self._lock:
-            return {"state": job.state, "step": job.step, "message": job.message}
+            status = {"state": job.state, "step": job.step, "message": job.message}
+            left = job.timing.remaining() if job.state == "running" else None
+            return status if left is None else {**status, "remaining": left}
 
     def result(self, job_id: str) -> BuildResult:
         job = self.get(job_id)
@@ -830,6 +834,7 @@ class JobStore:
                     timer = limit()
                     with self._lock:
                         job.step = step
+                        job.timing.note(step)
             code = job.worker.wait()
             timer.cancel()
             with self._lock:
@@ -848,6 +853,7 @@ class JobStore:
                         "im Protokoll des Auftrags (worker.log)."))
                     return
                 job.ai_done, job.step = True, _BUILDING
+                job.timing.note(_BUILDING)
 
             def check_cancelled():
                 if job.cancel:

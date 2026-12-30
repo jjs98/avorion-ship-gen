@@ -32,6 +32,7 @@ from avogen.app.interior import (
 from avogen.app.jobs import (
     MAX_TOTAL, MAX_UPLOAD, TOO_LARGE_TOGETHER, BuildOptions, JobError, JobStore, check_count, read_image,
 )
+from avogen.app import progress
 from avogen.app.pictures import PictureStore
 from avogen.app.textures import Textures
 from avogen.build import turrets
@@ -138,6 +139,11 @@ def create_app(
         # a query, which older servers ignore: the first ship gets the default interior
         interior = InteriorSettings() if request.query_params.get("innen") == "an" else None
         return {"id": await run_in_threadpool(jobs.create, data, interior=interior)}
+
+    @app.get("/api/gpu")
+    def gpu() -> dict:
+        """Free memory in MB (null if unknown), and how much a job needs to be fast."""
+        return {"free": progress.free_memory(), "enough": progress.ENOUGH}
 
     @app.post("/api/split")
     async def split_image(request: Request) -> dict:
