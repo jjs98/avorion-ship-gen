@@ -40,7 +40,7 @@ def edges(ship, role=None):
 
 
 @pytest.mark.parametrize("edge, size", [
-    (0.6, 0.5), (0.9, 1), (1.5, 2), (1.75, 2), (2.4, 2), (2.5, 3), (3.4, 3), (6, 4)])
+    (0.6, 0.5), (0.9, 1), (1.5, 1.5), (1.75, 2), (2.4, 2.5), (3.1, 3), (3.4, 3.5), (6, 4)])
 def test_a_base_gets_the_size_of_a_turret(edge, size):
     ship = mounts.fit(slab(base((0, 0), edge)), extra=False)
     found, = bases(ship)

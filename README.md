@@ -10,7 +10,7 @@ Ziel: aus einem Bild oder einer Beschreibung ein flugfähiges Avorion-Schiff erz
 - **Geht:** Panzerung und Innenleben (Antrieb, Strom, Crew, Schild, Fracht und mehr) nach Klasse und Auswahl; noch nicht im Spiel geprüft.
 - **Geht:** Geschütze auf den Bildern erkennen ([OWLv2](https://huggingface.co/google/owlv2-base-patch16-ensemble), Apache-2.0): Dort sitzen Turmbasen statt Hüllenblöcken. Aufträge von früher haben keine; dafür das Schiff neu erzeugen.
 - **Geht:** Geschützdesigns auf den Turmbasen, in den Farben des Schiffs und in derselben Schiffsdatei: Zwilling, Vierling, schwere Kanone, Gatling, Raketenwerfer, Bergbaulaser, Laser, Point Defense. Die Bauart kommt von der Klasse oder aus der Auswahl „Geschütze“. Im Spiel sind sie zu sehen, sobald ein Geschütz auf der Basis steht.
-- **Geht:** Turmbasen genau in Geschützgröße (0,5, 1, 2, 3 oder 4), auch nach einer Längenänderung. Gegenüberliegende Basen oben und unten sind gleich groß. Dazu kommen auf ebenen Flächen Plätze für Point Defense (Größe 0,5) und Laser (1, ab 45 m Länge 2; beim Miner Bergbaulaser), abschaltbar im Innenleben.
+- **Geht:** Turmbasen genau in Geschützgröße (0,5 bis 4 in halben Schritten), auch nach einer Längenänderung. Gegenüberliegende Basen oben und unten sind gleich groß. Dazu kommen auf ebenen Flächen Plätze für Point Defense (Größe 0,5) und Laser (1, ab 45 m Länge 2; beim Miner Bergbaulaser), abschaltbar im Innenleben.
 - **Geht:** Zielvorgaben für Kosten, Slots, Jäger, Torpedos, Tempo und Wendigkeit.
 - **Geht:** vier Bilder aus einer Beschreibung erzeugen, eins wählen und daraus das Schiff bauen.
 

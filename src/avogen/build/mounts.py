@@ -15,7 +15,7 @@ from avogen.build import hull
 from avogen.build.guns import TURRET_BASE, _meet, _without
 from avogen.shipfile import Block, Ship
 
-SIZES = (0.5, 1.0, 2.0, 3.0, 4.0)
+SIZES = (0.5, 1.0, 1.5, 2.0, 2.5, 3.0, 3.5, 4.0)
 DEFENCE, LASER = "defence", "laser"
 _BOXES = (1, 150)  # hull and glowing blocks
 _WEDGES = (100, 151)  # those with the same profile all along
@@ -195,7 +195,7 @@ def _wanted(own: list[Block], blocks: list[Block], both: bool, length: float) ->
         if both and axis != 0 and abs(centre[0]) <= 0.1 * edge:
             centre[0] = 0.0
         # the larger one in the middle between two sizes
-        size = min(reversed(SIZES), key=lambda s: abs(s - edge))
+        size = min(reversed(SIZES), key=lambda s: round(abs(s - edge), 2))
         places.append(_Place(centre, size, axis, direction))
     for one, other in itertools.combinations(places, 2):
         if (one.axis == other.axis == 1 and one.direction != other.direction
