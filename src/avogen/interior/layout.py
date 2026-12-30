@@ -129,8 +129,8 @@ _GYRO_AXES = ((1, 3), (3, 5), (5, 1))
 # that is not enough. It still has to speed up and brake: with this many m/s² and this share of
 # what it had.
 _NIMBLE, _MOST_GYROS = 2 * np.pi / 12, 6.0
-_LIVELY, _LIVELY_SHARE = 25.0, 0.6
-_GYRO_ROUNDS = 4
+_LIVELY, _LIVELY_SHARE = 20.0, 0.6
+_GYRO_ROUNDS = 5
 _THINNER = {"high": "medium", "medium": "low"}
 
 
@@ -1266,6 +1266,8 @@ def build_interior(ship: Ship, options: InteriorOptions,
             best, gyros, wanted = found, wanted, 0.0
         elif thinner:  # with less weight and more room it may work
             options, thinner, wanted = replace(options, armor=thinner), None, 0.85 * wanted
+        elif wanted > 1.5 * gyros:  # too much for the engines: about halfway
+            wanted = float(np.sqrt(wanted * gyros))
         else:
             break
     return best

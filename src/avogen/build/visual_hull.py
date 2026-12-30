@@ -9,6 +9,9 @@ made from single images has to confirm it: seen from the two sides that its imag
 show, it has to resemble the drawings that are taken for these views. Images that do
 not belong to such a set, like photos, are left out.
 
+Outlines alone make a box of every tube that is thinner than what the front shows. So the shapes
+of the single images also tell how round the cross sections are.
+
 The shape has x as width, y as height and z as length, like a TripoSG shape.
 """
 
@@ -18,7 +21,8 @@ import numpy as np
 import trimesh
 from PIL import Image
 from scipy import ndimage, sparse
-from scipy.spatial import cKDTree
+from scipy.spatial import ConvexHull, cKDTree
+from scipy.special import gamma
 
 from avogen.build.views import Stopped
 
@@ -45,6 +49,15 @@ _POINTS = 20_000
 # largest ones only
 _CRUMB, _PIECES = 0.01, 20
 _SMOOTHING = 8
+# cross sections are rounded that fill their box more than this, as far as the shapes of the
+# single images fill theirs less than _SQUARE; both as shares of the box
+_BOXY, _SQUARE = 0.8, 0.93
+# points of the surface this far before and behind a cross section tell its shape (share of the
+# length), at least so many; and the cells before and behind it whose median counts
+_SLAB, _LEAST_POINTS, _AROUND = 0.02, 25, 8
+# cross sections thinner than so many cells, or wider than this multiple of their height (or the
+# other way round), stay as they are: a disc or a wing is no tube
+_THIN, _FLAT = 5, 1.5
 
 _SIDE, _TOP, _FRONT = range(3)
 # (axis along the columns, axis up the rows) of each kind of view, of (length, width, height)
@@ -184,11 +197,9 @@ def _plain(outline: np.ndarray) -> float:
         _overlap(x[:, None]**power + y[None]**power <= 1, outline) for power in (1, 2, 4, 50))
 
 
-def _confirms(reading: tuple, points: np.ndarray, outlines: dict, sizes: np.ndarray) -> bool:
-    """Whether the shape made from this image, whose x and y are those of the image, shows the
-    two other outlines from its other sides."""
-    if not len(points):
-        return False
+def _placed(reading: tuple, points: np.ndarray, outlines: dict, sizes: np.ndarray) -> tuple:
+    """(overlap with the outline of its image, points as (length, width, height), signs that
+    mirror them) for the shape made from this image, whose x and y are those of the image."""
     kind, _, _, turned, _ = reading
     x, y, depth = points.T
     if turned:
@@ -207,8 +218,20 @@ def _confirms(reading: tuple, points: np.ndarray, outlines: dict, sizes: np.ndar
         fits = _overlap(_seen(placed * mirrored, kind, sizes), wide[kind])
         if fits > own:
             own, signs = fits, mirrored
+    return own, placed, signs
+
+
+def _confirms(reading: tuple, points: np.ndarray, outlines: dict, sizes: np.ndarray) -> bool:
+    """Whether the shape made from this image shows the two other outlines from its other
+    sides."""
+    if not len(points):
+        return False
+    own, placed, signs = _placed(reading, points, outlines, sizes)
     if own < _OWN:
         return False
+    kind = reading[0]
+    away = 3 - sum(_AXES[kind])
+    wide = {own: np.pad(outline, _FEW_CELLS) for own, outline in outlines.items()}
 
     def shows(other: int) -> bool:
         outline, seen = outlines[other], _seen(placed * signs, other, sizes)
@@ -263,6 +286,81 @@ def _drawn_backwards(readings: list, outlines: dict, sizes: np.ndarray) -> bool:
             fits = [_overlap(m, outlines[kind]) for m in _mirrorings(own)]
             votes += 1 if max(fits[2:]) > max(fits[:2]) else -1
     return votes > 0
+
+
+def _rounded(cells: np.ndarray, shapes: list, sizes: np.ndarray) -> np.ndarray:
+    """The cells (length, width, height) with round cross sections where the shapes have them.
+    shapes: (kind of view, points around 0) of single images seen from the side or above."""
+    count = np.array(cells.shape)
+    shapes = [(_AXES[kind][1], points[np.argsort(points[:, 0])] / sizes) for kind, points in shapes]
+    tubes, last = [], []  # the cross sections of every tube: [slice, box, share or None]
+    for at in range(len(cells)):
+        labels, _ = ndimage.label(cells[at])
+        now = []
+        for n, box in enumerate(ndimage.find_objects(labels), 1):
+            own = labels[box] == n
+            if (min(own.shape) < _THIN or max(own.shape) > _FLAT * min(own.shape)
+                    or own.mean() < _BOXY):
+                continue
+            tube = next((t for t, b in last if _boxes_overlap(b, box) > 0.5), None)
+            if tube is None:
+                tubes.append(tube := [])
+            tube.append((at, box, _share(shapes, (at + 0.5) / count[0] - 0.5, box, count)))
+            now.append((tube, box))
+        last = now
+    result = cells.copy()
+    for tube in tubes:
+        known = [(at, share) for at, _, share in tube if share is not None]
+        for at, box, _ in tube:
+            near = [share for other, share in known if abs(other - at) <= _AROUND]
+            if not near and known:
+                near = [min(known, key=lambda k: abs(k[0] - at))[1]]
+            if not near or (share := float(np.median(near))) >= _SQUARE:
+                continue
+            u, v = (np.abs((np.arange(s.stop - s.start) + 0.5) * 2 / (s.stop - s.start) - 1)
+                    for s in box)
+            power = _power(share)
+            result[at][box] &= u[:, None] ** power + v[None] ** power <= 1
+    # what an outline shows has to stay
+    for axis in range(3):
+        gone = ndimage.binary_opening(cells.any(axis) & ~result.any(axis), np.ones((2, 2)))
+        result |= cells & np.expand_dims(gone, axis)
+    return result
+
+
+def _boxes_overlap(one: tuple, other: tuple) -> float:
+    shared = np.prod([max(min(a.stop, b.stop) - max(a.start, b.start), 0)
+                      for a, b in zip(one, other)])
+    areas = [np.prod([s.stop - s.start for s in box]) for box in (one, other)]
+    return shared / (sum(areas) - shared)
+
+
+def _share(shapes: list, at: float, box: tuple, count: np.ndarray) -> float | None:
+    """The share of its box that this cross section fills in the shapes; None if none has it
+    on its own. at: along the length, from -0.5 to 0.5."""
+    found = []
+    for axis, points in shapes:
+        near = points[slice(*np.searchsorted(points[:, 0], (at - _SLAB, at + _SLAB)))][:, 1:]
+        span = box[axis - 1]
+        low, high = span.start / count[axis] - 0.5, span.stop / count[axis] - 0.5
+        margin = 0.15 * (high - low)
+        across = near[:, axis - 1]
+        inside = (across > low - margin) & (across < high + margin)
+        beside = ((across > low - 2 * margin) & (across < high + 2 * margin)).sum() - inside.sum()
+        own = near[inside]
+        if len(own) < _LEAST_POINTS or beside > 0.03 * len(own):
+            continue
+        extent = np.ptp(own, 0)
+        if extent[axis - 1] < 0.7 * (high - low) or extent.min() <= 0:
+            continue
+        found.append(ConvexHull(own).volume / extent.prod())
+    return float(np.mean(found)) if found else None
+
+
+def _power(share: float) -> float:
+    """The exponent of the rounded box (2: an ellipse) that fills this share of its box."""
+    powers = np.linspace(2, 12, 101)
+    return float(np.interp(share, gamma(1 + 1 / powers) ** 2 / gamma(1 + 2 / powers), powers))
 
 
 def _joined(cells: np.ndarray, check=lambda: None) -> np.ndarray:
@@ -356,7 +454,15 @@ def shape(
     else:
         return None
     outlines = _mirrored(_outlines(readings, sizes, _CELLS), way)
-    cells = _joined(_filled(outlines), check).transpose(1, 2, 0)  # (x, y, z)
+    shapes = []
+    for reading in readings:
+        if reading[0] != _FRONT and len(points(reading[1])):
+            few = _mirrored(_outlines(readings, sizes, _FEW_CELLS), way)
+            own, placed, signs = _placed(reading, points(reading[1]), few, sizes)
+            if own >= _OWN:
+                shapes.append((reading[0], placed * signs))
+    cells = _rounded(_filled(outlines), shapes, sizes)
+    cells = _joined(cells, check).transpose(1, 2, 0)  # (x, y, z)
     if _drawn_backwards(readings, outlines, sizes):
         cells = cells[::-1, :, ::-1]
     check()

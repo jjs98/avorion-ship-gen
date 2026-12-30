@@ -154,3 +154,38 @@ def test_loose_pieces_are_joined_and_crumbs_dropped():
 
     with pytest.raises(Stopped):
         visual_hull._joined(cells, stop)
+
+
+def tube(round_):
+    """Points (length, width, height) on a tube along the length, 1 long and 0.2 wide."""
+    turn = np.random.default_rng(0).uniform(0, 2 * np.pi, 20_000)
+    across = np.stack([np.cos(turn), np.sin(turn)], 1)
+    if not round_:
+        across /= np.abs(across).max(1, keepdims=True)
+    return np.column_stack([np.linspace(-0.5, 0.5, len(turn)), 0.1 * across])
+
+
+@pytest.mark.parametrize("kind", [visual_hull._SIDE, visual_hull._TOP])
+@pytest.mark.parametrize("round_, share", [(True, np.pi / 4), (False, 1)])
+def test_a_tube_gets_the_cross_section_of_the_single_shape(kind, round_, share):
+    cells = np.zeros((100, 100, 100), bool)
+    cells[:, 40:60, 40:60] = True
+    shapes = [(kind, tube(round_))]
+    # the view from the front shows a box: it stays one but for single cells
+    assert visual_hull._rounded(cells, shapes, np.ones(3)).sum() > 0.95 * cells.sum()
+    cells[90:, 30:70, 30:70] = True  # now this hides it
+    result = visual_hull._rounded(cells, shapes, np.ones(3))
+    assert result[:85].sum() / cells[:85].sum() == pytest.approx(share, abs=0.04)
+    for axis in range(3):
+        assert (result.any(axis) == cells.any(axis)).all()
+
+
+def test_only_tubes_are_rounded_and_only_with_a_shape_that_shows_them():
+    cells = np.zeros((100, 100, 100), bool)
+    cells[:, 30:70, 40:60] = True  # flat
+    points = tube(True) * (1, 2, 1)
+    assert (visual_hull._rounded(cells, [(visual_hull._TOP, points)], np.ones(3)) == cells).all()
+    cells[:, 30:40] = cells[:, 60:70] = False
+    assert (visual_hull._rounded(cells, [], np.ones(3)) == cells).all()
+    # the shape is wider there: the tube is not on its own
+    assert (visual_hull._rounded(cells, [(visual_hull._TOP, points)], np.ones(3)) == cells).all()
