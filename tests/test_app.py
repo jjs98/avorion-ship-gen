@@ -141,12 +141,13 @@ def test_catalog_knows_every_block_type():
 
 
 @pytest.mark.parametrize("type_id,name,group", [
-    (1, "Hülle", "huelle"),
-    (100, "Hülle, Schräge", "huelle"),
-    (108, "Hülle, verdrehte Ecke 1", "huelle"),
+    (1, "Smart-Hülle", "huelle"),
+    (100, "Smart-Hülle, Schräge", "huelle"),
+    (108, "Smart-Hülle, verdrehte Ecke 1", "huelle"),
     (105, "Panzerung, Ecke", "panzerung"),
     (116, "Quartier, Innenecke", "crew"),
-    (126, "Einfache Hülle, Außenecke", "huelle"),
+    (122, "Fensterlose Hülle", "huelle"),
+    (126, "Hülle, Außenecke", "huelle"),
     (564, "Leuchtgestein, Außenecke", "sonstiges"),
     (25, "Gepanzerte Turmbasis, Schräge", "sonstiges"),
     (3, "Triebwerk", "antrieb"),

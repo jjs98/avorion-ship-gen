@@ -93,9 +93,9 @@ def volume(blocks):
     return sum(float(np.prod(b.size)) for b in blocks)
 
 
-def test_switched_off_leaves_the_ship_as_it_is():
+def test_switched_off_leaves_the_hull_alone():
     result = build_interior(SHIP, InteriorOptions(enabled=False))
-    assert result.ship is SHIP and result.placed == {} and result.values.mass > 0
+    assert result.ship == layout._bare(SHIP).ship and result.placed == {} and result.values.mass > 0
 
 
 @pytest.mark.parametrize("ship_class", list(CLASSES))
@@ -599,7 +599,7 @@ def test_a_hull_with_gaps_stays_without_interior():
     far = apart.blocks[0]
     apart.blocks.append(Block(9, far.id, (20, 0, 0), (21, 1, 1), 1, 0, 1, 3, GREY))
     result = build_interior(apart, InteriorOptions())
-    assert result.ship is apart and result.placed == {} and result.notes
+    assert result.ship == layout._bare(apart).ship and result.placed == {} and result.notes
 
 
 @pytest.mark.parametrize("armor", ["none", "high"])
@@ -757,7 +757,7 @@ def test_a_hull_without_room_for_blocks_says_what_to_do(monkeypatch):
     full = ship_of(*[box(b.lower, b.upper, b.color) for b in hull.blocks], *filler)
     assert len(full.blocks) > 2000
     result = build_interior(full, InteriorOptions())
-    assert result.ship is full and any("Farbdetails" in note for note in result.notes)
+    assert result.ship == layout._bare(full).ship and any("Farbdetails" in note for note in result.notes)
 
 
 @pytest.mark.parametrize("armor", [None, "none"])
@@ -1045,3 +1045,16 @@ def test_a_compact_fighter_keeps_its_armour():
     ship = ship_of(box((-3, -2, -10), (3, 2, 10)))
     result = build_interior(ship, InteriorOptions(ship_class="fighter"))
     assert any(b.type in layout._ARMOR_TYPES for b in result.ship.blocks)
+
+
+@pytest.mark.parametrize("enabled", [True, False])
+@pytest.mark.parametrize("armor", ["none", "low"])
+def test_the_hull_has_no_windows_and_no_computing_power(armor, enabled):
+    wedge = slope((-2, -2, -4), (2, 2, 0), RED, (1, -2), (2, 0))
+    ship = ship_of(wedge, box((-2, -2, 0), (2, 2, 12)))
+    result = build_interior(ship, InteriorOptions(armor=armor, enabled=enabled))
+    assert not {b.type for b in result.ship.blocks} & {*layout.PLAIN_OF}
+    assert any(b.type == 122 for b in result.ship.blocks)
+    if not enabled:
+        assert result.values.processing_power == result.values.energy_use == 0
+        assert result.values.mass == pytest.approx(layout.ship_values(ship).mass)

@@ -21,8 +21,11 @@ BOX_STATS = {
 PLACE_ENERGY = ("Academy", "CloningPod")
 # blocks whose values go with the whole box, whatever the volume factor of the type
 FULL_VOLUME = ("Hangar",)
-# hull blocks of all shapes, and quarters of all shapes
+# hull blocks of all shapes ("Smart" in the game), the same without computing power and without
+# windows, and quarters of all shapes
 HULL_IDS = (1, 2, 100, 101, 102, 103, 108, 109, 112)
+PLAIN_OF = {1: 122, 2: 122, 100: 123, 101: 124, 102: 125, 103: 126, 108: 128, 109: 129, 112: 127}
+PLAIN_IDS = range(121, 130)
 QUARTERS_IDS = (6, 114, 115, 116, 117, 118, 119, 120)
 # speed and turning were measured up to this length
 MEASURED_SIZE = 155
@@ -66,6 +69,8 @@ GLOW_IDS = range(150, 158)
 # price and resources are the same
 _GLOW = {"density": 1 / 3, "durability": 1 / 4, "processing_power": 0, "energy_required": 0,
          "energy_drain": 0}
+# plain hull measured on the server in all materials: all else is as of the smart one
+_PLAIN = ("processing_power", "energy_required", "energy_drain")
 GLASS_IDS = range(170, 178)
 # of glass only the density is measured, as a share of the hull; else it is taken for hull
 _GLASS_DENSITY = 1 / 3
@@ -86,7 +91,11 @@ class Part:
 
 @functools.cache
 def _raw_data() -> dict:
-    return json.loads(DATA_FILE.read_text(encoding="utf-8"))
+    data = json.loads(DATA_FILE.read_text(encoding="utf-8"))
+    hull = data["components"]["Hull"]
+    data["components"]["PlainHull"] = {**hull, "type": PLAIN_IDS[0], **{
+        key: dict.fromkeys(hull[key], 0.0) for key in _PLAIN}}
+    return data
 
 
 @functools.cache
@@ -123,6 +132,8 @@ def component_of(type_id: int, data: dict) -> tuple[str, bool]:
         return "Hull", False
     if type_id in GLOW_IDS and "Glow" in data["components"]:
         return "Glow", False
+    if type_id in PLAIN_IDS:
+        return "PlainHull", False
     if type_id in GLASS_IDS and "Glass" in data["components"]:
         return "Glass", True
     if type_id in QUARTERS_IDS:

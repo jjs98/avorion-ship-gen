@@ -24,7 +24,7 @@ KINDS = {
 OF_CLASS = {"warship": "quad", "fighter": "gatling", "freighter": "twin", "miner": "mining"}
 # the sizes of turrets go in these steps
 _STEP = 0.5
-_PAINTED = (1, 2, 8, *range(100, 110))  # hull and armour, which show the colours of a ship
+_PAINTED = (1, 2, 8, *range(100, 110), *range(121, 130))  # hull and armour, which show the colours of a ship
 _CORNER = math.sqrt(2) - 1  # of an octagon, as a share of its half width
 _LEAST, _VIVID = 0.01, 0.35  # share of the hull and saturation of an accent colour
 _X, _Y, _Z = range(3)

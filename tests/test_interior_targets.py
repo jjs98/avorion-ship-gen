@@ -12,6 +12,7 @@ from avogen.blockshapes import block_vertices
 from avogen.build.hull import MAX_BLOCKS, check_ship, link
 from avogen.interior import layout
 from avogen.interior.layout import build_interior
+from avogen.interior.layout import _bare
 from avogen.interior.options import CLASSES, InteriorOptions
 from avogen.interior.targets import (
     AGILITY, FIGHTER_SPACE, KNOWLEDGE, Targets, build_with_targets, impossible,
@@ -270,7 +271,7 @@ def test_without_an_interior_there_is_no_speed():
     options = InteriorOptions(enabled=False)
     assert impossible(options, Targets(min_speed=300, min_torpedoes=5, min_slots=3))
     result = build_with_targets(HULL, options, Targets(min_speed=300))
-    assert result.result.ship is HULL and not check(result, "speed").met
+    assert result.result.ship == _bare(HULL).ship and not check(result, "speed").met
 
 
 @pytest.mark.parametrize("field", [

@@ -6,10 +6,10 @@ from avogen.blockshapes import SHAPES_FILE, shape_from_name
 
 # family (type name without the shape) -> (German name, group)
 FAMILIES = {
-    "Hull": ("Hülle", "huelle"),
-    "BlankHull": ("Blankhülle", "huelle"),
-    "DumbHull": ("Einfache Hülle", "huelle"),
-    "DumbBlankHull": ("Einfache Blankhülle", "huelle"),
+    "Hull": ("Smart-Hülle", "huelle"),
+    "BlankHull": ("Fensterlose Smart-Hülle", "huelle"),
+    "DumbHull": ("Hülle", "huelle"),
+    "DumbBlankHull": ("Fensterlose Hülle", "huelle"),
     "Armor": ("Panzerung", "panzerung"),
     "Engine": ("Triebwerk", "antrieb"),
     "Thruster": ("Steuerdüse", "antrieb"),

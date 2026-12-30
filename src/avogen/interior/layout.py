@@ -30,7 +30,7 @@ from avogen.interior.options import (
 )
 from avogen.interior.surface import _SLIM, Surface
 from avogen.interior.values import (
-    GLOW_IDS, Values, load_data, ship_values, usable_material,
+    GLOW_IDS, PLAIN_IDS, PLAIN_OF, Values, load_data, ship_values, usable_material,
 )
 from avogen.shipfile import Block, Ship
 
@@ -1205,6 +1205,17 @@ def _fewer_colors(blocks: list) -> list:
     return [replace(b, color=renamed[b.color]) if b.color in renamed else b for b in blocks]
 
 
+def _without_windows(blocks: list) -> list:
+    """The blocks with the hull that has neither windows nor computing power."""
+    return [replace(b, type=PLAIN_OF[b.type]) if b.type in PLAIN_OF else b for b in blocks]
+
+
+def _bare(ship: Ship, notes=()) -> InteriorResult:
+    """The hull alone."""
+    ship = replace(ship, blocks=_without_windows(ship.blocks))
+    return InteriorResult(ship, ship_values(ship), {}, [*notes])
+
+
 def _brightened(blocks: list, hull_material: int) -> list:
     """Colours for the game: each block for its material, unless that needs too many colours."""
     for material in (None, hull_material):
@@ -1290,7 +1301,7 @@ def _build(ship: Ship, options: InteriorOptions, analysis: Analysis,
     if not ship.blocks:
         raise ValueError("Das Schiff hat keine Blöcke, ein Innenleben ist nicht möglich.")
     if not options.enabled:
-        return InteriorResult(ship, ship_values(ship))
+        return _bare(ship)
     spec = CLASSES[options.ship_class]
     notes: list[str] = []
     level = options.armor or spec.armor
@@ -1328,7 +1339,7 @@ def _build(ship: Ship, options: InteriorOptions, analysis: Analysis,
             f"Die Hülle hat schon {len(ship.blocks)} Blöcke, für ein Innenleben ist kein Platz "
             f"mehr (höchstens {MAX_BLOCKS}). Weniger Farbdetails oder eine niedrigere "
             "Detailstufe wählen.")
-        return InteriorResult(ship, ship_values(ship), {}, notes)
+        return _bare(ship, notes)
     if number:
         notes.append("Wegen der Blockzahl ist das Innenleben gröber aufgeteilt.")
     if not level.optional and (options.extras or any(n not in _MANDATORY for n in shares)):
@@ -1357,6 +1368,7 @@ def _build(ship: Ship, options: InteriorOptions, analysis: Analysis,
         notes.append("Kein Triebwerk ist von hinten zu sehen: das Heck hat keine ebene Fläche dafür.")
 
     blocks = centred(blocks, {1: ARMOR_TYPE, **ARMOR_OF} if options.armor != "none" else {})
+    blocks = _without_windows(blocks)
     values = ship_values(Ship(blocks))
     if values.energy_yield < values.energy_use * (1 + spec.reserve):
         notes.append("Die Energie reicht nicht mit der geplanten Reserve.")
@@ -1371,8 +1383,7 @@ def _build(ship: Ship, options: InteriorOptions, analysis: Analysis,
         loose = [b for k, b in enumerate(blocks) if k not in held]
         shining = [hull.grid.bounds(c.box) for c in packing.cubes if c.name == "Glow"]
         if loose and len(loose) <= _CRUMBS * len(blocks) and all(
-                (b.type in (1, 2) or b.type in _ARMOR_TYPES or b.type in ARMOR_OF
-                 or b.type in GLOW_IDS) and _beside(b, shining) for b in loose):
+                (b.type in PLAIN_IDS or b.type in _ARMOR_TYPES or b.type in GLOW_IDS) and _beside(b, shining) for b in loose):
             blocks, shapes = ([v for k, v in enumerate(items) if k in held]
                               for items in (blocks, shapes))
     try:
@@ -1382,7 +1393,7 @@ def _build(ship: Ship, options: InteriorOptions, analysis: Analysis,
             analysis.cut = False
             return _build(ship, options, analysis, gyros)
         notes.append("Die Blöcke der Hülle hängen nicht sauber zusammen: ohne Innenleben.")
-        return InteriorResult(ship, ship_values(ship), {}, notes)
+        return _bare(ship, notes)
     result.accumulate_health, result.convex = ship.accumulate_health, ship.convex
     inside = float(hull.volumes[packing.taken & hull.inner_usable].sum())
     return InteriorResult(

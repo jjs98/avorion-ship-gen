@@ -104,10 +104,10 @@ def test_glowing_blocks_have_the_measured_values():
 
 
 def test_unknown_blocks_count_as_hull_and_are_named():
-    values = ship_values(Ship([one(0), one(121, lower=(4, 0, 0), upper=(8, 4, 4))]))
+    values = ship_values(Ship([one(0), one(16, lower=(4, 0, 0), upper=(8, 4, 4))]))
     hull = ship_values(Ship([one(1, upper=(8, 4, 4))]))
     assert values.mass == pytest.approx(hull.mass)
-    assert values.estimated and "0" in values.estimated[0] and "121" in values.estimated[0]
+    assert values.estimated and "0" in values.estimated[0] and "16" in values.estimated[0]
 
 
 def test_places_are_rounded_once_for_the_ship():
