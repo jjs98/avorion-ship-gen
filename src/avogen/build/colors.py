@@ -78,6 +78,9 @@ _STRONGEST = 90  # percentile
 # a paint with a hue of its own is an accent too up to this share; from the second share on its
 # marks are so large that their own typical colour is meant
 _ACCENT_MOST, _ACCENT_LARGE = 0.25, 0.02
+# only from this share on if that colour is washed out: less than this part as saturated as the
+# strongest pixels, as around small lights
+_WASHED_LARGE, _WASHED = 0.03, 0.6
 _ACCENT_SPOT, _ACCENT_SPOT_SHARE = 4, 1e-4  # pixels that hang together
 # accents look pale on a ship: their distance from grey grows by this, at the same brightness
 _ACCENT_BOOST = 1.5
@@ -897,14 +900,17 @@ def _accents(rgb, lit, labels, palette, pixels, max_colors: int):
             continue
         alike, colours = strong[alike], np.concatenate(colours_of)[alike]
         chroma = np.hypot(alike[:, 1], alike[:, 2])
-        if group.mean() >= _ACCENT_LARGE:
+        strong_colour = _saturated(
+            np.median(colours[chroma >= np.percentile(chroma, _STRONGEST)], axis=0))
+        typical = group & (np.hypot(lab[:, 1], lab[:, 2]) >= np.percentile(
+            np.hypot(lab[:, 1], lab[:, 2])[group], _STRONGEST) / 2)
+        washed = _saturation(np.median(lit[typical], axis=0)) < _WASHED * _saturation(strong_colour)
+        if group.mean() >= (_WASHED_LARGE if washed else _ACCENT_LARGE):
             # pixels that are mixed with the surroundings are those of the nearer colour
-            colourful = np.hypot(lab[:, 1], lab[:, 2])
-            group &= colourful >= np.percentile(colourful[group], _STRONGEST) / 2
+            group = typical
             colour = tuple(int(v) for v in np.round(np.median(lit[group], axis=0)))
         else:
-            colour = _saturated(
-                np.median(colours[chroma >= np.percentile(chroma, _STRONGEST)], axis=0))
+            colour = strong_colour
         found.append((group, colour))
     if not found:
         return *(given if own.any() else (labels, palette)), ()
@@ -940,6 +946,10 @@ def _spots(alike: np.ndarray, core: np.ndarray) -> np.ndarray:
     sizes = np.bincount(spots.ravel())
     sizes[0] = 0
     return sizes[spots[core]] >= max(_ACCENT_SPOT, core.sum() * _ACCENT_SPOT_SHARE)
+
+
+def _saturation(colour) -> float:
+    return 1 - min(colour) / max(*colour, 1)
 
 
 def _saturated(colour: np.ndarray) -> tuple[int, int, int]:

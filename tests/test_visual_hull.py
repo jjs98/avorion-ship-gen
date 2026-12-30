@@ -189,3 +189,29 @@ def test_only_tubes_are_rounded_and_only_with_a_shape_that_shows_them():
     assert (visual_hull._rounded(cells, [], np.ones(3)) == cells).all()
     # the shape is wider there: the tube is not on its own
     assert (visual_hull._rounded(cells, [(visual_hull._TOP, points)], np.ones(3)) == cells).all()
+
+
+def test_what_only_seems_to_stand_on_a_disc_is_removed():
+    # a disc with a bridge in the middle, and two rods behind that are as high as the bridge
+    real = np.zeros((100, 100, 100), bool)
+    length, width = np.ogrid[:100, :100]
+    real[(length - 70)**2 + (width - 50)**2 <= 28**2, 45:50] = True
+    real[(length - 70)**2 + (width - 50)**2 <= 8**2, 50:60] = True
+    for at in (28, 64):
+        real[:35, at:at + 8, 50:60] = True
+    real[20:50, 47:53, 45:50] = True
+    cells = (real.any(1)[:, None, :] & real.any(2)[:, :, None]) & real.any(0)[None]
+    beside = np.s_[65:75, 28:36, 51:60]
+    assert cells[beside].all()  # the outlines have the rods there too
+    # what the AI makes of the side view: one rod in the middle
+    seen = real.copy()
+    seen[:42] = False
+    seen[:35, 46:54, 50:60] = True
+    points = (np.argwhere(seen) + 0.5) / 100 - 0.5
+    result = visual_hull._slimmed(cells, [(visual_hull._SIDE, points)], np.ones(3))
+    assert not result[beside].any()
+    assert result[real].mean() > 0.98
+    for axis in range(3):
+        assert (result.any(axis) != cells.any(axis)).mean() < 0.002
+    # without a shape of the side view nothing is known
+    assert (visual_hull._slimmed(cells, [(visual_hull._TOP, points)], np.ones(3)) == cells).all()

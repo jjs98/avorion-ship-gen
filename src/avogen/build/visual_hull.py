@@ -10,7 +10,10 @@ show, it has to resemble the drawings that are taken for these views. Images tha
 not belong to such a set, like photos, are left out.
 
 Outlines alone make a box of every tube that is thinner than what the front shows. So the shapes
-of the single images also tell how round the cross sections are.
+of the single images also tell how round the cross sections are. And outlines fill places where
+two parts only seem to meet, such as the one above a disc at the height of its bridge, where
+the front shows engines that are far behind. There the shape of the side view tells how wide
+the ship is at every height.
 
 The shape has x as width, y as height and z as length, like a TripoSG shape.
 """
@@ -58,6 +61,10 @@ _SLAB, _LEAST_POINTS, _AROUND = 0.02, 25, 8
 # cross sections thinner than so many cells, or wider than this multiple of their height (or the
 # other way round), stay as they are: a disc or a wing is no tube
 _THIN, _FLAT = 5, 1.5
+# the shape of a side view tells the width at a height if its widest place there is as wide as in
+# the outlines up to this factor; what reaches this much further than it is cut off
+# (only cross sections this many times wider than high: a disc or wings)
+_ALIKE, _SPARE, _WIDE = 1.5, 1.05, 2.5
 
 _SIDE, _TOP, _FRONT = range(3)
 # (axis along the columns, axis up the rows) of each kind of view, of (length, width, height)
@@ -288,6 +295,55 @@ def _drawn_backwards(readings: list, outlines: dict, sizes: np.ndarray) -> bool:
     return votes > 0
 
 
+def _slimmed(cells: np.ndarray, shapes: list, sizes: np.ndarray) -> np.ndarray:
+    """The cells (length, width, height) without what stands out at heights where the shapes of
+    side views are narrow, as far as all outlines stay. shapes: as for _rounded."""
+    result = cells.copy()
+    _, wide, high = cells.shape
+    away = np.abs((np.arange(wide) + 0.5) / wide - 0.5)  # from the middle, share of the width
+    for kind, points in shapes:
+        if kind != _SIDE:
+            continue
+        points = points[np.argsort(points[:, 0])] / sizes
+        height = np.clip(((points[:, 2] + 0.5) * high).astype(int), 0, high - 1)
+        for at in range(len(cells)):
+            place = (at + 0.5) / len(cells) - 0.5
+            near = slice(*np.searchsorted(points[:, 0], (place - _SLAB, place + _SLAB)))
+            reach = np.zeros(high)
+            np.maximum.at(reach, height[near], np.abs(points[near, 1]))
+            reach = ndimage.maximum_filter1d(reach, 3)
+            labels, _ = ndimage.label(cells[at])
+            # the engines beside the middle are not judged
+            middle = [n for n in np.unique(labels[wide // 2 - 1:wide // 2 + 1]) if n and
+                      _spread(labels == n, sizes) > _WIDE]
+            own = np.isin(labels, middle)
+            rows = own.any(0) & (reach > 0)
+            if not rows.any():
+                continue
+            widest = away[own.any(1)].max()
+            factor = widest / reach[rows].max()
+            if not 1 / _ALIKE < factor < _ALIKE:
+                continue
+            allowed = np.where(rows, factor * reach * _SPARE + 1 / wide, np.inf)
+            result[at] &= ~(own & (away[:, None] > allowed))
+    return _shown(result, cells)
+
+
+def _spread(section: np.ndarray, sizes: np.ndarray) -> float:
+    """How many times wider than high a cross section (width, height) is."""
+    wide, high = (np.count_nonzero(section.any(axis)) / section.shape[1 - axis] * sizes[2 - axis]
+                  for axis in (1, 0))
+    return wide / high
+
+
+def _shown(result: np.ndarray, cells: np.ndarray) -> np.ndarray:
+    """The result with those of the cells that an outline needs."""
+    for axis in range(3):
+        gone = ndimage.binary_opening(cells.any(axis) & ~result.any(axis), np.ones((2, 2)))
+        result = result | cells & np.expand_dims(gone, axis)
+    return result
+
+
 def _rounded(cells: np.ndarray, shapes: list, sizes: np.ndarray) -> np.ndarray:
     """The cells (length, width, height) with round cross sections where the shapes have them.
     shapes: (kind of view, points around 0) of single images seen from the side or above."""
@@ -321,11 +377,7 @@ def _rounded(cells: np.ndarray, shapes: list, sizes: np.ndarray) -> np.ndarray:
                     for s in box)
             power = _power(share)
             result[at][box] &= u[:, None] ** power + v[None] ** power <= 1
-    # what an outline shows has to stay
-    for axis in range(3):
-        gone = ndimage.binary_opening(cells.any(axis) & ~result.any(axis), np.ones((2, 2)))
-        result |= cells & np.expand_dims(gone, axis)
-    return result
+    return _shown(result, cells)
 
 
 def _boxes_overlap(one: tuple, other: tuple) -> float:
@@ -461,7 +513,7 @@ def shape(
             own, placed, signs = _placed(reading, points(reading[1]), few, sizes)
             if own >= _OWN:
                 shapes.append((reading[0], placed * signs))
-    cells = _rounded(_filled(outlines), shapes, sizes)
+    cells = _rounded(_slimmed(_filled(outlines), shapes, sizes), shapes, sizes)
     cells = _joined(cells, check).transpose(1, 2, 0)  # (x, y, z)
     if _drawn_backwards(readings, outlines, sizes):
         cells = cells[::-1, :, ::-1]

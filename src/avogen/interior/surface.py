@@ -370,7 +370,9 @@ class Surface:
         most = _HOUSINGS if limit is None else min(limit, _HOUSINGS)
         rear = float(self.grid.lines[2][stern.end[stern.end >= 0].min()])
         lit = self._lit(stern, rear)
+        ahead = []
         if lit is not None:
+            ahead = self._ahead(stern, rear)
             stern.open &= lit
             if _housing(stern) is None:
                 stern.least = 0.0
@@ -393,7 +395,25 @@ class Surface:
             if not patches or shown >= share * patches[0][0] and forward <= _AHEAD:
                 patches.append(found)
             stern.close(found, _MARGIN if lit is None else 0)
+        if lit is not None:
+            patches = [*ahead, *patches][:most]
         return stern, patches, lit is not None
+
+    def _ahead(self, stern: "_Stern", rear: float) -> list:
+        """The largest engine faces if they end so far before the stern that lights there tell
+        nothing about them."""
+        given, found = stern.open.copy(), []
+        while len(found) < _HOUSINGS:
+            face = _housing(stern)
+            if face is None or found and face[0] < _LARGE * found[0][0]:
+                break
+            forward = (float(self.grid.lines[2][face[1]]) - rear) / self.hull.length
+            if not 2 * _ASTERN < forward <= _AHEAD:
+                break
+            found.append(face)
+            stern.close(face, _MARGIN)
+        stern.open[:] = given
+        return found
 
     def _lit(self, stern: "_Stern", rear: float) -> np.ndarray | None:
         """The columns (of the right half) whose end glows at the stern, None if that is only a

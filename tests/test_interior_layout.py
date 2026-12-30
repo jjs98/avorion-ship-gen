@@ -1005,3 +1005,24 @@ def test_a_step_far_ahead_of_the_stern_gets_no_engine():
 def seen_from_behind(ship):
     """The engines with nothing but their light behind them."""
     return [e for e in ship.blocks if e.type == 3 and not standing_behind(ship, e)]
+
+
+@pytest.mark.parametrize("end", [12, 1])
+def test_a_body_that_ends_before_glowing_nacelles_keeps_its_engine(end):
+    # two nacelles with a small light at the stern, two decks of a body between them
+    specs = [box((-3, 1, end), (3, 5, 36)), box((-3, -5, end), (3, -1, 36)),
+             box((-1, -1, end + 8), (1, 1, 34))]
+    for side in (-1, 1):
+        def part(x0, x1, y0, y1, z0, z1, *rest):
+            low, high = sorted((side * x0, side * x1))
+            return box((low, y0, z0), (high, y1, z1), *rest)
+
+        specs += [part(6, 9, -1.5, 1.5, 0, 30), part(3, 6, 1, 1.5, 22, 28),
+                  part(6.5, 8.5, -1, 1, -0.3, 0, "ff56aeff", 150)]
+    ship = build_interior(ship_of(*specs), InteriorOptions()).ship
+    assert check_ship(ship) == []
+    seen = seen_from_behind(ship)
+    assert any(abs(b.lower[0] + b.upper[0]) > 10 for b in seen)
+    middle = [b for b in seen if abs(b.lower[0] + b.upper[0]) < 6]
+    # if the body ends at the stern as well, only what glows there is an engine
+    assert {b.lower[1] > 0 for b in middle} == ({True, False} if end == 12 else set())

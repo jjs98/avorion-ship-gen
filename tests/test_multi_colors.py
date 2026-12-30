@@ -117,3 +117,23 @@ def test_a_frequent_paint_is_not_displaced_by_tiny_marks():
     assert k in result.accents
     # its own colour, not that of its most colourful pixels made stronger
     assert np.abs(np.array(result.palette[k]) - (160, 74, 48)).max() < 25
+
+
+@pytest.mark.parametrize("typical, share, spot, strong", [
+    ((114, 171, 194), 0.025, (30, 170, 235), True),  # washed out around a small light
+    ((114, 171, 194), 0.05, (30, 170, 235), False),
+    ((20, 64, 194), 0.025, (10, 60, 240), False),
+])
+def test_small_washed_out_marks_get_their_strongest_colour(typical, share, spot, strong):
+    lit = np.full((4000, 3), 240.0)
+    marks = int(share * len(lit))
+    lit[:marks] = typical
+    image = np.full((100, 100, 3), 240.0)
+    image[:20, :20] = spot
+    _, palette, accents = coloring._accents(
+        lit, lit, np.zeros(len(lit), int), [(240, 240, 240)],
+        [(image, np.ones((100, 100), bool))], 5)
+    [k] = accents
+    assert near(palette[k], typical) != strong
+    if strong:
+        assert palette[k][2] > 230 and palette[k][0] < 40
