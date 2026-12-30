@@ -60,7 +60,8 @@ _CLOSE = 0.02
 
 UNSURE_NOTE = (
     "Mehrere Bilder passen auf dieselbe Seite der Form und wurden auf verschiedene Seiten "
-    "verteilt. Die Seiten können vertauscht sein.")
+    "verteilt. Die Seiten können vertauscht sein: am besten unter "
+    "jedem Bild die Seite wählen.")
 
 # what an image can show, as the user says it
 FRONT, BACK, LEFT, RIGHT, TOP, BOTTOM = LABELS = (

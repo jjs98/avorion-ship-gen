@@ -8,6 +8,7 @@ import threading
 import time
 from contextlib import contextmanager
 from dataclasses import replace
+from types import SimpleNamespace
 
 import numpy as np
 import pytest
@@ -1132,3 +1133,16 @@ def test_told_sides_are_used_and_can_be_changed(make, two_shapes, monkeypatch):
     assert api.post(build, json={}).status_code == 200
     assert calls[2:] == [{}] and api.store.result(job).shape == 2
     assert api.post(build, json={"sides": ["unten"]}).status_code == 422
+
+
+def test_added_and_missing_sides_are_said():
+    def notes(told, known):
+        return jobs._side_notes(SimpleNamespace(told=told, known=known))
+
+    whole = {1: "top", 2: "left", 3: "front"}
+    assert notes(whole, whole) == []
+    added, guessed = notes({1: "top", 2: "left"}, whole)
+    assert "Bild 3: Vorn" in added and "geraten" in guessed
+    assert len(notes({1: "top", 3: "front"}, whole)) == 1
+    (missing,) = notes({3: "front"}, {3: "front"})
+    assert "Links oder Rechts" in missing and "Oben oder Unten" in missing

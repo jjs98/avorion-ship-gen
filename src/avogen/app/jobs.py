@@ -92,6 +92,8 @@ class JobError(RuntimeError):
         self.status = status
 
 
+_SIDES = {"front": "Vorn", "back": "Hinten", "left": "Links", "right": "Rechts",
+          "top": "Oben", "bottom": "Unten"}
 Side = Literal["auto", "front", "back", "left", "right", "top", "bottom"]
 
 
@@ -159,7 +161,8 @@ class Job:
     interior: InteriorSettings | None = None
     targets: TargetSettings | None = None
     options: "BuildOptions | None" = None  # of the first build, instead of the four above
-    told: dict[int, str] = field(default_factory=dict)  # the sides that choice was made with
+    told: dict[int, str] = field(default_factory=dict)  # the sides the user named
+    known: dict[int, str] = field(default_factory=dict)  # and those found out from them
     # of several images: compared once, and every camera of a pose searched once, by
     # (shape, laid flat, turned over)
     choice: "views.Choice | None" = None
@@ -258,6 +261,25 @@ def _pose(job: "Job", number: int, laid: bool | str, turned_over: bool) -> np.nd
         return job.choice.poses[number]
     matrix = views.LAY_FLAT if laid else np.eye(4)
     return views.TURNED_OVER @ matrix if turned_over else matrix
+
+
+def _side_notes(job: "Job") -> list[str]:
+    """What was found out about the sides of the images, or what the user still has to name."""
+    added = [f"Bild {n}: {_SIDES[side]}" for n, side in job.known.items() if n not in job.told]
+    if added:
+        notes = [f"Aus den Maßen ergänzt: {', '.join(added)}. Falls das nicht stimmt, die Seite "
+                 "unter dem Bild wählen."]
+        if not {"front", "back"} & set(job.told.values()):
+            notes.append("Vorn und Hinten sind dabei geraten: Sitzt das Triebwerk am falschen "
+                         "Ende, die Seite „Vorn“ unter dem richtigen Bild wählen.")
+        return notes
+    missing = [" oder ".join(_SIDES[side] for side in pair)
+               for pair in (("front", "back"), ("left", "right"), ("top", "bottom"))
+               if not set(pair) & set(job.known.values())]
+    if not missing:
+        return []
+    return [f"Für die Form „Alle Ansichten“ fehlt noch die Angabe, welches Bild "
+            f"{' und welches '.join(missing)} zeigt."]
 
 
 def _mesh_file(job: "Job", number: int) -> Path:
@@ -637,10 +659,15 @@ class JobStore:
             with self._lock:
                 step, job.step = job.step, _COMPARING
             try:
-                meshes |= self._combine(job, meshes, masks)
+                job.known = visual_hull.completed(masks, job.told)
+                combined = self._combine(job, meshes, masks)
+                if not combined and job.known != job.told:
+                    job.known = job.told
+                    combined = self._combine(job, meshes, masks)
+                meshes |= combined
                 job.choice = views.choose_told(
-                    meshes, masks, job.told, lambda: job.cancel,
-                    COMBINED in meshes and visual_hull.all_told(job.told.values()),
+                    meshes, masks, job.known, lambda: job.cancel,
+                    COMBINED in meshes and visual_hull.all_told(job.known.values()),
                 ) or views.choose(meshes, masks, lambda: job.cancel)
                 job.cameras = {(*key, False): found for key, found in job.choice.cameras.items()}
                 self._level(job, masks)
@@ -693,7 +720,7 @@ class JobStore:
         job.combine_failed = False
         try:
             path.unlink(missing_ok=True)
-            mesh = visual_hull.shape(masks, meshes, lambda: job.cancel, job.told)
+            mesh = visual_hull.shape(masks, meshes, lambda: job.cancel, job.known)
             if mesh is None:
                 return {}
             data = mesh.export(file_type="glb")
@@ -722,6 +749,8 @@ class JobStore:
             elif not (job.folder / numbered("mesh.glb", n)).is_file():
                 notes.append(f"Aus Bild {n} ließ sich keine 3D-Form erzeugen.")
 
+        if choice and job.told:
+            notes += _side_notes(job)
         path = _mesh_file(job, number)
         mesh = trimesh.load(path, force="mesh")
         solid = len(mesh.faces) > 0 and mesh.area > 0
@@ -798,7 +827,8 @@ class JobStore:
         if key not in job.analyses:
             try:
                 job.analyses[key] = views.analyse(
-                    *_analysis_task(job, key, pictures), stop=lambda: job.cancel, told=set(job.told) if told else None)
+                    *_analysis_task(job, key, pictures), stop=lambda: job.cancel,
+                    told=set(job.known) if told else None)
             except views.Stopped as error:
                 raise BuildError("Abgebrochen.") from error
         return mesh, mirror, notes, pictures[0][1], orient.moved(job.analyses[key], turn)

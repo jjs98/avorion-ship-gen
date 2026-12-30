@@ -38,8 +38,6 @@ _ALIKE = 0.005
 # fit this much better than every other shape. Measured: 0.22 better on a ship whose other
 # shapes are all wrong, 0.01 better on one with a good shape
 _COMBINED_BETTER = 0.05
-# less if the user said what the images show: then its outlines are right
-_TOLD_BETTER = 0.01
 
 
 def can_lie(extents) -> bool:
@@ -277,8 +275,8 @@ def choose_told(
     combined: bool = False,
 ) -> Choice | None:
     """The same if the user said which side some images show: only the shapes of those images
-    count, and the one made from all images if the sides were used for it (combined). None if
-    there is no such shape."""
+    count. The one made from all images is taken if the sides were used for it (combined). None
+    if there is no such shape."""
     poses = {n: sides.pose(told[n], masks[n]) for n in sorted(meshes) if n in told and n in masks}
     if combined:
         poses[COMBINED] = np.eye(4)
@@ -292,10 +290,9 @@ def choose_told(
             for n in poses], stop)()
     found = {n: dict(zip(images, own)) for n, own in zip(poses, values)}
     scores = {n: _score(found[n].values()) for n in poses}
-    if combined and len(scores) > 1:
-        scores[COMBINED] -= _TOLD_BETTER
     return Choice(
-        max(poses, key=scores.get), dict.fromkeys(poses, TOLD),
+        # its outlines are right; what the AI made of one image is a guess from the other sides
+        COMBINED if combined else max(poses, key=scores.get), dict.fromkeys(poses, TOLD),
         {(n, TOLD): own for n, own in found.items()}, {}, poses=poses)
 
 

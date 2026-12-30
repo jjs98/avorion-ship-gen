@@ -30,7 +30,7 @@ from scipy import ndimage, sparse
 from scipy.spatial import ConvexHull, cKDTree
 from scipy.special import gamma
 
-from avogen.build.sides import BACK, BOTTOM, FRONT, LEFT, RIGHT, TOP
+from avogen.build.sides import BACK, BOTTOM, FRONT, LABELS, LEFT, RIGHT, TOP
 from avogen.build.views import Stopped
 
 # cells along the longest side: of the shape, and to find out what the images show
@@ -50,6 +50,8 @@ _TOLD_AGREE, _TOLD_REPRODUCED = 1.25, 0.6
 # an image is rather drawn upright, and a view from above with the bow up or to the right: other
 # ways have to agree, or fit, this much better
 _UPRIGHT, _BOW_FIRST = 0.05, 0.01
+# drawings of opposite sides overlap at least this much: less than _SAME, for thin parts
+_OPPOSITE, _ALIKE_SIZE = 0.6, (80, 80)
 # the shape made from one image has to show its own outline this well, and to confirm each of
 # the two others: of what a plain round or square body would miss of it, it shows this share,
 # and its widths along the common axis go up and down with those of the outline (correlation).
@@ -141,6 +143,64 @@ def _ratio(view: np.ndarray) -> float:
 def all_told(labels) -> bool:
     """Whether the user named an image for every kind of view."""
     return {_KINDS[label] for label in labels} == set(_AXES)
+
+
+def _contradiction(readings: tuple) -> float:
+    """See completed."""
+    rows = np.zeros((len(readings), 3))
+    for row, reading in zip(rows, readings):
+        row[list(_AXES[reading[0]])] = 1, -1
+    ratios = np.array([_ratio(reading[2]) for reading in readings])
+    sizes = np.linalg.lstsq(rows, ratios, rcond=None)[0]
+    wrong = float(np.abs(rows @ sizes - ratios).max())
+    if wrong > np.log(_AGREE):
+        return np.inf
+    for one, other in itertools.combinations(readings, 2):
+        if one[0] == other[0]:
+            first, second = (_resized(own[2], *_ALIKE_SIZE) >= _COVERED for own in (one, other))
+            if max(_overlap(first, m) for m in _mirrorings(second)) < _OPPOSITE:
+                return np.inf
+    return wrong
+
+
+def completed(masks: dict[int, np.ndarray], told: dict[int, str]) -> dict[int, str]:
+    """told with the sides of the other images, so far as length, width and height only agree
+    in one way; told itself if they do not tell. Of opposite sides that nobody named, the one
+    named first in LABELS goes to the first image."""
+    left = [n for n in sorted(masks) if n not in told and masks[n].any()]
+    if not told or not left or any(n not in masks for n in told):
+        return told
+    views = {n: _cropped(mask) for n, mask in masks.items() if mask.any()}
+
+    def possible(number):
+        for label in LABELS:
+            if label in told.values():
+                continue
+            if _KINDS[label] == _SIDE or _overlap(
+                    views[number], views[number][:, ::-1]) >= _SYMMETRIC:
+                yield label
+
+    def off(labels):
+        """How far the images contradict each other in the sizes that fit them all best (a
+        logarithm); inf if they do too much, or if opposite sides are not alike."""
+        # drawn upright, but from above the bow may be at the top or at the right
+        ways = [list(_told_readings(n, views[n], label))[:1 + (_KINDS[label] == _TOP)]
+                for n, label in labels.items()]
+        return min(_contradiction(readings) for readings in itertools.product(*ways))
+
+    found = {}  # by the kinds of view: the first of alike distributions
+    for labels in itertools.product(*(list(possible(n)) for n in left)):
+        if len(set(labels)) < len(labels):
+            continue
+        every = {**told, **dict(zip(left, labels))}
+        kinds = tuple(_KINDS[label] for label in labels)
+        if all_told(every.values()) and kinds not in found:
+            found[kinds] = off(every), every
+    ranked = sorted(found.values(), key=lambda own: own[0])
+    # any other way that is possible as well: the user has to tell
+    if not ranked or ranked[0][0] == np.inf or len(ranked) > 1 and ranked[1][0] < np.inf:
+        return told
+    return dict(sorted(ranked[0][1].items()))
 
 
 def _sets(masks: dict[int, np.ndarray], told: dict[int, str]) -> list[tuple]:
@@ -295,15 +355,14 @@ def _confirms(reading: tuple, points: np.ndarray, outlines: dict, sizes: np.ndar
     return False
 
 
-def _told_arranged(readings: list, sizes: np.ndarray) -> tuple | None:
-    """_arranged for images of which the user said what they show: only the end of the view from
-    above where the bow is may be another one than usual."""
+def _told_arranged(readings: list, sizes: np.ndarray) -> tuple[float, tuple]:
+    """(how well the outlines fit each other, _arranged) for images of which the user said what
+    they show: only the end of the view from above where the bow is may be another one than
+    usual."""
     outlines = _outlines(readings, sizes, _FEW_CELLS)
     usual, other = ((1, 1), (1, 1)), ((-1, -1), (1, 1))
     fits, better = (_reproduced(_mirrored(outlines, way)) for way in (usual, other))
-    if max(fits, better) < _TOLD_REPRODUCED:
-        return None
-    return other if better > fits + _BOW_FIRST else usual
+    return (better, other) if better > fits + _BOW_FIRST else (fits, usual)
 
 
 def _arranged(readings: list, sizes: np.ndarray, points) -> tuple | None:
@@ -552,14 +611,27 @@ def shape(
     cropped = {n: _cropped(mask) for n, mask in sorted(masks.items()) if mask.any()}
     told = {n: label for n, label in (told or {}).items() if n in cropped}
     known = all_told(told.values())
-    for readings, sizes in _sets(cropped, told):
-        check()
-        way = (_told_arranged(readings, sizes) if known
-               else _arranged(readings, sizes, points))
-        if way:
-            break
+    way = None
+    if known:
+        # a square view from above does not tell by itself where the bow is
+        found = []
+        for readings, sizes in _sets(cropped, told):
+            check()
+            fits, way = _told_arranged(readings, sizes)
+            unusual = sum(reading[4] for reading in readings) / len(readings)
+            found.append((len(readings), fits - unusual, fits, readings, sizes, way))
+        found = [own for own in found if own[2] >= _TOLD_REPRODUCED]
+        if not found:
+            return None
+        *_, readings, sizes, way = max(found, key=lambda own: own[:2])
     else:
-        return None
+        for readings, sizes in _sets(cropped, told):
+            check()
+            way = _arranged(readings, sizes, points)
+            if way:
+                break
+        if not way:
+            return None
     outlines = _mirrored(_outlines(readings, sizes, _CELLS), way)
     shapes = []
     for reading in readings:

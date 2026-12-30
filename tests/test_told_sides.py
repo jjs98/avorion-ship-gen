@@ -93,3 +93,32 @@ def test_only_shapes_of_told_images_are_compared(tmp_path):
     assert (choice.shape, choice.laid) == (1, {1: views.TOLD})
     assert choice.cameras[1, views.TOLD][1].score > 0.7
     assert views.choose_told(paths, {1: front, 2: left}, {}) is None
+
+
+@pytest.mark.parametrize("named, added", [
+    (("front", "left"), True), (("left", "bottom"), True), (("front", "top"), True),
+    (("front",), False), (("top", "bottom"), False)])
+def test_missing_sides_are_only_added_if_the_images_leave_no_choice(named, added):
+    ship = box(WINGS, (2.4, 0, 0)), box(WINGS, (-2.4, 0, 0)), box((4.6, 0.8, 0.8)), box((2, 2, 2))
+    ship = trimesh.util.concatenate(ship)  # as long as wide: seen from above it is a square
+    order = ("front", "left", "back", "bottom", "top")
+    masks = {n: seen(ship, label) for n, label in enumerate(order, 1)}
+    told = {order.index(label) + 1: label for label in named}
+    found = visual_hull.completed(masks, told)
+    if not added:
+        assert found == told
+        return
+    kinds = [visual_hull._KINDS[label] for label in found.values()]
+    assert kinds == [visual_hull._KINDS[label] for label in order]
+    mesh = visual_hull.shape(masks, {}, None, found)
+    np.testing.assert_allclose(mesh.extents / mesh.extents[1] * 6, ship.extents, rtol=0.06)
+
+
+def test_the_shape_of_all_told_images_is_always_taken(tmp_path):
+    ship = fighter()
+    paths = {1: tmp_path / "1.glb", views.COMBINED: tmp_path / "7.glb"}
+    ship.export(paths[1])
+    box((1, 1, 1)).export(paths[views.COMBINED])
+    masks = {1: seen(ship, "front")}
+    assert views.choose_told(paths, masks, {1: "front"}).shape == 1
+    assert views.choose_told(paths, masks, {1: "front"}, None, True).shape == views.COMBINED
