@@ -29,6 +29,7 @@ _LONG, _BLUNT, _STRUT = 0.85, 0.5, 0.07
 # a round window, in radii: its rim, how deep that sits in the hull, how far the panes around the
 # middle one and that stand out, the size of the middle one, and the thickness of the glass
 _RIM, _SUNK, _RAISED, _MIDDLE, _PANE = 1.16, 0.35, (0.1, 0.24), 0.48, 0.05
+_RAISED_BALL = 0.18, 0.36  # on a ball
 
 
 def spots(found, length: float) -> list[tuple]:
@@ -63,9 +64,11 @@ def build(blocks: list[Block], loose: int, found: list[tuple], parts: list[tuple
     return blocks, loose
 
 
-def dome(blocks: list[Block], loose: int, point, radius: float, colour: str) -> tuple:
+def dome(blocks: list[Block], loose: int, point, radius: float, colour: str,
+         on_ball: bool = False) -> tuple:
     """(blocks, how many of the last ones are thin fields) with a round window at the front of
-    the hull at this point: a rim, eight panes around the middle one, which stands out."""
+    the hull at this point: a rim, eight panes around the middle one, which stands out. on_ball: the
+    hull is a ball with a flat front (ball.py), on which the window stands further out."""
     from avogen.build import panels  # it imports the plates, which import this module
 
     x, y = float(point[0]), float(point[1])
@@ -75,14 +78,14 @@ def dome(blocks: list[Block], loose: int, point, radius: float, colour: str) -> 
         return blocks, loose
     front = max(b.upper[2] for b in fronts)
     rim = radius * _RIM
-    back = front - _SUNK * radius
+    back = front if on_ball else front - _SUNK * radius
     region = (x - rim, y - rim, back), (x + rim, y + rim, front + radius / 2)
     if any(b.upper[2] > region[1][2] and guns._meet(b, *region) for b in firm):
         return blocks, loose  # something large stands there
     corners = []  # of the square around the rim, where there was hull
     colours: dict[str, float] = {}
-    for b in firm:
-        if guns._meet(b, *region):
+    for b in fronts if on_ball else firm:
+        if on_ball or guns._meet(b, *region):
             colours[b.color] = colours.get(b.color, 0.0) + float(np.prod(b.size))
     frame = max((c for c, v in colours.items() if v >= 0.1 * sum(colours.values())),
                 key=_brightness)
@@ -99,11 +102,11 @@ def dome(blocks: list[Block], loose: int, point, radius: float, colour: str) -> 
         shape = panels.prisms([line + (x, y) for line in outlines], least)
         return panels.extruded(shape, 2, low, high, types, color)
 
-    base, step = front + _RAISED[0] * radius, front + _RAISED[1] * radius
+    base, step = (front + r * radius for r in (_RAISED_BALL if on_ball else _RAISED))
     made = layer([disc(rim)], back, base, HULL_TYPES, frame)
     # the square corners that were hull before stay hull, up to the old front
     for sx in (-1, 1):
-        for sy in (-1, 1):
+        for sy in (-1, 1) if not on_ball else ():
             at = x + sx * 0.93 * rim, y + sy * 0.93 * rim, (back + front) / 2
             if any(b.type in guns._BOXES and all(
                     b.lower[k] < at[k] < b.upper[k] for k in range(3)) for b in firm):

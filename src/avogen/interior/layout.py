@@ -116,6 +116,7 @@ _CRUMBS = 0.02
 _REACH = 0.35
 # a piece of a cut wedge is dropped up to the first solid share, a box from the second on
 _GONE, _FULL = 0.1, 0.75
+_INNER_CORNER = 102
 # blocks overlap if a ball larger than this fits in both
 _TOUCHING = 1e-4
 # corners of a box in a sum table: (which of the three take the upper end, sign)
@@ -199,7 +200,8 @@ class _Hull:
         self.color = np.full(self.grid.shape, -1, np.int16)
         for block, plain, region in zip(self.blocks, self.plain, self.regions):
             self.occupied[region] = True
-            self.wedges[region] = block.type in ARMOR_OF
+            # there is no shape for what an engine would leave of a box without a corner
+            self.wedges[region] = block.type in ARMOR_OF and block.type != _INNER_CORNER
             self.lights[region] = block.type in LIGHTS
             if plain:
                 self.full[region] = True
@@ -312,7 +314,7 @@ class _Hull:
             for block, region in slopes:
                 solid = _inside(block, [c[r] for c, r in zip(self.centres(), region)])
                 body[region] |= solid
-                if self.cut:
+                if self.cut and block.type != _INNER_CORNER:
                     own[region] |= solid
                     color[region] = np.where(
                         solid | (color[region] < 0), self.colors.index(block.color), color[region])

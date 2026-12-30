@@ -22,7 +22,7 @@ from scipy.sparse import csgraph
 from avogen.blockshapes import block_vertices
 from avogen.build import colors as coloring
 from avogen.build import (
-    cockpit, decals, guns, merge, occupancy, outline, panels, ramps, solver, tubes)
+    ball, cockpit, decals, guns, merge, occupancy, outline, panels, ramps, solver, tubes)
 from avogen.build import hull
 from avogen.shipfile import Block, Ship
 
@@ -1171,6 +1171,17 @@ class _Model:
         def linked(blocks):
             return hull.link(blocks, [(b.lower, b.upper, block_vertices(b)) for b in blocks])
 
+        rounded = False
+        if image and image.dome and self.symmetric:
+            found = ball.find(self.solid > 0.5)
+            if found:
+                centre, radii = (np.array(v) for v in found)
+                centre[1:] += np.array(self.start[1:]) - np.array(self.raster.inside.shape[1:]) / 2
+                made = ball.build(blocks, fields, centre * self.unit, radii * self.unit)
+                with contextlib.suppress(hull.BuildError):
+                    linked(made[0])
+                    rounded = made[0] is not blocks
+                    blocks, fields = made
         if image and image.told and image.dense:
             points, *rest = image.dense
             if self.symmetric:
@@ -1188,7 +1199,7 @@ class _Model:
                 point[0] = 0.0
             glazed = cockpit.dome(
                 blocks, fields, point, wide / 2 / self.raster.step * self.unit,
-                "ff%02x%02x%02x" % colour)
+                "ff%02x%02x%02x" % colour, rounded)
             with contextlib.suppress(hull.BuildError):
                 linked(glazed[0])
                 blocks, fields = glazed

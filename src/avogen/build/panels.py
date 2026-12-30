@@ -12,6 +12,7 @@ import numpy as np
 from scipy import ndimage
 from scipy.spatial import ConvexHull, QhullError
 
+from avogen.blockshapes import block_vertices
 from avogen.build import colors
 from avogen.build.solver import HULL_TYPES
 from avogen.shipfile import Block
@@ -32,6 +33,11 @@ _SMALL, _CONVEX, _ALIKE = 0.004, 0.88, 0.85
 _SIMPLER = 0.02  # share of its area that a shape may change for one corner less
 _THIN = 0.12  # a wing is at most this thick, as a share of the length of the ship
 _BACK = 0.5  # and its back has at least this share of the size of its front
+_HALVED = 3  # how often its slopes are halved
+_FILLED = 0.93  # a wing that fills this much of its convex outline gets straight edges
+# shades of the paint differ by less than this in hue (CIELAB a, b); those much darker are
+# shadows if they cover at most this share
+_HUE, _SHADOW = 12.0, 0.4
 _HELD = 0.6  # share of a part of a shape that must lie on the side
 _SAME = 6.0  # a colour of the ship this close (CIELAB) is meant
 _FINEST = 1 / 400  # share of the ship: smaller parts of a shape are left out
@@ -84,6 +90,25 @@ def _slab(low, high, a0, a1, b0, b1, least, found) -> None:
         found.append((right, max(b0, b1), low, high, (1, 1 if b0 > b1 else -1)))
 
 
+def roomy(shape: list, times: int) -> list[tuple]:
+    """The same prisms with each triangle halved so often along its slope: the rectangles that
+    this leaves behind the slope have room for functional blocks."""
+    for _ in range(times):
+        result = []
+        for piece in shape:
+            u0, u1, v0, v1, corner = piece
+            if corner is None:
+                result.append(piece)
+                continue
+            us, vs = (u0, (u0 + u1) / 2, u1), (v0, (v0 + v1) / 2, v1)
+            for i, j in ((0, 0), (0, 1), (1, 0), (1, 1)):
+                near = (i == (corner[0] > 0)) + (j == (corner[1] > 0))
+                if near < 2:
+                    result.append((*us[i:i + 2], *vs[j:j + 2], corner if near else None))
+        shape = result
+    return shape
+
+
 def extruded(shape: list, axis: int, low: float, high: float, types: dict, colour: str) -> list:
     """Blocks with these prisms (in the two other axes, in order) from low to high."""
     from avogen.build.plates import _orientations  # it imports this module
@@ -113,8 +138,8 @@ def build(blocks: list[Block], fields: int, dense, thickness: float) -> tuple:
 
     def cells(block):
         """The cells whose centre the block covers."""
-        a, b = (np.round((np.array(v[1:]) - low) / cell).astype(int) for v in
-                (block.lower, block.upper))
+        a, b = (np.maximum(np.round((np.array(v[1:]) - low) / cell).astype(int), 0)
+                for v in (block.lower, block.upper))
         return slice(a[0], b[0]), slice(a[1], b[1])
 
     outer = _plane(firm, cells, count, length)
@@ -151,10 +176,15 @@ def build(blocks: list[Block], fields: int, dense, thickness: float) -> tuple:
     def on(block, plane):
         return min(abs(abs(v) - plane) for v in (block.lower[0], block.upper[0])) < 1e-6
 
-    firm = [replace(b, color=base) if panel(b) else b for b in firm]
+    wing = [b for b in firm if panel(b)]
+    rest = [b for b in firm if not panel(b)]
+    if inner is not None:
+        wing = _smooth(wing, rest, inner, outer, length) or wing
     planes = [(outer, 1)] + ([(inner, -1)] if inner is not None else [])
     thin = [b for b in thin if not any(
         on(b, plane) and b.size[0] <= 1.5 * thickness for plane, _ in planes)]
+    rest, thin = _without_shadows(rest, thin, base)
+    firm = [replace(b, color=base) for b in wing] + rest
     added = []
     for plane, way in planes:
         ends = sorted((plane, plane + way * thickness))
@@ -170,6 +200,47 @@ def build(blocks: list[Block], fields: int, dense, thickness: float) -> tuple:
             kept = extruded(fitted, 0, *ends, HULL_TYPES, colour)
             added += kept + [_mirrored(b, plane, other) for b in kept]
     return firm + thin + added, len(thin) + len(added)
+
+
+def _smooth(wing, rest, inner: float, outer: float, length: float) -> list[Block] | None:
+    """The wings on both sides with straight edges, None if they have another shape."""
+    own = [b for b in wing if b.lower[0] > 0]
+    if any(b.lower[0] < outer - 1e-6 and b.upper[0] > inner + 1e-6 for b in rest):
+        return None  # something goes into the wing
+    points = np.concatenate([block_vertices(b) for b in own])[:, 1:]
+    around = ConvexHull(points)
+    volume = sum(float(np.prod(b.size)) / (1 if b.type == HULL_TYPES["Box"] else 2) for b in own)
+    if volume < _FILLED * around.volume * (outer - inner):
+        return None
+    corners = _simpler(around.points[around.vertices], around.volume)
+    shape = roomy(prisms([corners], length * _FINEST), _HALVED)
+    made = extruded(shape, 0, inner, outer, HULL_TYPES, "")
+    ends = [min((v for b in wing for v in (b.lower[0], b.upper[0])), key=lambda v: abs(v + at))
+            for at in (outer, inner)]
+    return made + [replace(b, lower=(ends[0], *b.lower[1:]), upper=(ends[1], *b.upper[1:]))
+                   for b in made]
+
+
+def _without_shadows(blocks, thin, base: str) -> tuple:
+    """(blocks, fields) of the rest of the ship in the paint of the frame of the wings: darker
+    shades of it are shadows in the pictures, unless they cover a large part."""
+    def lab(colour):
+        return colors._lab(np.array([[int(colour[k:k + 2], 16) for k in (2, 4, 6)]], float))[0]
+
+    paint = lab(base)
+    shades = {c for c in {b.color for b in (*blocks, *thin)}
+              if (lab(c)[0] < paint[0] - _SAME) and np.hypot(*(lab(c) - paint)[1:]) < _HUE}
+
+    def size(block):
+        return float(np.prod(sorted(block.size)[1:]))
+
+    plain = [b for b in blocks if b.type in HULL_TYPES.values()]
+    black = sum(size(b) for b in (*plain, *thin)
+                if b.color in shades and lab(b.color)[0] < paint[0] - _APART)
+    if black > _SHADOW * sum(map(size, plain)):
+        return blocks, thin
+    return ([replace(b, color=base) if b in plain and b.color in shades else b for b in blocks],
+            [b for b in thin if b.color not in shades])
 
 
 def _plane(firm, cells, count, length) -> float | None:
@@ -278,7 +349,11 @@ def _polygon(part: np.ndarray) -> np.ndarray | None:
     except QhullError:
         return None
     corners = hull.points[hull.vertices]
-    area = hull.volume
+    return _simpler(corners, hull.volume)
+
+
+def _simpler(corners: np.ndarray, area: float) -> np.ndarray:
+    """A convex polygon with as few corners as show it well."""
     while len(corners) > 3:
         ways = []
         for k in range(len(corners)):
