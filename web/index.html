@@ -52,6 +52,10 @@
       <button type="button" id="unsplit" hidden>Doch nicht teilen</button>
       <p id="file-error" class="error" role="alert"></p>
       <section id="wishes" aria-label="Vorgaben für das Schiff" hidden>
+      <div id="class-field" hidden>
+        <label for="ship-class">Schiffsklasse</label>
+        <select id="ship-class"></select>
+      </div>
         <details id="costs-box" open hidden>
           <summary><h2>Höchstkosten</h2> <span id="costs-count" class="note"></span></summary>
           <p id="costs-off" class="note" hidden>Ohne Innenleben wirken die Höchstkosten nicht.</p>
@@ -138,8 +142,6 @@
           <summary><h2>Innenleben und Zielwerte</h2> <span id="interior-state" class="note"></span></summary>
           <label><input type="checkbox" id="interior-on"> Innenleben einbauen</label>
           <fieldset id="interior-settings">
-            <label for="ship-class">Klasse</label>
-            <select id="ship-class"></select>
             <details id="targets-box" hidden>
               <summary>Zielvorgaben <span id="targets-count" class="note"></span></summary>
               <p id="targets-off" class="note" hidden>Ohne Innenleben wirken die Zielvorgaben nicht.</p>

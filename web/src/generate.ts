@@ -445,6 +445,7 @@ export class Generator {
   // the server does not know the job; after a reload that is not worth a message
   private forget(): void {
     const silent = this.restoring;
+    this.restoring = false; // else the choices of the server would come to nothing
     const { files, sides, fileError, sheet, splitting } = this.state;
     this.dispose();
     this.job = undefined;

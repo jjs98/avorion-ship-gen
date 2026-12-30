@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { jobApi, type InteriorChoices, type InteriorValues } from "./api";
+import { ApiError, jobApi, type InteriorChoices, type InteriorValues } from "./api";
 import { DEFAULT_SETTINGS, Generator, type GeneratorApi, type Store } from "./generate";
 import {
   armorLabel, buildingText, choicesLoader, costRows, groupNotes, isOn, materialHint, setAmount, setOn, valueRows,
@@ -181,6 +181,17 @@ describe("after a reload", () => {
     await vi.advanceTimersByTimeAsync(400);
     return { api, generator };
   }
+
+  it.each([true, false])("offers the interior if the server forgot the job (%s)", async (first) => {
+    vi.useFakeTimers();
+    const api = { status: vi.fn(async () => { throw new ApiError("weg", 404); }) } as unknown as GeneratorApi;
+    const generator = new Generator(api, { load: () => saved({}), save: () => {} });
+    generator.restore();
+    if (first) generator.offerInterior(defaults);
+    await vi.advanceTimersByTimeAsync(0);
+    if (!first) generator.offerInterior(defaults);
+    expect(generator.state.settings.interior).toEqual(defaults);
+  });
 
   it.each([true, false])("shows the switch of a ship without an interior as off (%s)", async (first) => {
     const { generator } = await restore(saved({}), ship(null), first);

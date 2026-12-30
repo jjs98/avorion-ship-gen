@@ -101,7 +101,7 @@ export class InteriorPanel {
   draw(settings: InteriorSettings | undefined, usable: boolean): void {
     this.settings = settings;
     const choices = this.choices;
-    element("interior-box").hidden = !choices || !settings;
+    element("interior-box").hidden = element("class-field").hidden = !choices || !settings;
     element("hull-only").hidden = !!choices || !!settings;
     if (!choices || !settings) return;
     element<HTMLInputElement>("interior-on").checked = settings.enabled;
@@ -109,6 +109,7 @@ export class InteriorPanel {
     write(element("interior-state"), settings.enabled ? "an" : "aus");
     element<HTMLFieldSetElement>("interior-settings").disabled = !usable || !settings.enabled;
     element<HTMLSelectElement>("ship-class").value = settings.ship_class;
+    element<HTMLSelectElement>("ship-class").disabled = !usable || !settings.enabled;
     element<HTMLSelectElement>("material").value = String(settings.material);
     const armor = element<HTMLSelectElement>("armor");
     write(armor.options[0], armorLabel(choices, settings.ship_class));

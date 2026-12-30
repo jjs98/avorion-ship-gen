@@ -82,6 +82,7 @@ button.primary:not(:disabled) { border-color: var(--accent); background: var(--a
 .previews span { left: 2px; font-size: 0.85em; }
 .previews button { right: 2px; }
 .previews select { width: 100%; min-width: 0; padding: 2px; font-size: 12px; }
+#class-field:not([hidden]) { display: flex; flex-direction: column; gap: 8px; }
 #shape-field { display: flex; flex-direction: column; gap: 8px; }
 textarea { resize: vertical; min-height: 4.5em; }
 #pictures { padding-bottom: 10px; border-bottom: 1px solid var(--line); }
