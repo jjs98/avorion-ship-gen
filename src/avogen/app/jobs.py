@@ -92,6 +92,9 @@ class JobError(RuntimeError):
         self.status = status
 
 
+Side = Literal["auto", "front", "back", "left", "right", "top", "bottom"]
+
+
 class BuildOptions(BaseModel):
     """What can be changed without running the AI again."""
 
@@ -121,6 +124,8 @@ class BuildOptions(BaseModel):
     interior: InteriorSettings | None = None
     # only with an interior; they may change the length
     targets: TargetSettings | None = None
+    # which side each image shows, in their order; "auto" and missing ones: found out
+    sides: list[Side] = Field(default_factory=list, max_length=MAX_IMAGES)
 
 
 @dataclass
@@ -153,6 +158,8 @@ class Job:
     paint: str = "normal"
     interior: InteriorSettings | None = None
     targets: TargetSettings | None = None
+    options: "BuildOptions | None" = None  # of the first build, instead of the four above
+    told: dict[int, str] = field(default_factory=dict)  # the sides that choice was made with
     # of several images: compared once, and every camera of a pose searched once, by
     # (shape, laid flat, turned over)
     choice: "views.Choice | None" = None
@@ -168,7 +175,7 @@ class _Cache:
     """What a further build of the newest job does not have to do again."""
 
     job: str
-    shape: tuple  # (turn, align, lay, number) of the mesh
+    shape: tuple  # (turn, align, lay, number, told sides) of the mesh
     mesh: trimesh.Trimesh  # turned and aligned
     mirror: float | None  # x of its mirror plane
     notes: list[str]  # of the shapes and the alignment
@@ -246,7 +253,9 @@ def _looks_giant(folder: Path) -> bool:
     return guns.is_giant(cockpits, lengths)
 
 
-def _pose(laid: bool, turned_over: bool) -> np.ndarray:
+def _pose(job: "Job", number: int, laid: bool | str, turned_over: bool) -> np.ndarray:
+    if laid == views.TOLD:
+        return job.choice.poses[number]
     matrix = views.LAY_FLAT if laid else np.eye(4)
     return views.TURNED_OVER @ matrix if turned_over else matrix
 
@@ -260,7 +269,7 @@ def _analysis_task(job: Job, key: tuple, pictures: list) -> tuple:
     """The arguments of views.analyse for a (shape, laid flat, turned over)."""
     number, laid, turned_over = key
     return (
-        _mesh_file(job, number), _pose(laid, turned_over), pictures,
+        _mesh_file(job, number), _pose(job, number, laid, turned_over), pictures,
         [job.cameras[key][n] for n, _ in pictures],
         None if turned_over else job.choice.sides.get((number, laid)))
 
@@ -269,7 +278,7 @@ def _search_tasks(job: Job, key: tuple, masks: dict) -> list[tuple]:
     """The camera searches for a (shape, laid flat, turned over) with all images."""
     number, laid, turned_over = key
     path = _mesh_file(job, number)
-    matrix = _pose(laid, turned_over)
+    matrix = _pose(job, number, laid, turned_over)
     if turned_over:
         return [(path, matrix, mask) for mask in masks.values()]
     starts = job.choice.starts.get((number, laid), {})
@@ -371,8 +380,10 @@ class JobStore:
     def create(
         self, data: bytes | Sequence[bytes], lay: str = "auto", paint: str = "normal",
         interior: InteriorSettings | None = None, targets: TargetSettings | None = None,
+        options: BuildOptions | None = None,
     ) -> str:
-        """Check the image, or the images of one ship, and start a job."""
+        """Check the image, or the images of one ship, and start a job. options: everything for
+        the first ship, instead of the values before it."""
         uploads = [data] if isinstance(data, (bytes, bytearray)) else list(data)
         check_count(len(uploads))
         if len(uploads) > 1 and sum(map(len, uploads)) > MAX_TOTAL:
@@ -397,7 +408,7 @@ class JobStore:
             job_id = secrets.token_hex(8)
             job = self._jobs[job_id] = Job(
                 job_id, self.folder / job_id, lay=lay, paint=paint, interior=interior,
-                targets=targets)
+                targets=targets, options=options)
         try:
             pictures = []
             for n, upload in enumerate(uploads, 1):
@@ -504,6 +515,11 @@ class JobStore:
             cache = self._cache
         if options.shape == COMBINED and job.combine_failed:
             job.choice = None
+        told = {n: side for n, side in enumerate(options.sides, 1) if side != "auto"}
+        if told != job.told:
+            job.told, job.choice, job.cameras, job.analyses = told, None, {}, {}
+            job.leveled = set()
+            cache = None
         choice = self._choose(job)  # it may add the shape made from all images
         shapes = tuple(
             n for n in range(1, COMBINED + 1)
@@ -516,7 +532,7 @@ class JobStore:
             raise BuildError(_COMBINE_FAILED if job.combine_failed else _NO_COMBINED)
         if chosen not in shapes:
             raise BuildError(f"Für Bild {chosen} gibt es keine 3D-Form.")
-        shape = (options.turn, options.align, options.lay, chosen)
+        shape = (options.turn, options.align, options.lay, chosen, tuple(sorted(told.items())))
         if cache is None or (cache.job, cache.shape) != (job.id, shape):
             cache = None
             mesh, mirror, notes, image, analysis = self._shape(job, options, chosen, choice)
@@ -622,7 +638,10 @@ class JobStore:
                 step, job.step = job.step, _COMPARING
             try:
                 meshes |= self._combine(job, meshes, masks)
-                job.choice = views.choose(meshes, masks, lambda: job.cancel)
+                job.choice = views.choose_told(
+                    meshes, masks, job.told, lambda: job.cancel,
+                    COMBINED in meshes and visual_hull.all_told(job.told.values()),
+                ) or views.choose(meshes, masks, lambda: job.cancel)
                 job.cameras = {(*key, False): found for key, found in job.choice.cameras.items()}
                 self._level(job, masks)
             except views.Stopped as error:
@@ -641,7 +660,7 @@ class JobStore:
         choice, job.leveled = job.choice, set()
         best = choice.shape
         key = best, choice.laid[best], False
-        if best not in masks or not heights.straight(job.cameras[key][best]):
+        if choice.poses or best not in masks or not heights.straight(job.cameras[key][best]):
             return
         numbers = [n for n in masks if (job.folder / numbered("mesh.glb", n)).is_file()]
         keys = [(n, self._lies(job, n), False) for n in numbers]
@@ -653,11 +672,11 @@ class JobStore:
         meshes = []
         for n in (best, other):
             mesh = trimesh.load(job.folder / numbered("mesh.glb", n), force="mesh")
-            meshes.append(mesh.apply_transform(_pose(choice.laid[n], False)))
+            meshes.append(mesh.apply_transform(_pose(job, n, choice.laid[n], False)))
         mesh = heights.level(*meshes, heights.between(poses[best], poses[other]))
         if mesh is None:
             return
-        mesh.apply_transform(np.linalg.inv(_pose(choice.laid[best], False)))
+        mesh.apply_transform(np.linalg.inv(_pose(job, best, choice.laid[best], False)))
         (job.folder / numbered(_LEVEL_FILE, best)).write_bytes(mesh.export(file_type="glb"))
         job.leveled = {best}
         # the views again on the new shape, from the old ones
@@ -674,7 +693,7 @@ class JobStore:
         job.combine_failed = False
         try:
             path.unlink(missing_ok=True)
-            mesh = visual_hull.shape(masks, meshes, lambda: job.cancel)
+            mesh = visual_hull.shape(masks, meshes, lambda: job.cancel, job.told)
             if mesh is None:
                 return {}
             data = mesh.export(file_type="glb")
@@ -717,7 +736,9 @@ class JobStore:
             laid = not np.array_equal(views.stand_up(mesh, mask), np.eye(4))
             if not laid and views.can_lie(mesh.extents):
                 notes.append(_STANDING_NOTE)
-        stood = views.LAY_FLAT if laid else np.eye(4)
+        # the user said what its image shows: the bow, the top and the sides are known
+        told = laid == views.TOLD
+        stood = _pose(job, number, laid, False)
 
         key = (number, laid, False)
         masks = {n: mask for n, (_, mask) in found.items()}
@@ -728,7 +749,12 @@ class JobStore:
         with views.searching(tasks) as searched:
             mesh.apply_transform(stood)
             # an empty or broken shape is refused by the build, in plain words
-            if options.align == "auto" and solid:
+            if told:
+                if options.turn:
+                    turn = np.array(orient.QUARTER_TURN, float)
+                    mesh.apply_transform(turn)
+                mirror = orient.unturned_plane(mesh)
+            elif options.align == "auto" and solid:
                 aligned = orient.align(mesh, options.turn, number == COMBINED)
                 mesh, mirror, turn = aligned.mesh, aligned.mirror, aligned.matrix
                 notes += aligned.notes
@@ -762,7 +788,7 @@ class JobStore:
             return mesh, mirror, notes, rgba, analysis
 
         pictures = [(n, picture) for n, (picture, _) in found.items()]
-        if options.align == "auto" and views.upside_down(list(job.cameras[key].values())):
+        if options.align == "auto" and not told and views.upside_down(list(job.cameras[key].values())):
             # the cameras of the turned over shape, again before it is aligned
             key = (number, laid, True)
             self._search(job, [key])
@@ -772,7 +798,7 @@ class JobStore:
         if key not in job.analyses:
             try:
                 job.analyses[key] = views.analyse(
-                    *_analysis_task(job, key, pictures), stop=lambda: job.cancel)
+                    *_analysis_task(job, key, pictures), stop=lambda: job.cancel, told=set(job.told) if told else None)
             except views.Stopped as error:
                 raise BuildError("Abgebrochen.") from error
         return mesh, mirror, notes, pictures[0][1], orient.moved(job.analyses[key], turn)
@@ -863,7 +889,7 @@ class JobStore:
                 if job.cancel:
                     return
                 self._forget_older(job)
-                result = self._build(job, BuildOptions(
+                result = self._build(job, job.options or BuildOptions(
                     lay=job.lay, paint=job.paint, interior=job.interior, targets=job.targets),
                     check_cancelled)
             with self._lock:

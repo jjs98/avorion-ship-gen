@@ -15,6 +15,9 @@ two parts only seem to meet, such as the one above a disc at the height of its b
 the front shows engines that are far behind. There the shape of the side view tells how wide
 the ship is at every height.
 
+The user can also say which side an image shows (sides.LABELS). Such an image is taken as that
+view only, and if all three kinds are told, nothing has to be proven any more.
+
 The shape has x as width, y as height and z as length, like a TripoSG shape.
 """
 
@@ -27,6 +30,7 @@ from scipy import ndimage, sparse
 from scipy.spatial import ConvexHull, cKDTree
 from scipy.special import gamma
 
+from avogen.build.sides import BACK, BOTTOM, FRONT, LEFT, RIGHT, TOP
 from avogen.build.views import Stopped
 
 # cells along the longest side: of the shape, and to find out what the images show
@@ -41,6 +45,11 @@ _AGREE = 1.08
 _SAME = 0.8
 # every outline has to be found again in the shape at least this well
 _REPRODUCED = 0.85
+# the same if the user says what the images show: they may be drawn less exactly
+_TOLD_AGREE, _TOLD_REPRODUCED = 1.25, 0.6
+# an image is rather drawn upright, and a view from above with the bow up or to the right: other
+# ways have to agree, or fit, this much better
+_UPRIGHT, _BOW_FIRST = 0.05, 0.01
 # the shape made from one image has to show its own outline this well, and to confirm each of
 # the two others: of what a plain round or square body would miss of it, it shows this share,
 # and its widths along the common axis go up and down with those of the outline (correlation).
@@ -69,6 +78,7 @@ _ALIKE, _SPARE, _WIDE = 1.5, 1.05, 2.5
 _SIDE, _TOP, _FRONT = range(3)
 # (axis along the columns, axis up the rows) of each kind of view, of (length, width, height)
 _AXES = {_SIDE: (0, 2), _TOP: (0, 1), _FRONT: (1, 2)}
+_KINDS = {FRONT: _FRONT, BACK: _FRONT, LEFT: _SIDE, RIGHT: _SIDE, TOP: _TOP, BOTTOM: _TOP}
 
 
 def _cropped(mask: np.ndarray) -> np.ndarray:
@@ -105,14 +115,43 @@ def _readings(number: int, mask: np.ndarray):
             yield _FRONT, number, view, was_turned, 1 - alike
 
 
+def _told_readings(number: int, mask: np.ndarray, label: str):
+    """The same for an image of which the user says what it shows. The bow is to the right then,
+    and the port side at the right of the front and at the top of the view from above."""
+    kind = _KINDS[label]
+    turned = np.rot90(mask, -1)
+    if kind == _TOP:
+        high = mask.shape[0] > mask.shape[1]
+        # a ship may be wider than long
+        ways = (turned if high else mask, high, 0.0), (mask if high else turned, not high, _UPRIGHT)
+    else:
+        ways = (mask, False, 0.0), (turned, True, _UPRIGHT)
+    for view, was_turned, cost in ways:
+        if label == LEFT and not was_turned or label == BACK:
+            view = view[:, ::-1]
+        elif label == BOTTOM:
+            view = view[::-1]
+        yield kind, number, view, was_turned, cost
+
+
 def _ratio(view: np.ndarray) -> float:
     return float(np.log(view.shape[1] / view.shape[0]))
 
 
-def _sets(masks: dict[int, np.ndarray]) -> list[tuple]:
+def all_told(labels) -> bool:
+    """Whether the user named an image for every kind of view."""
+    return {_KINDS[label] for label in labels} == set(_AXES)
+
+
+def _sets(masks: dict[int, np.ndarray], told: dict[int, str]) -> list[tuple]:
     """(readings, (length, width, height)) of all sets of images with every kind of view that
     agree on the sizes, the most plausible first."""
-    readings = [own for n, mask in masks.items() for own in _readings(n, mask)]
+    if all_told(told.values()):
+        masks = {n: mask for n, mask in masks.items() if n in told}
+    agree = _TOLD_AGREE if all_told(told.values()) else _AGREE
+    readings = [
+        own for n, mask in masks.items()
+        for own in (_told_readings(n, mask, told[n]) if n in told else _readings(n, mask))]
     kinds = [[own for own in readings if own[0] == kind] for kind in (_SIDE, _TOP, _FRONT)]
     found = {}
     for chosen in itertools.product(*kinds):
@@ -120,7 +159,7 @@ def _sets(masks: dict[int, np.ndarray]) -> list[tuple]:
             continue
         side, top, front = (_ratio(own[2]) for own in chosen)
         off = side - top - front  # the logarithms of length / height, length / width, ...
-        if abs(off) > np.log(_AGREE):
+        if abs(off) > np.log(agree):
             continue
         width, height = -top - off / 3, -side + off / 3
         sizes = np.exp([0.0, width, height])
@@ -254,6 +293,17 @@ def _confirms(reading: tuple, points: np.ndarray, outlines: dict, sizes: np.ndar
         if all(shows(other) for other in outlines if other != kind):
             return True
     return False
+
+
+def _told_arranged(readings: list, sizes: np.ndarray) -> tuple | None:
+    """_arranged for images of which the user said what they show: only the end of the view from
+    above where the bow is may be another one than usual."""
+    outlines = _outlines(readings, sizes, _FEW_CELLS)
+    usual, other = ((1, 1), (1, 1)), ((-1, -1), (1, 1))
+    fits, better = (_reproduced(_mirrored(outlines, way)) for way in (usual, other))
+    if max(fits, better) < _TOLD_REPRODUCED:
+        return None
+    return other if better > fits + _BOW_FIRST else usual
 
 
 def _arranged(readings: list, sizes: np.ndarray, points) -> tuple | None:
@@ -481,10 +531,12 @@ def _surface(cells: np.ndarray) -> trimesh.Trimesh:
 
 def shape(
     masks: dict[int, np.ndarray], meshes: dict[int, object], stop=None,
+    told: dict[int, str] | None = None,
 ) -> trimesh.Trimesh | None:
     """The shape of the straight views among these images of one ship; None if there is no
     proven set of them. masks, and the shapes (mesh or file) that were made from single images,
-    by image number. Raises Stopped if stop says so."""
+    by image number. told: which side an image shows, if the user said so; with one for every
+    kind of view the bow is at +z and the port side at +x. Raises Stopped if stop says so."""
     def check():
         if stop and stop():
             raise Stopped()
@@ -498,9 +550,12 @@ def shape(
         return sampled[number]
 
     cropped = {n: _cropped(mask) for n, mask in sorted(masks.items()) if mask.any()}
-    for readings, sizes in _sets(cropped):
+    told = {n: label for n, label in (told or {}).items() if n in cropped}
+    known = all_told(told.values())
+    for readings, sizes in _sets(cropped, told):
         check()
-        way = _arranged(readings, sizes, points)
+        way = (_told_arranged(readings, sizes) if known
+               else _arranged(readings, sizes, points))
         if way:
             break
     else:
@@ -515,7 +570,7 @@ def shape(
                 shapes.append((reading[0], placed * signs))
     cells = _rounded(_slimmed(_filled(outlines), shapes, sizes), shapes, sizes)
     cells = _joined(cells, check).transpose(1, 2, 0)  # (x, y, z)
-    if _drawn_backwards(readings, outlines, sizes):
+    if not known and _drawn_backwards(readings, outlines, sizes):
         cells = cells[::-1, :, ::-1]
     check()
     mesh = _surface(cells)

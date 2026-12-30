@@ -20,7 +20,7 @@ from fastapi.concurrency import run_in_threadpool
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel
+from pydantic import BaseModel, ValidationError
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from avogen.app.catalog import build_catalog
@@ -136,9 +136,17 @@ def create_app(
         else:
             data = await _read_body(
                 request, MAX_UPLOAD, f"Das Bild ist größer als {MAX_UPLOAD // 1024 // 1024} MB.")
-        # a query, which older servers ignore: the first ship gets the default interior
+        # everything the first ship is built with, as for a build
+        options = None
+        if (given := request.query_params.get("einstellungen")) is not None:
+            try:
+                options = BuildOptions.model_validate_json(given)
+            except ValidationError as error:
+                raise HTTPException(422, "Die Einstellungen sind ungültig.") from error
+        # as older pages ask for it: the first ship gets the default interior
         interior = InteriorSettings() if request.query_params.get("innen") == "an" else None
-        return {"id": await run_in_threadpool(jobs.create, data, interior=interior)}
+        return {"id": await run_in_threadpool(
+            jobs.create, data, interior=interior, options=options)}
 
     @app.get("/api/gpu")
     def gpu() -> dict:

@@ -397,7 +397,7 @@ describe("a second job while the first is busy", () => {
     expect(state().ship?.name).toBe("second");
     expect(state().shipJob).toBe("job2");
     expect(state().building).toBe(false);
-    expect(state().settings).toEqual(DEFAULT_SETTINGS);
+    expect(state().settings).toEqual({ ...DEFAULT_SETTINGS, detail: 900 });
   });
 
   it("keeps the pending export of the first apart, but still reports it saved", async () => {
@@ -596,6 +596,47 @@ describe("several images", () => {
     expect(duration(5, 50)).toBe("Noch etwa eine Minute.");
   });
 
+  it("takes wishes before there is a ship and keeps them for the next, but not its pose", async () => {
+    const targets = { max_credits: 50000 };
+    generator.pick([image()]);
+    generator.change({ targets, length: 80 });
+    await wait(500);
+    expect(api.build).not.toHaveBeenCalled();
+    await generator.start();
+    expect(api.create.mock.calls[0][1]).toEqual({ ...DEFAULT_SETTINGS, targets, length: 80 });
+    await wait();
+    generator.change({ flip_front: true, shape: 1, detail: 700 });
+    await wait(500);
+    await generator.start();
+    expect(api.create.mock.calls[1][1]).toEqual({ ...DEFAULT_SETTINGS, targets, length: 80, detail: 700 });
+    generator.change({ length: 200 }); // not while a job is running
+    expect(state().settings.length).toBe(80);
+  });
+
+  it("sends the sides of the images and builds again when one is changed", async () => {
+    const [a, b] = [image("a.png"), image("b.png")];
+    generator.pick([a, b]);
+    generator.setSide(a, "front");
+    await generator.start();
+    await wait();
+    expect(api.create).toHaveBeenCalledWith([a, b], { ...DEFAULT_SETTINGS, sides: ["front", "auto"] });
+    expect(state().phase).toBe("ready");
+    generator.setSide(b, "top");
+    await wait(500);
+    expect(api.build).toHaveBeenCalledWith("job1", { ...DEFAULT_SETTINGS, sides: ["front", "top"] });
+    generator.setSide(a, "auto");
+    generator.setSide(b, "auto");
+    await wait(500);
+    expect(state().settings.sides).toBeUndefined();
+    expect(api.build).toHaveBeenCalledTimes(2);
+    // other images than those of the ship are only for the next one
+    generator.remove(0);
+    generator.setSide(b, "back");
+    await wait(500);
+    expect(api.build).toHaveBeenCalledTimes(2);
+    expect(api.create).toHaveBeenCalledTimes(1);
+  });
+
   it("warns if the GPU is short of memory", () => {
     expect(shortage({ free: 1187, enough: 7000 })).toMatch(/^Nur 1,2 GB Grafikspeicher frei, nötig sind etwa 7 GB\./);
     expect(shortage({ free: 9000, enough: 7000 })).toBe("");
@@ -628,7 +669,7 @@ describe("a generated picture", () => {
     generator.take(image("Ein Frachter.png"));
     expect(state().files.map((f) => f.name)).toEqual(["Ein Frachter.png"]);
     await generator.start();
-    expect(api.create).toHaveBeenCalledWith(state().files);
+    expect(api.create).toHaveBeenCalledWith(state().files, DEFAULT_SETTINGS);
     expect(state().exportName).toBe("Ein Frachter");
   });
 });

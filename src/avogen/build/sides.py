@@ -5,6 +5,9 @@ and of an elongated ship drawn lengthwise all four long sides do. The searches o
 every image alone. Here the images are compared with each other: two of them on one side with
 colours that contradict each other show different sides. They are spread over the sides that
 their outlines fit about as well, also those that need the camera to be rolled.
+
+If the user says which side an image shows (LABELS), its camera is only searched near that side
+(told), and the shape made from it can be turned as the ship lies in the game (pose).
 """
 
 import itertools
@@ -59,6 +62,19 @@ UNSURE_NOTE = (
     "Mehrere Bilder passen auf dieselbe Seite der Form und wurden auf verschiedene Seiten "
     "verteilt. Die Seiten können vertauscht sein.")
 
+# what an image can show, as the user says it
+FRONT, BACK, LEFT, RIGHT, TOP, BOTTOM = LABELS = (
+    "front", "back", "left", "right", "top", "bottom")
+# view_axes of an upright image of each, on a ship with the bow at +z and the port side at +x;
+# from above and below with the bow up
+_LABEL_AXES = {
+    FRONT: ((1, 0, 0), (0, 1, 0), (0, 0, 1)), BACK: ((-1, 0, 0), (0, 1, 0), (0, 0, -1)),
+    LEFT: ((0, 0, -1), (0, 1, 0), (1, 0, 0)), RIGHT: ((0, 0, 1), (0, 1, 0), (-1, 0, 0)),
+    TOP: ((-1, 0, 0), (0, 0, 1), (0, 1, 0)), BOTTOM: ((1, 0, 0), (0, 0, 1), (0, -1, 0)),
+}
+# an image that is drawn in another way than usual has to fit this much better so
+_UNUSUAL = 0.02
+
 
 @dataclass
 class _Picture:
@@ -81,6 +97,41 @@ class _Try:
     @property
     def towards(self) -> np.ndarray:
         return view_axes(self.camera.yaw, self.camera.pitch)[2] @ self.axes
+
+
+def _label_axes(label: str, mask: np.ndarray) -> np.ndarray:
+    """The axes of an image as it is usually drawn: from above with the bow up, or to the right
+    in a broad image."""
+    axes = np.array(_LABEL_AXES[label], float)
+    rows, columns = np.nonzero(mask.any(1))[0], np.nonzero(mask.any(0))[0]
+    if label in (TOP, BOTTOM) and np.ptp(columns) > np.ptp(rows):
+        axes = np.stack([axes[1], -axes[0], axes[2]])
+    return axes
+
+
+def pose(label: str, mask: np.ndarray) -> np.ndarray:
+    """The turn (4x4) of a shape made from an image of this side, which looks at the camera at
+    +z, that puts the bow to +z and the top to +y."""
+    matrix = np.eye(4)
+    matrix[:3, :3] = _label_axes(label, mask).T
+    return matrix
+
+
+def told(mesh, mask: np.ndarray, label: str) -> Camera:
+    """The camera of an image that shows this side of a ship with the bow at +z."""
+    usual = _label_axes(label, mask)
+    points = {count: _surface(mesh, count) for count in (_POINTS, _FINE_POINTS)}
+    start = Camera(0.0, 0.0, 0.0, 0.0)
+    found = []
+    for quarter in range(4):
+        axes = _turn(np.array([0.0, 0.0, 1.0]), 90 * quarter) @ usual
+        rough = _Outline(mesh, mask, _RASTER, 0, points[_POINTS] @ axes.T)
+        found.append((_refine(rough, rough(start), 5.0, 2.0, _REACH), axes))
+    camera, axes = max(found, key=lambda f: f[0].score - _UNUSUAL * (f[1] is not found[0][1]))
+    fine = _Outline(mesh, mask, _FINE_RASTER, 0, points[_FINE_POINTS] @ axes.T)
+    camera = _refine(fine, fine(camera), 2.5, 0.3, _REACH)
+    yaw, pitch, roll = view_angles(view_axes(camera.yaw, camera.pitch) @ axes)
+    return replace(camera, yaw=yaw, pitch=pitch, roll=roll)
 
 
 def frames(extents: np.ndarray, cameras: list[Camera]) -> dict[int, list[np.ndarray]]:

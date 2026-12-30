@@ -831,7 +831,7 @@ def test_cancel_while_the_images_are_combined(make, two_shapes, known_cameras, m
     mesh, images = two_shapes
     started = threading.Event()
 
-    def slow(masks, meshes, stop):
+    def slow(masks, meshes, stop, told):
         started.set()
         while not stop():
             time.sleep(0.01)
@@ -935,7 +935,7 @@ def test_cancel_while_the_sides_are_searched(make, two_shapes, known_cameras, mo
     api = make(mesh=mesh)
     started, seen, builds = threading.Event(), [], []
 
-    def search(*args, stop=None):
+    def search(*args, stop=None, told=None):
         started.set()
         end = time.time() + 20
         while time.time() < end:
@@ -1104,3 +1104,31 @@ def test_the_lay_of_the_command_line_is_used_for_its_ship(make, tmp_path, monkey
     (tmp_path / "a.png").write_bytes(picture())
     jobs.run_ship(api.store, tmp_path / "a.png", tmp_path / "out", lay="upright")
     assert lays == ["upright"]
+
+
+def test_told_sides_are_used_and_can_be_changed(make, two_shapes, monkeypatch):
+    mesh, images = two_shapes
+    api = make(mesh=mesh)
+    calls = []
+    choose = jobs.views.choose_told
+    monkeypatch.setattr(
+        jobs.views, "choose_told", lambda *a: calls.append(dict(a[2])) or choose(*a))
+    files = [("images", (f"{n}.png", data, "image/png")) for n, data in enumerate(images, 1)]
+    for wrong in ('{"sides": ["unten"]}', '{"length": 1}', "nothing"):
+        refused = api.post("/api/jobs", params={"einstellungen": wrong}, files=files)
+        assert refused.status_code == 422 and "Einstellungen" in refused.json()["detail"]
+    job = api.post("/api/jobs", params={"einstellungen": json.dumps(
+        {"sides": ["front", "auto"], "length": 80})}, files=files).json()["id"]
+    assert finish(api, job, 60)["state"] == "done"
+    assert calls == [{1: "front"}] and api.store.result(job).shape == 1
+    assert api.get(f"/api/jobs/{job}/ship").json()["size"][2] == pytest.approx(80)
+    build = f"/api/jobs/{job}/build"
+    assert api.post(build, json={"sides": ["front"], "detail": 900}).status_code == 200
+    assert len(calls) == 1  # nothing new to compare
+    assert api.post(build, json={"sides": ["auto", "back"]}).status_code == 200
+    assert calls[1:] == [{2: "back"}] and api.store.result(job).shape == 2
+    # a shape of which nothing was told can still be picked
+    assert api.post(build, json={"sides": ["auto", "back"], "shape": 1}).status_code == 200
+    assert api.post(build, json={}).status_code == 200
+    assert calls[2:] == [{}] and api.store.result(job).shape == 2
+    assert api.post(build, json={"sides": ["unten"]}).status_code == 422

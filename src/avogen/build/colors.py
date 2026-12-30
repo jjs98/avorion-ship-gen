@@ -54,6 +54,8 @@ _MIN_VISIBLE = 50
 # colours closer than this (CIELAB, lightness weighted down) are one colour
 _SAME_COLOUR = 10.0
 _LAB_WEIGHT = np.array([0.35, 1.0, 1.0])
+# share of an image from which on a paint is compared with those of other sides
+_PAINT = 0.08
 # largest change of exposure per channel that brings an image to the tone of another
 _GAIN = (0.5, 2.0)
 # rarer colours are taken for outliers, such as pixels of a neighbouring face at an edge
@@ -197,12 +199,15 @@ def analyse_image(mesh, image_rgba: Image.Image, max_colors: int = 5) -> ImageCo
         cockpits=tuple(view.cockpits), windows=tuple(view.windows))
 
 
-def analyse_images(mesh, images, cameras, max_colors: int = 5) -> ImageColors:
+def analyse_images(
+    mesh, images, cameras, max_colors: int = 5, other_sides: bool = False,
+) -> ImageColors:
     """The colours of a ship from several images: (number, cut out image) pairs and the camera
     of each on this mesh.
 
     Images that do not fit the mesh are left out. The others are brought to the exposure of
     the best one, and every surface point takes the colour of the image that sees it best.
+    other_sides: they are known to show different sides, whose main paint may be another one.
     """
     cuts = [(n, *_cut_to_ship(picture), camera) for (n, picture), camera in zip(images, cameras)]
     shown = [(n, image, mask, camera) for n, image, mask, problem, camera in cuts if not problem]
@@ -255,11 +260,20 @@ def analyse_images(mesh, images, cameras, max_colors: int = 5) -> ImageColors:
 
     tones = [_main_tone(v.lit, max_colors) if len(v.index) else None for v in views]
     main = tones[next(k for k, s in enumerate(used) if s is reference)]
+    if other_sides and main is not None:
+        lit = views[next(k for k, s in enumerate(used) if s is reference)].lit
+        labels = _palette(lit, max_colors)[0]
+        paints = [np.median(lit[labels == n], axis=0) for n in np.unique(labels[labels >= 0])
+                  if np.mean(labels == n) >= _PAINT]
+        paints = paints or [main]
     parts, pixels, offset, seen = [], [], 0, []
     for k, ((_, picture, shape, where), view, tone) in enumerate(zip(used, views, tones)):
         if not len(view.index):
             continue
-        gain = np.ones(3) if main is None else np.clip((main + 8) / (tone + 8), *_GAIN)
+        like = main
+        if other_sides and main is not None:
+            like = min(paints, key=lambda paint: np.abs(np.log((paint + 8) / (tone + 8))).sum())
+        gain = np.ones(3) if main is None else np.clip((like + 8) / (tone + 8), *_GAIN)
         here = (best[view.index] == k) & (weights[k][view.index] > 0)
         # patch numbers of different images must not meet; 0 stays "no patch"
         patch = np.where(view.patch > 0, view.patch + offset, 0)

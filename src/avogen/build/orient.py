@@ -92,7 +92,7 @@ def align(mesh: trimesh.Trimesh, turn: bool = False, drawn: bool = False) -> Ali
         mesh.apply_transform(matrix)
         total = matrix
         if tilt is not None:
-            mirror = _unturned_plane(mesh)
+            mirror = unturned_plane(mesh)
     if mirror is not None:
         middle = float(mesh.bounds[:, 0].mean())
         if abs(mirror - middle) < _MIDDLE * float(mesh.extents.max()):
@@ -103,7 +103,7 @@ def align(mesh: trimesh.Trimesh, turn: bool = False, drawn: bool = False) -> Ali
         total = np.array(QUARTER_TURN) @ total
         # the old plane lies across the ship now; one of a ship that is also the same
         # front and back lies along it
-        mirror = _unturned_plane(mesh)
+        mirror = unturned_plane(mesh)
 
     value = bow(mesh)
     if value > (_UNSURE if drawn else _NO_BOW):
@@ -428,7 +428,7 @@ def _mirror_plane(mirror: _Mirror) -> tuple[float, float | None, float]:
     return yaw, float(centre + offset), quality
 
 
-def _unturned_plane(mesh) -> float | None:
+def unturned_plane(mesh) -> float | None:
     """x of the best mirror plane x = const, None if there is none."""
     mirror = _Mirror(mesh)
     quality, _, offset = mirror.unturned()

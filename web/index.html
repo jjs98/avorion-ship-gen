@@ -44,81 +44,14 @@
       <input type="file" id="file" accept="image/png,image/jpeg,image/webp,image/bmp" multiple hidden>
       <button type="button" id="choose">Bilder wählen</button>
       <p class="note">oder hierher ziehen (PNG, JPG, WEBP, BMP, bis 6 Bilder, je 20 MB, zusammen 60 MB)</p>
-      <p class="note">Ein Bild genügt. Mehrere Ansichten desselben Schiffs (oben, unten, Seite, hinten) machen Form und Farben genauer.</p>
+      <p class="note">Ein Bild genügt. Mehrere Ansichten desselben Schiffs (oben, unten, Seite, hinten) machen Form und Farben genauer. Werden Ansichten verwechselt, unter den Bildern die Seite wählen.</p>
       <ul id="previews" class="previews" aria-label="Gewählte Bilder"></ul>
       <button type="button" id="clear" hidden>Alle entfernen</button>
       <p id="file-name" class="note"></p>
       <p id="sheet-note" class="note" role="status"></p>
       <button type="button" id="unsplit" hidden>Doch nicht teilen</button>
       <p id="file-error" class="error" role="alert"></p>
-      <p id="gpu-note" class="note" role="status"></p>
-      <button type="button" id="generate" class="primary" disabled>Erzeugen</button>
-
-      <section id="progress" hidden>
-        <p id="step" role="status"></p>
-        <p id="elapsed" class="note"></p>
-        <p id="duration" class="note"></p>
-        <p id="notice" class="note" role="status"></p>
-        <button type="button" id="cancel">Abbrechen</button>
-      </section>
-      <p id="job-error" class="error" role="alert"></p>
-      <button type="button" id="reconnect" hidden>Erneut versuchen</button>
-
-      <section id="result" hidden>
-        <p id="summary" role="status"></p>
-        <ul id="notes" class="notes" aria-label="Hinweise"></ul>
-        <h2>Einstellungen</h2>
-        <fieldset id="settings">
-          <label for="detail">Detailgrad: <output id="detail-value" for="detail"></output></label>
-          <input type="range" id="detail" min="300" max="2000" step="50" aria-describedby="detail-help">
-          <p id="detail-help" class="note">Ungefähre Zielzahl an Blöcken; Schrägen und Farbfelder kommen dazu.</p>
-          <label for="layers">Platten</label>
-          <select id="layers">
-            <option value="auto">Automatisch</option>
-            <option value="vertical">Waagerecht</option>
-            <option value="sideways">Senkrecht</option>
-            <option value="lengthwise">Quer</option>
-          </select>
-          <div id="shape-field" hidden>
-            <label for="shape">Form aus</label>
-            <select id="shape"></select>
-          </div>
-          <label for="lay">Lage</label>
-          <select id="lay">
-            <option value="auto">Automatisch</option>
-            <option value="flat">Hingelegt</option>
-            <option value="upright">Wie von der KI</option>
-          </select>
-          <label for="align">Ausrichtung</label>
-          <select id="align">
-            <option value="auto">Automatisch gerade</option>
-            <option value="off">Wie von der KI</option>
-          </select>
-          <label for="symmetry">Symmetrie</label>
-          <select id="symmetry">
-            <option value="auto">Automatisch</option>
-            <option value="on">An</option>
-            <option value="off">Aus</option>
-          </select>
-          <label for="length">Länge (5 bis 2000)</label>
-          <input type="number" id="length" min="5" max="2000" step="any" required autocomplete="off"
-            aria-describedby="length-note">
-          <p id="length-error" class="error" role="alert"></p>
-          <p id="length-note" class="note" role="status"></p>
-          <label for="paint">Farbdetails</label>
-          <select id="paint">
-            <option value="off">Aus</option>
-            <option value="normal">Normal</option>
-            <option value="fine">Fein</option>
-          </select>
-          <label><input type="checkbox" id="glow"> Leuchtblöcke</label>
-          <label><input type="checkbox" id="turn"> Längs/quer tauschen</label>
-        <label><input type="checkbox" id="flip-front"> Bug/Heck tauschen</label>
-          <label><input type="checkbox" id="flip-up"> Oben/unten tauschen</label>
-        </fieldset>
-        <p id="build-error" class="error" role="alert"></p>
-        <button type="button" id="rebuild" hidden>Erneut bauen</button>
-
+      <section id="wishes" aria-label="Vorgaben für das Schiff" hidden>
         <details id="costs-box" open hidden>
           <summary><h2>Höchstkosten</h2> <span id="costs-count" class="note"></span></summary>
           <p id="costs-off" class="note" hidden>Ohne Innenleben wirken die Höchstkosten nicht.</p>
@@ -132,7 +65,7 @@
             <input type="text" id="target-max_material" inputmode="decimal" placeholder="egal" autocomplete="off" aria-describedby="impossible-max_material error-max_material">
             <p id="impossible-max_material" class="warn" role="status"></p>
             <p id="error-max_material" class="error" role="alert"></p>
-            <fieldset class="resources"><legend>Je Rohstoff</legend>
+            <details><summary>Je Rohstoff</summary><fieldset class="resources">
               <div>
                 <label for="target-max_iron">Eisen</label>
                 <input type="text" id="target-max_iron" inputmode="decimal" placeholder="egal" autocomplete="off" aria-describedby="impossible-max_iron error-max_iron">
@@ -175,13 +108,34 @@
                 <p id="impossible-max_avorion" class="warn" role="status"></p>
                 <p id="error-max_avorion" class="error" role="alert"></p>
               </div>
-            </fieldset>
+            </fieldset></details>
             <button type="button" id="costs-clear">Höchstkosten löschen</button>
           </fieldset>
         </details>
 
+        <details id="size-box">
+          <summary><h2>Größe und Details</h2></summary>
+          <fieldset id="size">
+          <label for="length">Länge (5 bis 2000)</label>
+          <input type="number" id="length" min="5" max="2000" step="any" required autocomplete="off"
+            aria-describedby="length-note">
+          <p id="length-error" class="error" role="alert"></p>
+          <p id="length-note" class="note" role="status"></p>
+          <label for="detail">Detailgrad: <output id="detail-value" for="detail"></output></label>
+          <input type="range" id="detail" min="300" max="2000" step="50" aria-describedby="detail-help">
+          <p id="detail-help" class="note">Ungefähre Zielzahl an Blöcken; Schrägen und Farbfelder kommen dazu.</p>
+          <label for="paint">Farbdetails</label>
+          <select id="paint">
+            <option value="off">Aus</option>
+            <option value="normal">Normal</option>
+            <option value="fine">Fein</option>
+          </select>
+          <label><input type="checkbox" id="glow"> Leuchtblöcke</label>
+          </fieldset>
+        </details>
+
         <details id="interior-box" hidden>
-          <summary><h2>Innenleben</h2> <span id="interior-state" class="note"></span></summary>
+          <summary><h2>Innenleben und Zielwerte</h2> <span id="interior-state" class="note"></span></summary>
           <label><input type="checkbox" id="interior-on"> Innenleben einbauen</label>
           <fieldset id="interior-settings">
             <label for="ship-class">Klasse</label>
@@ -237,6 +191,60 @@
             <fieldset><legend>Extras</legend><ul id="parts-extra" class="parts"></ul></fieldset>
           </fieldset>
         </details>
+      </section>
+      <p id="gpu-note" class="note" role="status"></p>
+      <button type="button" id="generate" class="primary" disabled>Erzeugen</button>
+      <p id="first-note" class="note" hidden>Das erste Erzeugen dauert länger, weil die KI aus den Bildern 3D-Formen rechnet. Änderungen an Kosten, Werten oder Seiten bauen danach nur die Blöcke neu und gehen deutlich schneller.</p>
+
+      <section id="progress" hidden>
+        <p id="step" role="status"></p>
+        <p id="elapsed" class="note"></p>
+        <p id="duration" class="note"></p>
+        <p id="notice" class="note" role="status"></p>
+        <button type="button" id="cancel">Abbrechen</button>
+      </section>
+      <p id="job-error" class="error" role="alert"></p>
+      <button type="button" id="reconnect" hidden>Erneut versuchen</button>
+
+      <section id="result" hidden>
+        <p id="summary" role="status"></p>
+        <ul id="notes" class="notes" aria-label="Hinweise"></ul>
+        <h2>Form und Lage</h2>
+        <fieldset id="settings">
+          <label for="layers">Platten</label>
+          <select id="layers">
+            <option value="auto">Automatisch</option>
+            <option value="vertical">Waagerecht</option>
+            <option value="sideways">Senkrecht</option>
+            <option value="lengthwise">Quer</option>
+          </select>
+          <div id="shape-field" hidden>
+            <label for="shape">Form aus</label>
+            <select id="shape"></select>
+          </div>
+          <label for="lay">Lage</label>
+          <select id="lay">
+            <option value="auto">Automatisch</option>
+            <option value="flat">Hingelegt</option>
+            <option value="upright">Wie von der KI</option>
+          </select>
+          <label for="align">Ausrichtung</label>
+          <select id="align">
+            <option value="auto">Automatisch gerade</option>
+            <option value="off">Wie von der KI</option>
+          </select>
+          <label for="symmetry">Symmetrie</label>
+          <select id="symmetry">
+            <option value="auto">Automatisch</option>
+            <option value="on">An</option>
+            <option value="off">Aus</option>
+          </select>
+          <label><input type="checkbox" id="turn"> Längs/quer tauschen</label>
+        <label><input type="checkbox" id="flip-front"> Bug/Heck tauschen</label>
+          <label><input type="checkbox" id="flip-up"> Oben/unten tauschen</label>
+        </fieldset>
+        <p id="build-error" class="error" role="alert"></p>
+        <button type="button" id="rebuild" hidden>Erneut bauen</button>
 
         <h2>Export</h2>
         <form id="export-form">

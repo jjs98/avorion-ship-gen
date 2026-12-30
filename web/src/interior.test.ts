@@ -127,7 +127,7 @@ describe("settings", () => {
     expect(generator.state.settings.interior).toBeUndefined();
   });
 
-  it("starts with the defaults of the server, also for the next job, and sends changes", async () => {
+  it("starts with the defaults of the server, sends changes and keeps them for the next job", async () => {
     const { api, generator } = setup();
     generator.offerInterior(defaults);
     await start(generator);
@@ -137,7 +137,7 @@ describe("settings", () => {
     await vi.advanceTimersByTimeAsync(400);
     expect(vi.mocked(api.build).mock.calls[0][1].interior?.ship_class).toBe("miner");
     await start(generator);
-    expect(generator.state.settings.interior).toEqual(defaults);
+    expect(vi.mocked(api.create).mock.calls[1][1].interior?.ship_class).toBe("miner");
   });
 
   it("gets the defaults when the choices arrive after the ship", async () => {
@@ -150,8 +150,10 @@ describe("settings", () => {
   it("asks for an interior with the upload and sends none without one", async () => {
     const send = vi.fn(async (_url: string, _init: RequestInit) => new Response("{}"));
     vi.stubGlobal("fetch", send);
-    await jobApi.create([new File([new Uint8Array(1)], "a.png", { type: "image/png" })]);
-    expect(send.mock.calls[0][0]).toBe("/api/jobs?innen=an");
+    await jobApi.create([new File([new Uint8Array(1)], "a.png", { type: "image/png" })],
+      { ...DEFAULT_SETTINGS, interior: defaults });
+    const sent = new URL(send.mock.calls[0][0], "http://localhost").searchParams.get("einstellungen");
+    expect(JSON.parse(sent!).interior).toEqual(defaults);
     await jobApi.build("j", DEFAULT_SETTINGS);
     expect(JSON.parse(send.mock.calls[1][1].body as string)).not.toHaveProperty("interior");
     await jobApi.build("j", { ...DEFAULT_SETTINGS, interior: defaults });

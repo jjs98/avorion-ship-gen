@@ -1,10 +1,10 @@
 import "./style.css";
 import {
   getCatalog, getGpu, getImpossible, getInteriorOptions, getShip, getShips, getTextures, jobApi, pictureApi,
-  type GpuMemory, type Ship, type ShipList,
+  type GpuMemory, type Ship, type Side, type ShipList,
 } from "./api";
 import {
-  canBuild, canCancel, canExport, canStart, duration, Generator, MAX_IMAGES, shortage, type GeneratorState,
+  canBuild, canCancel, canExport, canSet, canStart, duration, Generator, MAX_IMAGES, shortage, type GeneratorState,
 } from "./generate";
 import { buildingText, choicesLoader } from "./interior";
 import { InteriorPanel } from "./interiorPanel";
@@ -330,7 +330,25 @@ const clock = (since: number) => {
 let previewed: File[] | undefined;
 const urls = new Map<File, string>();
 
-function showPreviews({ files }: GeneratorState): void {
+const SIDES: [Side, string][] = [
+  ["auto", "Seite: automatisch"], ["front", "Vorn"], ["back", "Hinten"],
+  ["left", "Links (Bug zeigt nach links)"], ["right", "Rechts (Bug zeigt nach rechts)"],
+  ["top", "Oben"], ["bottom", "Unten"],
+];
+
+function sideChoice(picture: File, index: number, sides: GeneratorState["sides"]): HTMLSelectElement {
+  const select = document.createElement("select");
+  select.setAttribute("aria-label", `Bild ${index + 1} zeigt das Schiff von`);
+  select.append(...SIDES.map(([side, text]) => new Option(text, side)));
+  select.value = sides.get(picture) ?? "auto";
+  select.addEventListener("change", () => generator.setSide(picture, select.value as Side));
+  return select;
+}
+
+function showPreviews({ files, sides, phase }: GeneratorState): void {
+  for (const select of previews.querySelectorAll("select")) {
+    select.disabled = phase === "uploading" || phase === "running";
+  }
   if (files === previewed) return;
   previewed = files;
   for (const [picture, url] of urls) {
@@ -360,6 +378,7 @@ function showPreviews({ files }: GeneratorState): void {
     });
     const item = document.createElement("li");
     item.append(image, label, button);
+    if (files.length > 1) item.append(sideChoice(picture, index, sides));
     return item;
   }));
 }
@@ -457,6 +476,9 @@ function drawPanel(): void {
   }
 
   element<HTMLFieldSetElement>("settings").disabled = !canBuild(state);
+  element<HTMLFieldSetElement>("size").disabled = !canSet(state);
+  element("first-note").hidden = !first && !working;
+  element("wishes").hidden = !first && !ship && !working;
   write("detail-value", `ca. ${number.format(settings.detail)} Blöcke`);
   detail.value = String(settings.detail);
   symmetry.value = settings.symmetry;
@@ -477,9 +499,9 @@ function drawPanel(): void {
     checked = ship;
     if (ship?.values) void loadInterior();
   }
-  interior.draw(settings.interior, canBuild(state));
+  interior.draw(settings.interior, canSet(state));
   const enabled = !!settings.interior?.enabled;
-  targets.draw(settings.targets, enabled, canBuild(state));
+  targets.draw(settings.targets, enabled, canSet(state));
   askImpossible(enabled ? settings.interior : undefined, settings.targets);
   write("build-error", state.buildError ?? "");
   element("rebuild").hidden = !state.buildError;

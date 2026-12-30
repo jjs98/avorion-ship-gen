@@ -38,6 +38,8 @@ _ALIKE = 0.005
 # fit this much better than every other shape. Measured: 0.22 better on a ship whose other
 # shapes are all wrong, 0.01 better on one with a good shape
 _COMBINED_BETTER = 0.05
+# less if the user said what the images show: then its outlines are right
+_TOLD_BETTER = 0.01
 
 
 def can_lie(extents) -> bool:
@@ -78,6 +80,12 @@ def _camera(path: str, matrix: np.ndarray, mask: np.ndarray, starts=None) -> Cam
     return find_camera(mesh, mask) if starts is None else refine_camera(mesh, mask, starts)
 
 
+def _told(path: str, matrix: np.ndarray, masks: list, labels: list) -> list[Camera]:
+    mesh = _placed(path, matrix)
+    return [sides.told(mesh, mask, label) if label else find_camera(mesh, mask)
+            for mask, label in zip(masks, labels)]
+
+
 def _quick(path: str, matrix: np.ndarray, masks: list) -> list[tuple]:
     return quick_cameras(_placed(path, matrix), masks)
 
@@ -97,12 +105,21 @@ def _side_fits(path, matrix: np.ndarray, extents, masks: list, found: list, subm
 
 def analyse(
     path: str, matrix: np.ndarray, pictures: list, found: list, fits: dict | None = None,
-    stop=None,
+    stop=None, told=None,
 ) -> coloring.ImageColors:
     """The colours of all images on a mesh file in this pose. Images that were laid on one side
     but contradict each other are spread over the sides first; fits is what choose found out
-    about that. Raises Stopped if stop says so during a search for the sides."""
+    about that. told: the numbers of the images of which the user said what they
+    show, None if of none: then all stay where they are. Raises Stopped if stop says
+    so during a search for the sides."""
     mesh = _placed(str(path), matrix)
+    if told is not None:
+        # their side is sure, however thin the parts are that the outlines are compared by
+        found = [
+            replace(camera, score=max(camera.score, coloring.SURE_SCORE))
+            if number in told and camera.score >= coloring.MIN_SCORE else camera
+            for (number, _), camera in zip(pictures, found)]
+        return coloring.analyse_images(mesh, pictures, found, other_sides=True)
     count = sum(map(len, sides.frames(mesh.extents, found).values()))
     if fits is None and count:
         masks = [coloring.ship_mask(picture) for _, picture in pictures]
@@ -183,17 +200,23 @@ def cameras(tasks: list[tuple]) -> list[Camera]:
         return found()
 
 
+# instead of "laid flat" of a shape: turned as the side says that its image shows
+TOLD = "told"
+
+
 @dataclass
 class Choice:
     """The shape of a job with several images; shapes and images by image number."""
 
     shape: int  # the one whose outlines fit all images best
-    # whether a shape has to be laid flat; those that may be are decided when first needed
-    laid: dict[int, bool]
+    # whether a shape has to be laid flat; those that may be are decided when first needed.
+    # TOLD: it is turned by its matrix in poses
+    laid: dict[int, bool | str]
     cameras: dict[tuple[int, bool], dict[int, Camera]]  # searched already: (shape, laid)
     starts: dict[tuple[int, bool], dict[int, tuple]]  # rough views of every such variant
     # what sides.settle needs, for the pose of the chosen shape
     sides: dict[tuple[int, bool], dict] = field(default_factory=dict)
+    poses: dict[int, np.ndarray] = field(default_factory=dict)
 
 
 def choose(meshes: dict[int, Path], masks: dict[int, np.ndarray], stop=None) -> Choice:
@@ -247,6 +270,33 @@ def choose(meshes: dict[int, Path], masks: dict[int, np.ndarray], stop=None) -> 
             meshes[best], LAY_FLAT if laid[best] else np.eye(4), extents[best],
             [masks[i] for i in images], [found[pose][i] for i in images], submit, stop)
     return Choice(best, laid, found, starts, {pose: fits})
+
+
+def choose_told(
+    meshes: dict[int, Path], masks: dict[int, np.ndarray], told: dict[int, str], stop=None,
+    combined: bool = False,
+) -> Choice | None:
+    """The same if the user said which side some images show: only the shapes of those images
+    count, and the one made from all images if the sides were used for it (combined). None if
+    there is no such shape."""
+    poses = {n: sides.pose(told[n], masks[n]) for n in sorted(meshes) if n in told and n in masks}
+    if combined:
+        poses[COMBINED] = np.eye(4)
+    if not poses:
+        return None
+    images = sorted(masks)
+    # one task per shape: they can have millions of faces
+    with _processes(len(poses)) as submit:
+        values = submit(_told, [
+            (meshes[n], poses[n], [masks[i] for i in images], [told.get(i) for i in images])
+            for n in poses], stop)()
+    found = {n: dict(zip(images, own)) for n, own in zip(poses, values)}
+    scores = {n: _score(found[n].values()) for n in poses}
+    if combined and len(scores) > 1:
+        scores[COMBINED] -= _TOLD_BETTER
+    return Choice(
+        max(poses, key=scores.get), dict.fromkeys(poses, TOLD),
+        {(n, TOLD): own for n, own in found.items()}, {}, poses=poses)
 
 
 def _score(cameras) -> float:

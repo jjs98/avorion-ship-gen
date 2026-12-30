@@ -1,6 +1,6 @@
 // State of "create a ship from an image". No DOM here; main.ts draws it.
 import {
-  ApiError, type BuildSettings, type GeneratedShip, type GpuMemory, type InteriorSettings, type jobApi, type JobStatus,
+  ApiError, type BuildSettings, type GeneratedShip, type GpuMemory, type InteriorSettings, type jobApi, type JobStatus, type Side,
 } from "./api";
 
 export type GeneratorApi = typeof jobApi;
@@ -14,6 +14,7 @@ export interface Store {
 export interface GeneratorState {
   phase: "idle" | "uploading" | "running" | "ready" | "failed" | "cancelled";
   files: File[]; // picked, not necessarily those of the job
+  sides: ReadonlyMap<File, Side>; // what the user says the images show
   fileError?: string; // why the last pick did not take all
   splitting: boolean; // looking for several views in the picked images
   sheet?: { image: File; views: File[] }; // the last image that was split
@@ -102,14 +103,26 @@ export const canStart = (s: GeneratorState) => s.files.length > 0 && !busy(s) &&
 export const canCancel = (s: GeneratorState) => busy(s) && !s.cancelling;
 export const canBuild = (s: GeneratorState) =>
   !s.gone && (s.phase === "ready" || (s.phase === "failed" && s.step === BUILD_STEP));
+/** Settings can be made: for the ship that is there, else for the next one. */
+export const canSet = (s: GeneratorState) => !busy(s);
 export const canExport = (s: GeneratorState) =>
   !!s.ship && !s.gone && !s.building && !s.unsure && !s.exporting && !busy(s)
   && !!s.exportName.trim();
 
 const initial = (): GeneratorState => ({
-  phase: "idle", files: [], splitting: false, images: 1, step: "", startedAt: 0, cancelling: false, connectionLost: false,
+  phase: "idle", files: [], sides: new Map(), splitting: false, images: 1, step: "", startedAt: 0, cancelling: false, connectionLost: false,
   settings: { ...DEFAULT_SETTINGS }, building: false, unsure: false, gone: false, exportName: "", exporting: false,
 });
+
+/** The sides as the server takes them; undefined if the user named none. */
+function sidesOf({ files, sides }: GeneratorState): Side[] | undefined {
+  const named = files.map((file) => sides.get(file) ?? "auto");
+  return files.length > 1 && named.some((side) => side !== "auto") ? named : undefined;
+}
+
+/** What the user wants of any ship; the rest puts one ship right and does not fit the next. */
+const wishes = ({ detail, length, glow, paint, interior, targets }: BuildSettings) =>
+  ({ detail, length, glow, paint, ...(interior && { interior }), ...(targets && { targets }) });
 
 export class Generator {
   state = initial();
@@ -117,6 +130,7 @@ export class Generator {
   onExported: () => void = () => {};
 
   private job?: string;
+  private jobFiles?: File[]; // unknown after a reload
   private generation = 0; // of the job; answers for an earlier one are dropped
   private newest = 0; // number of the newest settings
   private failures = 0;
@@ -210,6 +224,16 @@ export class Generator {
     this.set({ files: [file], sheet: undefined, fileError: undefined });
   }
 
+  /** What an image shows. If the ship was made from these images, it is built again. */
+  setSide(file: File, side: Side): void {
+    this.set({ sides: new Map(this.state.sides).set(file, side) });
+    const { files } = this.state;
+    if (files.length > 1 && files.length === this.jobFiles?.length
+      && files.every((other, i) => other === this.jobFiles![i])) {
+      this.change({ sides: sidesOf(this.state) });
+    }
+  }
+
   remove(index: number): void {
     this.set({ files: this.state.files.filter((_, i) => i !== index), fileError: undefined });
   }
@@ -223,13 +247,15 @@ export class Generator {
     const { files, phase } = this.state;
     if (!canStart(this.state)) return;
     const before = { phase, step: this.state.step };
+    const sides = sidesOf(this.state);
+    const settings = { ...DEFAULT_SETTINGS, ...wishes(this.state.settings), ...(sides && { sides }) };
     this.cancelRequested = false;
     this.set({
       phase: "uploading", step: "Bild hochladen", startedAt: Date.now(), remaining: undefined, error: undefined,
     });
     let id: string;
     try {
-      ({ id } = await this.api.create(files));
+      ({ id } = await this.api.create(files, settings));
     } catch (error) {
       // a failed first build may have been made good during the upload
       const made = before.phase === "failed" && this.state.shipJob === this.job;
@@ -241,10 +267,12 @@ export class Generator {
     }
     this.dispose();
     this.job = id;
+    this.jobFiles = files;
     this.failures = 0;
     this.restoring = false;
     this.state = {
-      ...initial(), settings: this.defaults(), phase: "running", files: this.state.files, fileError: this.state.fileError, sheet: this.state.sheet,
+      ...initial(), settings, phase: "running",
+      files: this.state.files, sides: this.state.sides, fileError: this.state.fileError, sheet: this.state.sheet,
       fileName: files.length > 1 ? `${files[0].name} und ${files.length - 1} weitere` : files[0].name,
       images: files.length, exportName: exportName(files[0].name), step: "Bild prüfen",
       startedAt: this.state.startedAt,
@@ -286,9 +314,12 @@ export class Generator {
     void this.poll(this.generation);
   }
 
-  /** New settings; the ship is built after a short pause. An empty patch builds again. */
+  /** New settings; the ship, if there is one, is built after a short pause. An empty patch builds again. */
   change(patch: Partial<BuildSettings>): void {
-    if (!canBuild(this.state)) return;
+    if (!canBuild(this.state)) {
+      if (canSet(this.state)) this.set({ settings: { ...this.state.settings, ...patch } });
+      return;
+    }
     const newest = ++this.newest;
     this.set({
       settings: { ...this.state.settings, ...patch },
@@ -414,11 +445,11 @@ export class Generator {
   // the server does not know the job; after a reload that is not worth a message
   private forget(): void {
     const silent = this.restoring;
-    const { files, fileError, sheet, splitting } = this.state;
+    const { files, sides, fileError, sheet, splitting } = this.state;
     this.dispose();
     this.job = undefined;
     this.state = {
-      ...initial(), settings: this.defaults(), files, fileError, sheet, splitting,
+      ...initial(), settings: this.defaults(), files, sides, fileError, sheet, splitting,
       error: silent ? undefined : GONE,
     };
     this.store.save(null);

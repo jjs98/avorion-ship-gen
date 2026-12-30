@@ -14,6 +14,8 @@ Ziel: aus einem Bild oder einer Beschreibung ein flugfähiges Avorion-Schiff erz
 - **Geht:** Träge Schiffe bekommen von selbst mehr Gyroskope und, wenn das nicht reicht, dünnere Panzerung. Ziel ist eine volle Drehung in 12 Sekunden, solange Schub und Bremse brauchbar bleiben. Wer weniger Gyroskope, mehr Triebwerk oder eine feste Panzerung einstellt, behält das.
 - **Geht:** Schlanke runde Teile wie Gondeln werden als Zwölfeck gebaut, nicht aus Platten.
 - **Geht:** Die App misst beim Erzeugen, wie lange eine 3D-Form braucht, und zeigt die Restzeit. Sind weniger als 7 GB Grafikspeicher frei, warnt sie vor dem Start.
+- **Geht:** Bei mehreren Bildern lässt sich zu jedem Bild wählen, welche Seite es zeigt (Vorn, Hinten, Links, Rechts, Oben, Unten), auch nach dem Erzeugen. Das hilft, wenn sich die Umrisse gleichen, wie bei einem TIE Fighter.
+- **Geht:** Höchstkosten, Größe, Klasse und Zielwerte werden schon vor dem Erzeugen eingestellt und gelten gleich für das erste Schiff.
 - **Geht:** Bei Zeichnungen von allen Seiten bleiben Röhren rund, auch wo die Umrisse allein nur einen Kasten ergeben. Wie rund sie sind, sagen die 3D-Formen der einzelnen Bilder.
 - **Geht:** Zielvorgaben für Kosten, Slots, Jäger, Torpedos, Tempo und Wendigkeit.
 - **Geht:** vier Bilder aus einer Beschreibung erzeugen, eins wählen und daraus das Schiff bauen.

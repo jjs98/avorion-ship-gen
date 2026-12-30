@@ -27,7 +27,11 @@ export interface GpuMemory {
   enough: number;
 }
 
+/** What an image shows; "auto": the server finds out. */
+export type Side = "auto" | "front" | "back" | "left" | "right" | "top" | "bottom";
+
 export interface BuildSettings {
+  sides?: Side[]; // of the images, in their order; missing: all "auto"
   detail: number;
   symmetry: "auto" | "on" | "off";
   length: number;
@@ -197,18 +201,24 @@ export const pictureApi = {
 };
 export type PictureApi = typeof pictureApi;
 
+// defaults of newer settings are not sent, so that a server from before them still answers
+const settingsBody = ({ lay, paint, targets, ...settings }: BuildSettings) => ({
+  ...settings, ...(lay !== "auto" && { lay }), ...(paint !== "normal" && { paint }),
+  ...(targets && Object.keys(targets).length && { targets }),
+});
+
 const job = (id: string) => `/api/jobs/${encodeURIComponent(id)}`;
 
 export const jobApi = {
   // one image as it is (the content type of the request is that of the file), several as a form
-  create: (images: File[]) => {
+  create: (images: File[], settings: BuildSettings) => {
     let body: File | FormData = images[0];
     if (images.length > 1) {
       body = new FormData();
       for (const image of images) body.append("images", image);
     }
-    // the first ship gets the default interior; older servers ignore the query
-    return requestJson<{ id: string }>("/api/jobs?innen=an", { method: "POST", body });
+    const first = encodeURIComponent(JSON.stringify(settingsBody(settings)));
+    return requestJson<{ id: string }>(`/api/jobs?einstellungen=${first}`, { method: "POST", body });
   },
   /** The views of a picture that shows the ship several times; empty for a single picture. */
   split: async (image: File): Promise<File[]> => {
@@ -220,12 +230,8 @@ export const jobApi = {
   },
   status: (id: string) => requestJson<JobStatus>(job(id)),
   cancel: (id: string) => requestJson<JobStatus>(job(id), { method: "DELETE" }),
-  // defaults of newer settings are not sent, so that a server from before them still answers
-  build: (id: string, { lay, paint, targets, ...settings }: BuildSettings) =>
-    postJson<GeneratedShip>(`${job(id)}/build`, {
-      ...settings, ...(lay !== "auto" && { lay }), ...(paint !== "normal" && { paint }),
-      ...(targets && Object.keys(targets).length && { targets }),
-    }),
+  build: (id: string, settings: BuildSettings) =>
+    postJson<GeneratedShip>(`${job(id)}/build`, settingsBody(settings)),
   ship: (id: string) => requestJson<GeneratedShip>(`${job(id)}/ship`),
   export: (id: string, name: string) => postJson<{ name: string }>(`${job(id)}/export`, { name }),
 };
