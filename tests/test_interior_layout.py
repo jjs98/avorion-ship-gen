@@ -133,6 +133,43 @@ def test_gyros_turn_about_all_three_axes():
     assert looks == {0, 1, 2}
 
 
+def larger(factor):
+    return replace(SYMMETRIC, blocks=[
+        replace(b, lower=tuple(v * factor for v in b.lower), upper=tuple(v * factor for v in b.upper))
+        for b in SYMMETRIC.blocks])
+
+
+def turning(result):
+    return min(result.values.yaw, result.values.pitch)
+
+
+@pytest.mark.parametrize("ship_class", list(CLASSES))
+def test_a_slow_ship_gets_more_gyros(ship_class):
+    ship, options = larger(3), InteriorOptions(ship_class=ship_class)
+    plain = layout._build(ship, options, Analysis())
+    nimble = build_interior(ship, options)
+    assert turning(plain) < layout._NIMBLE
+    assert turning(nimble) > min(1.3 * turning(plain), layout._NIMBLE)
+    for name in ("acceleration", "brake"):
+        assert getattr(nimble.values, name) >= 0.6 * min(plain.values.acceleration, plain.values.brake)
+    assert check_ship(nimble.ship) == []
+    assert (layout._THIN_ARMOR in nimble.notes) == (
+        armour_volume(nimble.ship) < 0.9 * armour_volume(plain.ship))
+
+
+@pytest.mark.parametrize("amounts", [{"Gyro": "less"}, {"Engine": "more"}])
+def test_the_choice_of_the_user_comes_before_turning(amounts):
+    ship, options = larger(3), InteriorOptions(amounts=amounts)
+    assert build_interior(ship, options).placed == layout._build(ship, options, Analysis()).placed
+
+
+def test_chosen_armour_stays():
+    result = build_interior(larger(3), InteriorOptions(armor="medium"))
+    assert layout._THIN_ARMOR not in result.notes
+    assert armour_volume(result.ship) == pytest.approx(
+        armour_volume(layout._build(larger(3), InteriorOptions(armor="medium"), Analysis()).ship), rel=0.05)
+
+
 def test_the_centre_of_mass_stays_near_the_middle():
     ship = built("warship").ship
     weights = [float(np.prod(b.size)) for b in ship.blocks]

@@ -124,6 +124,14 @@ _CORNERS = tuple((np.array(pick, bool), (-1) ** (3 - sum(pick)))
 # share of the interior up to which one generator for the integrity field is fine
 _FIELD_SHARE = 0.03
 _GYRO_AXES = ((1, 3), (3, 5), (5, 1))
+# A ship twice as long turns four times slower with the same share of gyros. So a slow one gets
+# more of them, up to this multiple, until it turns fully in 12 seconds, and thinner armour if
+# that is not enough. It still has to speed up and brake: with this many m/s² and this share of
+# what it had.
+_NIMBLE, _MOST_GYROS = 2 * np.pi / 12, 6.0
+_LIVELY, _LIVELY_SHARE = 25.0, 0.6
+_GYRO_ROUNDS = 4
+_THINNER = {"high": "medium", "medium": "low"}
 
 
 @dataclass
@@ -1220,12 +1228,60 @@ def _coarser(number: int, blocks: int) -> int:
     return number + (2 if blocks > 1.25 * MAX_BLOCKS and number + 2 < len(_LEVELS) else 1)
 
 
+_THIN_ARMOR = "Die Panzerung ist dünner als in der Klasse üblich, damit sich das Schiff schneller dreht."
+
+
 def build_interior(ship: Ship, options: InteriorOptions,
                    analysis: Analysis | None = None) -> InteriorResult:
-    """The hull with armour and functional blocks; switched off it stays as it is.
+    """The hull with armour and functional blocks; switched off it stays as it is. A ship that
+    turns slowly gets more gyros than its class has, unless the user wants fewer
+    or more engines.
 
     `analysis` is kept between builds of the same hull in other sizes, which saves time.
     """
+    analysis = analysis or Analysis()
+    best = _build(ship, options, analysis)
+    if (not options.enabled or not best.placed.get("Gyro")
+            or options.amounts.get("Gyro") == "less" or options.amounts.get("Engine") == "more"):
+        return best
+    first = _liveliness(best.values)
+    lively = max(_LIVELY_SHARE * first, min(_LIVELY, first))
+    known, gyros = {*best.notes, _THIN_ARMOR}, 1.0
+    thinner = _THINNER.get(CLASSES[options.ship_class].armor) if options.armor is None else None
+    own, wanted = options.armor, 0.0
+    for _ in range(_GYRO_ROUNDS):
+        rate = _turning(best.values)
+        if rate >= _NIMBLE:
+            break
+        wanted = wanted or min(1.1 * gyros * _NIMBLE / rate, _MOST_GYROS)
+        if wanted <= 1.05 * gyros:
+            if not thinner:
+                break
+            options, thinner = replace(options, armor=thinner), None
+        found = _build(ship, options, analysis, wanted)
+        if options.armor != own:
+            found.notes.append(_THIN_ARMOR)
+        if (_liveliness(found.values) >= lively and _turning(found.values) > rate
+                and not set(found.notes) - known):
+            best, gyros, wanted = found, wanted, 0.0
+        elif thinner:  # with less weight and more room it may work
+            options, thinner, wanted = replace(options, armor=thinner), None, 0.85 * wanted
+        else:
+            break
+    return best
+
+
+def _liveliness(values: Values) -> float:
+    return min(values.acceleration, values.brake)
+
+
+def _turning(values: Values) -> float:
+    return min(values.yaw, values.pitch)
+
+
+def _build(ship: Ship, options: InteriorOptions, analysis: Analysis,
+           gyros: float = 1.0) -> InteriorResult:
+    """gyros: multiple of their share in the class."""
     if not ship.blocks:
         raise ValueError("Das Schiff hat keine Blöcke, ein Innenleben ist nicht möglich.")
     if not options.enabled:
@@ -1236,10 +1292,12 @@ def build_interior(ship: Ship, options: InteriorOptions,
     armor_material = options.material
     if ARMOR[level] > 0:
         armor_material = _material("Armor", options.material, notes)
-    analysis = analysis or Analysis()
     hull = analysis.hull(ship, level)
     hull.cut = analysis.cut
     shares = _wanted(options, notes)
+    before = sum(shares.values())
+    shares["Gyro"] *= gyros
+    shares = {n: s * before / sum(shares.values()) for n, s in shares.items()}
 
     names = [n for n in shares if n != "Torpedoes"]
     if "Torpedoes" in shares:
@@ -1317,7 +1375,7 @@ def build_interior(ship: Ship, options: InteriorOptions,
     except BuildError:
         if analysis.cut:  # a cut wedge may have held something
             analysis.cut = False
-            return build_interior(ship, options, analysis)
+            return _build(ship, options, analysis, gyros)
         notes.append("Die Blöcke der Hülle hängen nicht sauber zusammen: ohne Innenleben.")
         return InteriorResult(ship, ship_values(ship), {}, notes)
     result.accumulate_health, result.convex = ship.accumulate_health, ship.convex
