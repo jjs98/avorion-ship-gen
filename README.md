@@ -1,117 +1,130 @@
-# Avorion-Schiff
+# Avorion Ship Builder
 
-Ein Skill für KI-Werkzeuge: Du zeigst Bilder oder beschreibst ein Schiff, die KI modelliert es, baut
-es für [Avorion](https://store.steampowered.com/app/445220/Avorion/) fertig aus und legt es in deinen
-Schiffsordner.
+A skill for AI tools: you show pictures or describe a ship, the AI models it, fits it out for
+[Avorion](https://store.steampowered.com/app/445220/Avorion/) and puts it into your ship folder.
+It talks to you in your language.
 
-- **Form** aus Kugeln, Röhren, Platten und Schrägen, nach deinen Vorlagen oder frei
-- **Innenausbau** nach Klasse: Triebwerke, Gyroskope, Strom, Quartiere, Schild, Fracht, Panzerung
-- **Geschütztürme** mit eigenen Designs in den Farben des Schiffs
-- **Ziele** für Kosten, Systemplätze, Tempo, Wendigkeit, Torpedos und Jäger
-- **Test** auf einem eigenen Server des Spiels, ohne deine Spielstände zu berühren
+- **Shape** from spheres, tubes, plates and slopes, after your templates or freely designed
+- **Interior** by class: engines, gyros, power, quarters, shield, cargo, armor
+- **Turrets** with their own designs in the colours of the ship
+- **Targets** for cost, system slots, speed, agility, torpedoes and fighters
+- **Test** on a separate server of the game, without touching your saves
 
-## Voraussetzungen
+## Requirements
 
-- [uv](https://docs.astral.sh/uv/) (auch über [mise](https://mise.jdx.dev)); uv richtet den Rest beim ersten Start ein
-- ein KI-Werkzeug, das Bilder ansehen und Befehle ausführen kann
-- Avorion, nur für den Test und zum Fliegen. Es wird über Steam gefunden, sonst `AVORION_DIR` setzen.
+- [uv](https://docs.astral.sh/uv/) (also via [mise](https://mise.jdx.dev)); it sets up the rest on the first start
+- an AI tool that can look at pictures and run commands
+- Avorion, only for the test and for flying. It is found through Steam, otherwise set `AVORION_DIR`.
 
-Eine Grafikkarte oder lokale KI-Modelle braucht es nicht.
+You need neither a graphics card nor local AI models.
 
-## Installieren
+## Install
 
-Repo holen und den Skill für alle Projekte einrichten:
+**Claude Code**, as a plugin:
+
+```
+/plugin marketplace add jjs98/avorion-ship-gen
+/plugin install avorion-ship-builder@avorion-ship-builder
+```
+
+**Claude app:** Customize → Plugins → Add → Add marketplace, enter `jjs98/avorion-ship-gen`, then add the
+plugin. The skill needs a session that can run commands on your computer.
+
+**All tools**, by copying the skill for all your projects:
 
 ```
 git clone https://github.com/jjs98/avorion-ship-gen
 cd avorion-ship-gen
-uv run --project skills/avorion-schiff avorion-schiff installieren
+uv run --locked --project skills/avorion-ship-builder avorion-ship-builder install
 ```
 
-| Werkzeug | Ordner | nur dieses |
+| Tool | Folder | only this one |
 |---|---|---|
-| Claude Code | `~/.claude/skills` | `--fuer claude` |
-| Codex, Gemini CLI, Cursor, GitHub Copilot und andere | `~/.agents/skills` | `--fuer andere` |
+| Claude Code | `~/.claude/skills` | `--tools claude` |
+| Codex, Gemini CLI, Cursor, GitHub Copilot and others | `~/.agents/skills` | `--tools others` |
 
-`--projekt <Ordner>` richtet ihn nur für ein Projekt ein. Nach einem Update den Befehl wiederholen.
+`--project <folder>` installs it for one project only. Repeat the command after an update.
 
-Claude Code kann ihn auch als Plugin laden:
+For tools without skills, tell the AI to read and follow `skills/avorion-ship-builder/SKILL.md`.
+If you work directly in this repo, there is nothing to install.
 
-```
-/plugin marketplace add jjs98/avorion-ship-gen
-/plugin install avorion-schiff@avorion-schiff
-```
+## Use
 
-Werkzeuge ohne Skills: der KI sagen, sie soll `skills/avorion-schiff/SKILL.md` lesen und befolgen.
-Wer direkt in diesem Repo arbeitet, muss nichts installieren.
+Type `/avorion-ship-builder` in Claude Code, or just say what you want:
 
-## Benutzen
+> Build me an Avorion ship after these pictures: freighter, 80 m, at most 500,000 credits.
 
-In Claude Code `/avorion-schiff`, sonst einfach sagen, was du willst:
+The AI asks for what is missing, shows you pictures and changes what you do not like. Straight views from
+the front, the side and the top work best. At the end a 3D view opens that you can turn, with the textures
+of your game and a cut through the interior. The working files are in `ships/<name>/`; with `ship.py` a
+ship can be changed again later.
 
-> Bau mir ein Avorion-Schiff nach diesen Bildern: Frachter, 80 m, höchstens 500.000 Credits.
+## What a ship costs
 
-Die KI fragt, was fehlt, zeigt dir Bilder und ändert, was dir nicht gefällt. Am besten sind gerade
-Ansichten von vorn, von der Seite und von oben. Am Ende
-öffnet sich eine 3D-Ansicht zum Drehen, mit den Texturen aus deinem Spiel und einem Schnitt durchs
-Innere. Die Arbeitsdateien liegen in `schiffe/<name>/`; mit
-`schiff.py` lässt sich ein Schiff später weiter ändern.
+Three test runs (31 December 2026), each from the first question to the server test, without later changes:
 
-## Was ein Schiff kostet
-
-Drei Probeläufe (31.12.2026), je von der ersten Frage bis zum Servertest, ohne spätere Änderungswünsche:
-
-| Schiff | Modell | neu gelesen | Ausgabe | aus dem Cache | Dauer |
+| Ship | Model | newly read | output | from the cache | time |
 |---|---|---|---|---|---|
-| TIE-Fighter nach 5 Bildern | Claude Opus 5.6 | 126.000 | 22.000 | 1,7 Mio. | 15 min |
-| Falke nach 5 Bildern | Claude Opus 5.6 | 120.000 | 25.000 | 1,6 Mio. | 12 min |
-| Bergbau-Kahn nach Beschreibung | Claude Sonnet 5.6 | 82.000 | 10.000 | 1,3 Mio. | 9 min |
+| Space fighter after 5 pictures | Claude Opus 5.6 | 126,000 | 22,000 | 1.7 m | 15 min |
+| Freighter after 5 pictures | Claude Opus 5.6 | 120,000 | 25,000 | 1.6 m | 12 min |
+| Mining barge after a description | Claude Sonnet 5.6 | 82,000 | 10,000 | 1.3 m | 9 min |
 
-In „neu gelesen“ stecken rund 48.000 Tokens, die das Werkzeug selbst beim Start braucht. „Aus dem Cache“
-ist derselbe Verlauf, der bei jedem der rund 20 Schritte erneut gelesen wird, und zählt nur zu einem
-Bruchteil. Der Rechner baut und testet selbst; das kostet keine Tokens.
+"Newly read" includes about 48,000 tokens the tool itself needs at the start. "From the cache" is the same
+conversation read again in each of the roughly 20 steps and only counts for a fraction. Your computer does
+the building and testing itself; that costs no tokens.
 
-## Befehle
+## Commands
 
-Die KI ruft sie selbst auf, sie gehen aber auch von Hand (`uv run --project skills/avorion-schiff
-avorion-schiff …` oder in diesem Repo `mise run schiff -- …`):
+The AI calls them itself, but they also work by hand (`uv run --locked --project
+skills/avorion-ship-builder avorion-ship-builder …`, or `mise run ship -- …` in this repo):
 
-| Befehl | Zweck |
+| Command | Purpose |
 |---|---|
-| `neu <Ordner>` | leeres Skript anlegen |
-| `ansehen <schiff.py>` | Bild der Hülle neben den Vorlagen |
-| `bauen <schiff.py>` | Innenausbau und Türme, schreibt `schiff.xml` und `schiff.png` |
-| `testen <schiff.xml>` | auf dem Spielserver laden und Werte vergleichen |
-| `zeigen <schiff.xml>` | 3D-Ansicht mit den Texturen des Spiels im Browser, schreibt `ansicht.html` |
-| `uebernehmen <schiff.xml> <Name>` | in den Schiffsordner legen, überschreibt nie |
-| `umgebung` | zeigt, ob Spiel und Schiffsordner gefunden werden |
-| `installieren` | Skill für KI-Werkzeuge einrichten |
+| `new <folder>` | create an empty script |
+| `preview <ship.py>` | picture of the hull next to the templates |
+| `build <ship.py>` | interior and turrets, writes `ship.xml` and `ship.png` |
+| `test <ship.xml>` | load it on the game's server and compare the values |
+| `show <ship.xml>` | 3D view with the textures of the game in the browser, writes `view.html` |
+| `save <ship.xml> <name>` | put it into the ship folder, never overwrites |
+| `check` | shows whether the game and the ship folder are found |
+| `install` | set up the skill for AI tools |
 
-Alle Einstellungen eines Schiffs: [einstellungen.md](skills/avorion-schiff/references/einstellungen.md).
+All settings of a ship: [settings.md](skills/avorion-ship-builder/references/settings.md).
 
-## Texturen
+## What it runs, reads and writes
 
-Dieses Repo enthält keine Dateien aus Avorion. Die 3D-Ansicht liest die Texturen aus deinem installierten
-Spiel und packt sie in `ansicht.html`. Diese Datei ist nur für dich: bitte nicht veröffentlichen.
+- **Runs** the Python code in this repo through `uv`, including the script `ship.py` the AI writes. `test`
+  starts the `AvorionServer` of your installed game on your computer and stops only that one again.
+- **Downloads** Python if needed, and `numpy`, `pillow` and `scipy` from PyPI, in the versions fixed in
+  `uv.lock`. This happens through `uv` on the first start.
+- **Sends nothing:** the code makes no network requests of its own, has no telemetry and needs no account.
+- **Reads** the Steam folder (on Windows from the registry) to find the game, and its textures for the 3D view.
+- **Writes** next to `ship.py`, into `~/.cache/avorion-ship-builder` (test server), with `save` one new file
+  into the ship folder of the game, and with `install` a copy of the skill into the folders above.
 
-## Grenzen
+## Textures
 
-- Der Test prüft Laden, Systemplätze, Preis und Drehraten. Er ist kein Probeflug.
-- Mit dem Spiel geprüft ist alles nur unter Windows; unter Linux laufen die Tests ohne Spiel.
-- Schräge Flächen in alle Richtungen gibt es nur bei Kugeln; verjüngte Röhren haben feine Stufen.
-- Beschriftungen und sehr feine Muster gehen nicht. Höchstens 8 Farben und 4000 Blöcke.
-- Die Blockwerte sind im Spiel gemessen (Dezember 2026). Nach einem Spielupdate können sie abweichen.
+This repo contains no files of Avorion. The 3D view reads the textures from your installed game and packs
+them into `view.html`. That file is only for you: please do not publish it.
 
-## Entwickeln
+## Limits
+
+- The test checks loading, system slots, price and turn rates. It is not a test flight.
+- Everything that involves the game is only checked on Windows; on Linux the tests run without the game.
+- Slopes in all directions only exist for spheres; tapered tubes have fine steps.
+- Lettering and very fine patterns are not possible. At most 8 colours and 4000 blocks.
+- The block values were measured in the game (December 2026). They may differ after an update of the game.
+
+## Develop
 
 ```
 mise install
 mise run setup
-mise run test        # ohne Spiel
-mise run test-game   # mit dem Server des Spiels
+mise run test        # without the game
+mise run test-game   # with the server of the game
 ```
 
-Aufbau und Regeln stehen in [AGENTS.md](AGENTS.md), die Messungen in [docs/messungen](docs/messungen),
-Änderungen in [CHANGELOG.md](CHANGELOG.md). Lizenz: [MIT](LICENSE).
+Structure and rules are in [AGENTS.md](AGENTS.md), the measurements in [docs/measurements](docs/measurements),
+changes in [CHANGELOG.md](CHANGELOG.md). License: [MIT](LICENSE).
 
-Kein offizielles Projekt von Boxelware. Avorion gehört seinen Rechteinhabern.
+Not an official project of Boxelware. Avorion belongs to its owners.

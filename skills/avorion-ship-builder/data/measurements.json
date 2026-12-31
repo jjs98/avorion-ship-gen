@@ -1,0 +1,3644 @@
+{
+ "game_version": "2.6 c4df2098f324",
+ "conditions": {
+  "crew": "ships carry their ideal crew; without crew speed and acceleration are far lower",
+  "faction": "ships belong to an AI faction, player ships are unverified",
+  "difficulty": "Veteran",
+  "mods": "only the calibration mod",
+  "units": "game units, unverified in the game's UI: max_velocity, acceleration, yaw, pitch, roll (assumed rad/s)",
+  "notes": [
+   "fits for thrusterPower and gyroPower hold the SUM over x/y/z, not a per-axis value",
+   "the thruster split over the axes depends on block shape; the gyro axis depends on orientation",
+   "turn rates (yaw, pitch, roll) have a floor of 0.2, max_velocity a floor of 7.5; do not fit floored points",
+   "Framework resources are floor(0.75*V)+1 per block (V = block volume)"
+  ]
+ },
+ "fits": [
+  {
+   "type": "Hull",
+   "material": 0,
+   "stat": "processingPower",
+   "k": 1.0,
+   "t": 0.0,
+   "base": 0,
+   "max_error": 0.0
+  },
+  {
+   "type": "Hull",
+   "material": 1,
+   "stat": "processingPower",
+   "k": 1.0,
+   "t": 0.0,
+   "base": 0,
+   "max_error": 0.0
+  },
+  {
+   "type": "Hull",
+   "material": 2,
+   "stat": "processingPower",
+   "k": 1.0,
+   "t": 0.0,
+   "base": 0,
+   "max_error": 0.0
+  },
+  {
+   "type": "Hull",
+   "material": 3,
+   "stat": "processingPower",
+   "k": 1.0,
+   "t": 0.0,
+   "base": 0,
+   "max_error": 0.0
+  },
+  {
+   "type": "Hull",
+   "material": 4,
+   "stat": "processingPower",
+   "k": 1.0,
+   "t": 0.0,
+   "base": 0,
+   "max_error": 0.0
+  },
+  {
+   "type": "Hull",
+   "material": 5,
+   "stat": "processingPower",
+   "k": 1.0,
+   "t": 0.0,
+   "base": 0,
+   "max_error": 0.0
+  },
+  {
+   "type": "Hull",
+   "material": 6,
+   "stat": "processingPower",
+   "k": 1.0,
+   "t": 0.0,
+   "base": 0,
+   "max_error": 0.0
+  },
+  {
+   "type": "Engine",
+   "material": 0,
+   "stat": "thrust",
+   "k": 2000000.0,
+   "t": 0.0,
+   "base": 0,
+   "max_error": 0.0
+  },
+  {
+   "type": "Engine",
+   "material": 0,
+   "stat": "processingPower",
+   "k": 1.0,
+   "t": 0.0,
+   "base": 0,
+   "max_error": 0.0
+  },
+  {
+   "type": "Engine",
+   "material": 1,
+   "stat": "thrust",
+   "k": 2000000.0,
+   "t": 0.0,
+   "base": 0,
+   "max_error": 0.0
+  },
+  {
+   "type": "Engine",
+   "material": 1,
+   "stat": "processingPower",
+   "k": 1.0,
+   "t": 0.0,
+   "base": 0,
+   "max_error": 0.0
+  },
+  {
+   "type": "Engine",
+   "material": 2,
+   "stat": "thrust",
+   "k": 2000000.0,
+   "t": 0.0,
+   "base": 0,
+   "max_error": 0.0
+  },
+  {
+   "type": "Engine",
+   "material": 2,
+   "stat": "processingPower",
+   "k": 1.0,
+   "t": 0.0,
+   "base": 0,
+   "max_error": 0.0
+  },
+  {
+   "type": "Engine",
+   "material": 3,
+   "stat": "thrust",
+   "k": 2000000.0,
+   "t": 0.0,
+   "base": 0,
+   "max_error": 0.0
+  },
+  {
+   "type": "Engine",
+   "material": 3,
+   "stat": "processingPower",
+   "k": 1.0,
+   "t": 0.0,
+   "base": 0,
+   "max_error": 0.0
+  },
+  {
+   "type": "Engine",
+   "material": 4,
+   "stat": "thrust",
+   "k": 2000000.0,
+   "t": 0.0,
+   "base": 0,
+   "max_error": 0.0
+  },
+  {
+   "type": "Engine",
+   "material": 4,
+   "stat": "processingPower",
+   "k": 1.0,
+   "t": 0.0,
+   "base": 0,
+   "max_error": 0.0
+  },
+  {
+   "type": "Engine",
+   "material": 5,
+   "stat": "thrust",
+   "k": 2000000.0,
+   "t": 0.0,
+   "base": 0,
+   "max_error": 0.0
+  },
+  {
+   "type": "Engine",
+   "material": 5,
+   "stat": "processingPower",
+   "k": 1.0,
+   "t": 0.0,
+   "base": 0,
+   "max_error": 0.0
+  },
+  {
+   "type": "Engine",
+   "material": 6,
+   "stat": "thrust",
+   "k": 2000000.0,
+   "t": 0.0,
+   "base": 0,
+   "max_error": 0.0
+  },
+  {
+   "type": "Engine",
+   "material": 6,
+   "stat": "processingPower",
+   "k": 1.0,
+   "t": 0.0,
+   "base": 0,
+   "max_error": 0.0
+  },
+  {
+   "type": "Thruster",
+   "material": 0,
+   "stat": "thrusterPower",
+   "k": 1500000.0,
+   "t": 0.0,
+   "base": 0,
+   "max_error": 2.4922117758950336e-08
+  },
+  {
+   "type": "Thruster",
+   "material": 0,
+   "stat": "processingPower",
+   "k": 1.0,
+   "t": 0.0,
+   "base": 0,
+   "max_error": 0.0
+  },
+  {
+   "type": "Thruster",
+   "material": 1,
+   "stat": "thrusterPower",
+   "k": 1500000.0,
+   "t": 0.0,
+   "base": 0,
+   "max_error": 2.4922117758950336e-08
+  },
+  {
+   "type": "Thruster",
+   "material": 1,
+   "stat": "processingPower",
+   "k": 1.0,
+   "t": 0.0,
+   "base": 0,
+   "max_error": 0.0
+  },
+  {
+   "type": "Thruster",
+   "material": 2,
+   "stat": "thrusterPower",
+   "k": 1500000.0,
+   "t": 0.0,
+   "base": 0,
+   "max_error": 2.4922117758950336e-08
+  },
+  {
+   "type": "Thruster",
+   "material": 2,
+   "stat": "processingPower",
+   "k": 1.0,
+   "t": 0.0,
+   "base": 0,
+   "max_error": 0.0
+  },
+  {
+   "type": "Thruster",
+   "material": 3,
+   "stat": "thrusterPower",
+   "k": 1500000.0,
+   "t": 0.0,
+   "base": 0,
+   "max_error": 2.4922117758950336e-08
+  },
+  {
+   "type": "Thruster",
+   "material": 3,
+   "stat": "processingPower",
+   "k": 1.0,
+   "t": 0.0,
+   "base": 0,
+   "max_error": 0.0
+  },
+  {
+   "type": "Thruster",
+   "material": 4,
+   "stat": "thrusterPower",
+   "k": 1500000.0,
+   "t": 0.0,
+   "base": 0,
+   "max_error": 2.4922117758950336e-08
+  },
+  {
+   "type": "Thruster",
+   "material": 4,
+   "stat": "processingPower",
+   "k": 1.0,
+   "t": 0.0,
+   "base": 0,
+   "max_error": 0.0
+  },
+  {
+   "type": "Thruster",
+   "material": 5,
+   "stat": "thrusterPower",
+   "k": 1500000.0,
+   "t": 0.0,
+   "base": 0,
+   "max_error": 2.4922117758950336e-08
+  },
+  {
+   "type": "Thruster",
+   "material": 5,
+   "stat": "processingPower",
+   "k": 1.0,
+   "t": 0.0,
+   "base": 0,
+   "max_error": 0.0
+  },
+  {
+   "type": "Thruster",
+   "material": 6,
+   "stat": "thrusterPower",
+   "k": 1500000.0,
+   "t": 0.0,
+   "base": 0,
+   "max_error": 2.4922117758950336e-08
+  },
+  {
+   "type": "Thruster",
+   "material": 6,
+   "stat": "processingPower",
+   "k": 1.0,
+   "t": 0.0,
+   "base": 0,
+   "max_error": 0.0
+  },
+  {
+   "type": "CargoBay",
+   "material": 0,
+   "stat": "cargoHold",
+   "k": 3.5,
+   "t": 0.5,
+   "base": 0,
+   "max_error": 0.0
+  },
+  {
+   "type": "CargoBay",
+   "material": 0,
+   "stat": "processingPower",
+   "k": 1.0,
+   "t": 0.0,
+   "base": 0,
+   "max_error": 0.0
+  },
+  {
+   "type": "CargoBay",
+   "material": 1,
+   "stat": "cargoHold",
+   "k": 3.5,
+   "t": 0.5,
+   "base": 0,
+   "max_error": 0.0
+  },
+  {
+   "type": "CargoBay",
+   "material": 1,
+   "stat": "processingPower",
+   "k": 1.0,
+   "t": 0.0,
+   "base": 0,
+   "max_error": 0.0
+  },
+  {
+   "type": "CargoBay",
+   "material": 2,
+   "stat": "cargoHold",
+   "k": 3.5,
+   "t": 0.5,
+   "base": 0,
+   "max_error": 0.0
+  },
+  {
+   "type": "CargoBay",
+   "material": 2,
+   "stat": "processingPower",
+   "k": 1.0,
+   "t": 0.0,
+   "base": 0,
+   "max_error": 0.0
+  },
+  {
+   "type": "CargoBay",
+   "material": 3,
+   "stat": "cargoHold",
+   "k": 3.5,
+   "t": 0.5,
+   "base": 0,
+   "max_error": 0.0
+  },
+  {
+   "type": "CargoBay",
+   "material": 3,
+   "stat": "processingPower",
+   "k": 1.0,
+   "t": 0.0,
+   "base": 0,
+   "max_error": 0.0
+  },
+  {
+   "type": "CargoBay",
+   "material": 4,
+   "stat": "cargoHold",
+   "k": 3.5,
+   "t": 0.5,
+   "base": 0,
+   "max_error": 0.0
+  },
+  {
+   "type": "CargoBay",
+   "material": 4,
+   "stat": "processingPower",
+   "k": 1.0,
+   "t": 0.0,
+   "base": 0,
+   "max_error": 0.0
+  },
+  {
+   "type": "CargoBay",
+   "material": 5,
+   "stat": "cargoHold",
+   "k": 3.5,
+   "t": 0.5,
+   "base": 0,
+   "max_error": 0.0
+  },
+  {
+   "type": "CargoBay",
+   "material": 5,
+   "stat": "processingPower",
+   "k": 1.0,
+   "t": 0.0,
+   "base": 0,
+   "max_error": 0.0
+  },
+  {
+   "type": "CargoBay",
+   "material": 6,
+   "stat": "cargoHold",
+   "k": 3.5,
+   "t": 0.5,
+   "base": 0,
+   "max_error": 0.0
+  },
+  {
+   "type": "CargoBay",
+   "material": 6,
+   "stat": "processingPower",
+   "k": 1.0,
+   "t": 0.0,
+   "base": 0,
+   "max_error": 0.0
+  },
+  {
+   "type": "Quarters",
+   "material": 0,
+   "stat": "processingPower",
+   "k": 1.0,
+   "t": 0.0,
+   "base": 0,
+   "max_error": 0.0
+  },
+  {
+   "type": "Quarters",
+   "material": 1,
+   "stat": "processingPower",
+   "k": 1.0,
+   "t": 0.0,
+   "base": 0,
+   "max_error": 0.0
+  },
+  {
+   "type": "Quarters",
+   "material": 2,
+   "stat": "processingPower",
+   "k": 1.0,
+   "t": 0.0,
+   "base": 0,
+   "max_error": 0.0
+  },
+  {
+   "type": "Quarters",
+   "material": 3,
+   "stat": "processingPower",
+   "k": 1.0,
+   "t": 0.0,
+   "base": 0,
+   "max_error": 0.0
+  },
+  {
+   "type": "Quarters",
+   "material": 4,
+   "stat": "processingPower",
+   "k": 1.0,
+   "t": 0.0,
+   "base": 0,
+   "max_error": 0.0
+  },
+  {
+   "type": "Quarters",
+   "material": 5,
+   "stat": "processingPower",
+   "k": 1.0,
+   "t": 0.0,
+   "base": 0,
+   "max_error": 0.0
+  },
+  {
+   "type": "Quarters",
+   "material": 6,
+   "stat": "processingPower",
+   "k": 1.0,
+   "t": 0.0,
+   "base": 0,
+   "max_error": 0.0
+  },
+  {
+   "type": "Generator",
+   "material": 0,
+   "stat": "energyYield",
+   "k": 75000000.0,
+   "t": 0.0,
+   "base": 500000000,
+   "max_error": 0.0
+  },
+  {
+   "type": "Generator",
+   "material": 0,
+   "stat": "processingPower",
+   "k": 1.0,
+   "t": 0.0,
+   "base": 0,
+   "max_error": 0.0
+  },
+  {
+   "type": "Generator",
+   "material": 1,
+   "stat": "energyYield",
+   "k": 82500000.0,
+   "t": 0.0,
+   "base": 500000000,
+   "max_error": 1.5412918244949493e-16
+  },
+  {
+   "type": "Generator",
+   "material": 1,
+   "stat": "processingPower",
+   "k": 1.0,
+   "t": 0.0,
+   "base": 0,
+   "max_error": 0.0
+  },
+  {
+   "type": "Generator",
+   "material": 2,
+   "stat": "energyYield",
+   "k": 93750000.0,
+   "t": 0.0,
+   "base": 500000000,
+   "max_error": 0.0
+  },
+  {
+   "type": "Generator",
+   "material": 2,
+   "stat": "processingPower",
+   "k": 1.0,
+   "t": 0.0,
+   "base": 0,
+   "max_error": 0.0
+  },
+  {
+   "type": "Generator",
+   "material": 3,
+   "stat": "energyYield",
+   "k": 108750000.0,
+   "t": 0.0,
+   "base": 500000000,
+   "max_error": 0.0
+  },
+  {
+   "type": "Generator",
+   "material": 3,
+   "stat": "processingPower",
+   "k": 1.0,
+   "t": 0.0,
+   "base": 0,
+   "max_error": 0.0
+  },
+  {
+   "type": "Generator",
+   "material": 4,
+   "stat": "energyYield",
+   "k": 127500000.0,
+   "t": 0.0,
+   "base": 500000000,
+   "max_error": 0.0
+  },
+  {
+   "type": "Generator",
+   "material": 4,
+   "stat": "processingPower",
+   "k": 1.0,
+   "t": 0.0,
+   "base": 0,
+   "max_error": 0.0
+  },
+  {
+   "type": "Generator",
+   "material": 5,
+   "stat": "energyYield",
+   "k": 150000000.0,
+   "t": 0.0,
+   "base": 500000000,
+   "max_error": 0.0
+  },
+  {
+   "type": "Generator",
+   "material": 5,
+   "stat": "processingPower",
+   "k": 1.0,
+   "t": 0.0,
+   "base": 0,
+   "max_error": 0.0
+  },
+  {
+   "type": "Generator",
+   "material": 6,
+   "stat": "energyYield",
+   "k": 176250000.0,
+   "t": 0.0,
+   "base": 500000000,
+   "max_error": 0.0
+  },
+  {
+   "type": "Generator",
+   "material": 6,
+   "stat": "processingPower",
+   "k": 1.0,
+   "t": 0.0,
+   "base": 0,
+   "max_error": 0.0
+  },
+  {
+   "type": "EnergyContainer",
+   "material": 0,
+   "stat": "storableEnergy",
+   "k": 1875000000.0,
+   "t": 0.0,
+   "base": 20000000000,
+   "max_error": 0.0
+  },
+  {
+   "type": "EnergyContainer",
+   "material": 0,
+   "stat": "processingPower",
+   "k": 1.0,
+   "t": 0.0,
+   "base": 0,
+   "max_error": 0.0
+  },
+  {
+   "type": "EnergyContainer",
+   "material": 1,
+   "stat": "storableEnergy",
+   "k": 2062500000.0,
+   "t": 0.0,
+   "base": 20000000000,
+   "max_error": 1.972853535353535e-16
+  },
+  {
+   "type": "EnergyContainer",
+   "material": 1,
+   "stat": "processingPower",
+   "k": 1.0,
+   "t": 0.0,
+   "base": 0,
+   "max_error": 0.0
+  },
+  {
+   "type": "EnergyContainer",
+   "material": 2,
+   "stat": "storableEnergy",
+   "k": 2343750000.0,
+   "t": 0.0,
+   "base": 20000000000,
+   "max_error": 0.0
+  },
+  {
+   "type": "EnergyContainer",
+   "material": 2,
+   "stat": "processingPower",
+   "k": 1.0,
+   "t": 0.0,
+   "base": 0,
+   "max_error": 0.0
+  },
+  {
+   "type": "EnergyContainer",
+   "material": 3,
+   "stat": "storableEnergy",
+   "k": 2718750000.0,
+   "t": 0.0,
+   "base": 20000000000,
+   "max_error": 0.0
+  },
+  {
+   "type": "EnergyContainer",
+   "material": 3,
+   "stat": "processingPower",
+   "k": 1.0,
+   "t": 0.0,
+   "base": 0,
+   "max_error": 0.0
+  },
+  {
+   "type": "EnergyContainer",
+   "material": 4,
+   "stat": "storableEnergy",
+   "k": 3187500000.0,
+   "t": 0.0,
+   "base": 20000000000,
+   "max_error": 0.0
+  },
+  {
+   "type": "EnergyContainer",
+   "material": 4,
+   "stat": "processingPower",
+   "k": 1.0,
+   "t": 0.0,
+   "base": 0,
+   "max_error": 0.0
+  },
+  {
+   "type": "EnergyContainer",
+   "material": 5,
+   "stat": "storableEnergy",
+   "k": 3750000000.0,
+   "t": 0.0,
+   "base": 20000000000,
+   "max_error": 0.0
+  },
+  {
+   "type": "EnergyContainer",
+   "material": 5,
+   "stat": "processingPower",
+   "k": 1.0,
+   "t": 0.0,
+   "base": 0,
+   "max_error": 0.0
+  },
+  {
+   "type": "EnergyContainer",
+   "material": 6,
+   "stat": "storableEnergy",
+   "k": 4406250000.0,
+   "t": 0.0,
+   "base": 20000000000,
+   "max_error": 0.0
+  },
+  {
+   "type": "EnergyContainer",
+   "material": 6,
+   "stat": "processingPower",
+   "k": 1.0,
+   "t": 0.0,
+   "base": 0,
+   "max_error": 0.0
+  },
+  {
+   "type": "ShieldGenerator",
+   "material": 0,
+   "stat": "shield",
+   "k": 50.0,
+   "t": 0.0,
+   "base": 0,
+   "max_error": 0.0
+  },
+  {
+   "type": "ShieldGenerator",
+   "material": 0,
+   "stat": "processingPower",
+   "k": 1.0,
+   "t": 0.0,
+   "base": 0,
+   "max_error": 0.0
+  },
+  {
+   "type": "ShieldGenerator",
+   "material": 1,
+   "stat": "shield",
+   "k": 75.0,
+   "t": 0.0,
+   "base": 0,
+   "max_error": 0.0
+  },
+  {
+   "type": "ShieldGenerator",
+   "material": 1,
+   "stat": "processingPower",
+   "k": 1.0,
+   "t": 0.0,
+   "base": 0,
+   "max_error": 0.0
+  },
+  {
+   "type": "ShieldGenerator",
+   "material": 2,
+   "stat": "shield",
+   "k": 112.5,
+   "t": 0.0,
+   "base": 0,
+   "max_error": 0.0
+  },
+  {
+   "type": "ShieldGenerator",
+   "material": 2,
+   "stat": "processingPower",
+   "k": 1.0,
+   "t": 0.0,
+   "base": 0,
+   "max_error": 0.0
+  },
+  {
+   "type": "ShieldGenerator",
+   "material": 3,
+   "stat": "shield",
+   "k": 168.75,
+   "t": 0.0,
+   "base": 0,
+   "max_error": 0.0
+  },
+  {
+   "type": "ShieldGenerator",
+   "material": 3,
+   "stat": "processingPower",
+   "k": 1.0,
+   "t": 0.0,
+   "base": 0,
+   "max_error": 0.0
+  },
+  {
+   "type": "ShieldGenerator",
+   "material": 4,
+   "stat": "shield",
+   "k": 253.125,
+   "t": 0.0,
+   "base": 0,
+   "max_error": 0.0
+  },
+  {
+   "type": "ShieldGenerator",
+   "material": 4,
+   "stat": "processingPower",
+   "k": 1.0,
+   "t": 0.0,
+   "base": 0,
+   "max_error": 0.0
+  },
+  {
+   "type": "ShieldGenerator",
+   "material": 5,
+   "stat": "shield",
+   "k": 379.6875,
+   "t": 0.0,
+   "base": 0,
+   "max_error": 0.0
+  },
+  {
+   "type": "ShieldGenerator",
+   "material": 5,
+   "stat": "processingPower",
+   "k": 1.0,
+   "t": 0.0,
+   "base": 0,
+   "max_error": 0.0
+  },
+  {
+   "type": "ShieldGenerator",
+   "material": 6,
+   "stat": "shield",
+   "k": 569.53125,
+   "t": 0.0,
+   "base": 0,
+   "max_error": 0.0
+  },
+  {
+   "type": "ShieldGenerator",
+   "material": 6,
+   "stat": "processingPower",
+   "k": 1.0,
+   "t": 0.0,
+   "base": 0,
+   "max_error": 0.0
+  },
+  {
+   "type": "ComputerCore",
+   "material": 0,
+   "stat": "processingPower",
+   "k": 7.5,
+   "t": 0.0,
+   "base": 0,
+   "max_error": 0.0
+  },
+  {
+   "type": "ComputerCore",
+   "material": 1,
+   "stat": "processingPower",
+   "k": 7.5,
+   "t": 0.0,
+   "base": 0,
+   "max_error": 0.0
+  },
+  {
+   "type": "ComputerCore",
+   "material": 2,
+   "stat": "processingPower",
+   "k": 7.5,
+   "t": 0.0,
+   "base": 0,
+   "max_error": 0.0
+  },
+  {
+   "type": "ComputerCore",
+   "material": 3,
+   "stat": "processingPower",
+   "k": 7.5,
+   "t": 0.0,
+   "base": 0,
+   "max_error": 0.0
+  },
+  {
+   "type": "ComputerCore",
+   "material": 4,
+   "stat": "processingPower",
+   "k": 7.5,
+   "t": 0.0,
+   "base": 0,
+   "max_error": 0.0
+  },
+  {
+   "type": "ComputerCore",
+   "material": 5,
+   "stat": "processingPower",
+   "k": 7.5,
+   "t": 0.0,
+   "base": 0,
+   "max_error": 0.0
+  },
+  {
+   "type": "ComputerCore",
+   "material": 6,
+   "stat": "processingPower",
+   "k": 7.5,
+   "t": 0.0,
+   "base": 0,
+   "max_error": 0.0
+  },
+  {
+   "type": "Hangar",
+   "material": 0,
+   "stat": "hangarSpace",
+   "k": 0.5,
+   "t": 0.5,
+   "base": 0,
+   "max_error": 0.0
+  },
+  {
+   "type": "Hangar",
+   "material": 0,
+   "stat": "processingPower",
+   "k": 0.20000000298023224,
+   "t": 0.0,
+   "base": 0,
+   "max_error": 1.4901161193847656e-08
+  },
+  {
+   "type": "Hangar",
+   "material": 1,
+   "stat": "hangarSpace",
+   "k": 0.5,
+   "t": 0.5,
+   "base": 0,
+   "max_error": 0.0
+  },
+  {
+   "type": "Hangar",
+   "material": 1,
+   "stat": "processingPower",
+   "k": 0.20000000298023224,
+   "t": 0.0,
+   "base": 0,
+   "max_error": 1.4901161193847656e-08
+  },
+  {
+   "type": "Hangar",
+   "material": 2,
+   "stat": "hangarSpace",
+   "k": 0.5,
+   "t": 0.5,
+   "base": 0,
+   "max_error": 0.0
+  },
+  {
+   "type": "Hangar",
+   "material": 2,
+   "stat": "processingPower",
+   "k": 0.20000000298023224,
+   "t": 0.0,
+   "base": 0,
+   "max_error": 1.4901161193847656e-08
+  },
+  {
+   "type": "Hangar",
+   "material": 3,
+   "stat": "hangarSpace",
+   "k": 0.5,
+   "t": 0.5,
+   "base": 0,
+   "max_error": 0.0
+  },
+  {
+   "type": "Hangar",
+   "material": 3,
+   "stat": "processingPower",
+   "k": 0.20000000298023224,
+   "t": 0.0,
+   "base": 0,
+   "max_error": 1.4901161193847656e-08
+  },
+  {
+   "type": "Hangar",
+   "material": 4,
+   "stat": "hangarSpace",
+   "k": 0.5,
+   "t": 0.5,
+   "base": 0,
+   "max_error": 0.0
+  },
+  {
+   "type": "Hangar",
+   "material": 4,
+   "stat": "processingPower",
+   "k": 0.20000000298023224,
+   "t": 0.0,
+   "base": 0,
+   "max_error": 1.4901161193847656e-08
+  },
+  {
+   "type": "Hangar",
+   "material": 5,
+   "stat": "hangarSpace",
+   "k": 0.5,
+   "t": 0.5,
+   "base": 0,
+   "max_error": 0.0
+  },
+  {
+   "type": "Hangar",
+   "material": 5,
+   "stat": "processingPower",
+   "k": 0.20000000298023224,
+   "t": 0.0,
+   "base": 0,
+   "max_error": 1.4901161193847656e-08
+  },
+  {
+   "type": "Hangar",
+   "material": 6,
+   "stat": "hangarSpace",
+   "k": 0.5,
+   "t": 0.5,
+   "base": 0,
+   "max_error": 0.0
+  },
+  {
+   "type": "Hangar",
+   "material": 6,
+   "stat": "processingPower",
+   "k": 0.20000000298023224,
+   "t": 0.0,
+   "base": 0,
+   "max_error": 1.4901161193847656e-08
+  },
+  {
+   "type": "Gyro",
+   "material": 0,
+   "stat": "gyroPower",
+   "k": 3658436213.9917693,
+   "t": 0.0,
+   "base": 0,
+   "max_error": 1.11222669431946e-16
+  },
+  {
+   "type": "Gyro",
+   "material": 0,
+   "stat": "processingPower",
+   "k": 1.0,
+   "t": 0.0,
+   "base": 0,
+   "max_error": 0.0
+  },
+  {
+   "type": "Gyro",
+   "material": 1,
+   "stat": "gyroPower",
+   "k": 3987654320.9876547,
+   "t": 0.0,
+   "base": 0,
+   "max_error": 0.0
+  },
+  {
+   "type": "Gyro",
+   "material": 1,
+   "stat": "processingPower",
+   "k": 1.0,
+   "t": 0.0,
+   "base": 0,
+   "max_error": 0.0
+  },
+  {
+   "type": "Gyro",
+   "material": 2,
+   "stat": "gyroPower",
+   "k": 4481481481.481482,
+   "t": 0.0,
+   "base": 0,
+   "max_error": 0.0
+  },
+  {
+   "type": "Gyro",
+   "material": 2,
+   "stat": "processingPower",
+   "k": 1.0,
+   "t": 0.0,
+   "base": 0,
+   "max_error": 0.0
+  },
+  {
+   "type": "Gyro",
+   "material": 3,
+   "stat": "gyroPower",
+   "k": 5222222222.222222,
+   "t": 0.0,
+   "base": 0,
+   "max_error": 1.558344414893617e-16
+  },
+  {
+   "type": "Gyro",
+   "material": 3,
+   "stat": "processingPower",
+   "k": 1.0,
+   "t": 0.0,
+   "base": 0,
+   "max_error": 0.0
+  },
+  {
+   "type": "Gyro",
+   "material": 4,
+   "stat": "gyroPower",
+   "k": 6333333333.333333,
+   "t": 0.0,
+   "base": 0,
+   "max_error": 0.0
+  },
+  {
+   "type": "Gyro",
+   "material": 4,
+   "stat": "processingPower",
+   "k": 1.0,
+   "t": 0.0,
+   "base": 0,
+   "max_error": 0.0
+  },
+  {
+   "type": "Gyro",
+   "material": 5,
+   "stat": "gyroPower",
+   "k": 8000000000.0,
+   "t": 0.0,
+   "base": 0,
+   "max_error": 0.0
+  },
+  {
+   "type": "Gyro",
+   "material": 5,
+   "stat": "processingPower",
+   "k": 1.0,
+   "t": 0.0,
+   "base": 0,
+   "max_error": 0.0
+  },
+  {
+   "type": "Gyro",
+   "material": 6,
+   "stat": "gyroPower",
+   "k": 10500000000.0,
+   "t": 0.0,
+   "base": 0,
+   "max_error": 0.0
+  },
+  {
+   "type": "Gyro",
+   "material": 6,
+   "stat": "processingPower",
+   "k": 1.0,
+   "t": 0.0,
+   "base": 0,
+   "max_error": 0.0
+  },
+  {
+   "type": "InertiaDampener",
+   "material": 0,
+   "stat": "inertiaDampening",
+   "k": 5438957.475994512,
+   "t": 0.0,
+   "base": 0,
+   "max_error": 0.0
+  },
+  {
+   "type": "InertiaDampener",
+   "material": 0,
+   "stat": "processingPower",
+   "k": 1.0,
+   "t": 0.0,
+   "base": 0,
+   "max_error": 0.0
+  },
+  {
+   "type": "InertiaDampener",
+   "material": 1,
+   "stat": "inertiaDampening",
+   "k": 5658436.21399177,
+   "t": 0.0,
+   "base": 0,
+   "max_error": 0.0
+  },
+  {
+   "type": "InertiaDampener",
+   "material": 1,
+   "stat": "processingPower",
+   "k": 1.0,
+   "t": 0.0,
+   "base": 0,
+   "max_error": 0.0
+  },
+  {
+   "type": "InertiaDampener",
+   "material": 2,
+   "stat": "inertiaDampening",
+   "k": 5987654.320987654,
+   "t": 0.0,
+   "base": 0,
+   "max_error": 1.8606710576381695e-16
+  },
+  {
+   "type": "InertiaDampener",
+   "material": 2,
+   "stat": "processingPower",
+   "k": 1.0,
+   "t": 0.0,
+   "base": 0,
+   "max_error": 0.0
+  },
+  {
+   "type": "InertiaDampener",
+   "material": 3,
+   "stat": "inertiaDampening",
+   "k": 6481481.481481481,
+   "t": 0.0,
+   "base": 0,
+   "max_error": 0.0
+  },
+  {
+   "type": "InertiaDampener",
+   "material": 3,
+   "stat": "processingPower",
+   "k": 1.0,
+   "t": 0.0,
+   "base": 0,
+   "max_error": 0.0
+  },
+  {
+   "type": "InertiaDampener",
+   "material": 4,
+   "stat": "inertiaDampening",
+   "k": 7222222.222222222,
+   "t": 0.0,
+   "base": 0,
+   "max_error": 2.2007868840144233e-16
+  },
+  {
+   "type": "InertiaDampener",
+   "material": 4,
+   "stat": "processingPower",
+   "k": 1.0,
+   "t": 0.0,
+   "base": 0,
+   "max_error": 0.0
+  },
+  {
+   "type": "InertiaDampener",
+   "material": 5,
+   "stat": "inertiaDampening",
+   "k": 8333333.333333333,
+   "t": 0.0,
+   "base": 0,
+   "max_error": 0.0
+  },
+  {
+   "type": "InertiaDampener",
+   "material": 5,
+   "stat": "processingPower",
+   "k": 1.0,
+   "t": 0.0,
+   "base": 0,
+   "max_error": 0.0
+  },
+  {
+   "type": "InertiaDampener",
+   "material": 6,
+   "stat": "inertiaDampening",
+   "k": 10000000.0,
+   "t": 0.0,
+   "base": 0,
+   "max_error": 0.0
+  },
+  {
+   "type": "InertiaDampener",
+   "material": 6,
+   "stat": "processingPower",
+   "k": 1.0,
+   "t": 0.0,
+   "base": 0,
+   "max_error": 0.0
+  },
+  {
+   "type": "TorpedoLauncher",
+   "material": 0,
+   "stat": "processingPower",
+   "k": 1.0,
+   "t": 0.0,
+   "base": 0,
+   "max_error": 0.0
+  },
+  {
+   "type": "TorpedoLauncher",
+   "material": 1,
+   "stat": "processingPower",
+   "k": 1.0,
+   "t": 0.0,
+   "base": 0,
+   "max_error": 0.0
+  },
+  {
+   "type": "TorpedoLauncher",
+   "material": 2,
+   "stat": "processingPower",
+   "k": 1.0,
+   "t": 0.0,
+   "base": 0,
+   "max_error": 0.0
+  },
+  {
+   "type": "TorpedoLauncher",
+   "material": 3,
+   "stat": "processingPower",
+   "k": 1.0,
+   "t": 0.0,
+   "base": 0,
+   "max_error": 0.0
+  },
+  {
+   "type": "TorpedoLauncher",
+   "material": 4,
+   "stat": "processingPower",
+   "k": 1.0,
+   "t": 0.0,
+   "base": 0,
+   "max_error": 0.0
+  },
+  {
+   "type": "TorpedoLauncher",
+   "material": 5,
+   "stat": "processingPower",
+   "k": 1.0,
+   "t": 0.0,
+   "base": 0,
+   "max_error": 0.0
+  },
+  {
+   "type": "TorpedoLauncher",
+   "material": 6,
+   "stat": "processingPower",
+   "k": 1.0,
+   "t": 0.0,
+   "base": 0,
+   "max_error": 0.0
+  },
+  {
+   "type": "TorpedoStorage",
+   "material": 0,
+   "stat": "torpedoSpace",
+   "k": 1.75,
+   "t": 0.25,
+   "base": 0,
+   "max_error": 0.0
+  },
+  {
+   "type": "TorpedoStorage",
+   "material": 0,
+   "stat": "processingPower",
+   "k": 1.0,
+   "t": 0.0,
+   "base": 0,
+   "max_error": 0.0
+  },
+  {
+   "type": "TorpedoStorage",
+   "material": 1,
+   "stat": "torpedoSpace",
+   "k": 1.75,
+   "t": 0.25,
+   "base": 0,
+   "max_error": 0.0
+  },
+  {
+   "type": "TorpedoStorage",
+   "material": 1,
+   "stat": "processingPower",
+   "k": 1.0,
+   "t": 0.0,
+   "base": 0,
+   "max_error": 0.0
+  },
+  {
+   "type": "TorpedoStorage",
+   "material": 2,
+   "stat": "torpedoSpace",
+   "k": 1.75,
+   "t": 0.25,
+   "base": 0,
+   "max_error": 0.0
+  },
+  {
+   "type": "TorpedoStorage",
+   "material": 2,
+   "stat": "processingPower",
+   "k": 1.0,
+   "t": 0.0,
+   "base": 0,
+   "max_error": 0.0
+  },
+  {
+   "type": "TorpedoStorage",
+   "material": 3,
+   "stat": "torpedoSpace",
+   "k": 1.75,
+   "t": 0.25,
+   "base": 0,
+   "max_error": 0.0
+  },
+  {
+   "type": "TorpedoStorage",
+   "material": 3,
+   "stat": "processingPower",
+   "k": 1.0,
+   "t": 0.0,
+   "base": 0,
+   "max_error": 0.0
+  },
+  {
+   "type": "TorpedoStorage",
+   "material": 4,
+   "stat": "torpedoSpace",
+   "k": 1.75,
+   "t": 0.25,
+   "base": 0,
+   "max_error": 0.0
+  },
+  {
+   "type": "TorpedoStorage",
+   "material": 4,
+   "stat": "processingPower",
+   "k": 1.0,
+   "t": 0.0,
+   "base": 0,
+   "max_error": 0.0
+  },
+  {
+   "type": "TorpedoStorage",
+   "material": 5,
+   "stat": "torpedoSpace",
+   "k": 1.75,
+   "t": 0.25,
+   "base": 0,
+   "max_error": 0.0
+  },
+  {
+   "type": "TorpedoStorage",
+   "material": 5,
+   "stat": "processingPower",
+   "k": 1.0,
+   "t": 0.0,
+   "base": 0,
+   "max_error": 0.0
+  },
+  {
+   "type": "TorpedoStorage",
+   "material": 6,
+   "stat": "torpedoSpace",
+   "k": 1.75,
+   "t": 0.25,
+   "base": 0,
+   "max_error": 0.0
+  },
+  {
+   "type": "TorpedoStorage",
+   "material": 6,
+   "stat": "processingPower",
+   "k": 1.0,
+   "t": 0.0,
+   "base": 0,
+   "max_error": 0.0
+  },
+  {
+   "type": "IntegrityGenerator",
+   "material": 0,
+   "stat": "processingPower",
+   "k": 1.0,
+   "t": 0.0,
+   "base": 0,
+   "max_error": 0.0
+  },
+  {
+   "type": "IntegrityGenerator",
+   "material": 1,
+   "stat": "processingPower",
+   "k": 1.0,
+   "t": 0.0,
+   "base": 0,
+   "max_error": 0.0
+  },
+  {
+   "type": "IntegrityGenerator",
+   "material": 2,
+   "stat": "processingPower",
+   "k": 1.0,
+   "t": 0.0,
+   "base": 0,
+   "max_error": 0.0
+  },
+  {
+   "type": "IntegrityGenerator",
+   "material": 3,
+   "stat": "processingPower",
+   "k": 1.0,
+   "t": 0.0,
+   "base": 0,
+   "max_error": 0.0
+  },
+  {
+   "type": "IntegrityGenerator",
+   "material": 4,
+   "stat": "processingPower",
+   "k": 1.0,
+   "t": 0.0,
+   "base": 0,
+   "max_error": 0.0
+  },
+  {
+   "type": "IntegrityGenerator",
+   "material": 5,
+   "stat": "processingPower",
+   "k": 1.0,
+   "t": 0.0,
+   "base": 0,
+   "max_error": 0.0
+  },
+  {
+   "type": "IntegrityGenerator",
+   "material": 6,
+   "stat": "processingPower",
+   "k": 1.0,
+   "t": 0.0,
+   "base": 0,
+   "max_error": 0.0
+  }
+ ],
+ "socket_thresholds": {
+  "note": "processing_power is the minimum processingPower measured to give that many sockets; the real threshold lies in (below, processing_power], bracket_width apart. Sockets depend on processingPower; the limit per material from building knowledge is not included.",
+  "thresholds": [
+   {
+    "sockets": 2,
+    "processing_power": 51.01127743721008,
+    "below": 50.97114443778992,
+    "bracket_width": 0.040132999420166016
+   },
+   {
+    "sockets": 3,
+    "processing_power": 128.00321102142334,
+    "below": 127.9024887084961,
+    "bracket_width": 0.1007223129272461
+   },
+   {
+    "sockets": 4,
+    "processing_power": 320.1903820037842,
+    "below": 319.93846893310547,
+    "bracket_width": 0.25191307067871094
+   },
+   {
+    "sockets": 5,
+    "processing_power": 800.3020477294922,
+    "below": 799.6724510192871,
+    "bracket_width": 0.6295967102050781
+   },
+   {
+    "sockets": 6,
+    "processing_power": 2000.3205871582031,
+    "below": 1998.7472534179688,
+    "bracket_width": 1.573333740234375
+   },
+   {
+    "sockets": 7,
+    "processing_power": 3162.4411010742188,
+    "below": 3159.953155517578,
+    "bracket_width": 2.487945556640625
+   },
+   {
+    "sockets": 8,
+    "processing_power": 5003.652191162109,
+    "below": 4999.716796875,
+    "bracket_width": 3.935394287109375
+   },
+   {
+    "sockets": 9,
+    "processing_power": 7910.609436035156,
+    "below": 7904.387512207031,
+    "bracket_width": 6.221923828125
+   },
+   {
+    "sockets": 10,
+    "processing_power": 12506.413879394531,
+    "below": 12496.576538085938,
+    "bracket_width": 9.83734130859375
+   },
+   {
+    "sockets": 11,
+    "processing_power": 19772.228393554688,
+    "below": 19756.675415039062,
+    "bracket_width": 15.552978515625
+   },
+   {
+    "sockets": 12,
+    "processing_power": 31259.24560546875,
+    "below": 31234.658203125,
+    "bracket_width": 24.58740234375
+   },
+   {
+    "sockets": 13,
+    "processing_power": 43095.267333984375,
+    "below": 43061.3525390625,
+    "bracket_width": 33.914794921875
+   },
+   {
+    "sockets": 14,
+    "processing_power": 59366.14013671875,
+    "below": 59319.42626953125,
+    "bracket_width": 46.7138671875
+   },
+   {
+    "sockets": 15,
+    "processing_power": 78131.14013671875,
+    "below": 78069.66796875,
+    "bracket_width": 61.47216796875
+   }
+  ]
+ },
+ "ships": [
+  {
+   "id": "tutorialship/0/1",
+   "material": 0,
+   "scale": 1,
+   "sockets": 4,
+   "max_velocity": 33.241065979003906,
+   "acceleration": 8.941617965698242,
+   "yaw": 1.6870574951171875,
+   "pitch": 0.5605392456054688,
+   "roll": 1.6954578161239624,
+   "money": 30303,
+   "resources": [
+    6989,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0
+   ],
+   "stats": {
+    "averageSize": [
+     0.6225926280021667,
+     1.087703824043274,
+     0.8599175810813904
+    ],
+    "cargoHold": 22.540172525080443,
+    "centerOfMass": [
+     0.00017408850544597954,
+     1.4813162088394165,
+     -1.7831741571426392
+    ],
+    "durability": 790.4066819850123,
+    "energyYield": 3046836656.332016,
+    "gyroPower": [
+     0,
+     0,
+     7389795983.279193
+    ],
+    "hangarSpace": 0,
+    "height": 10.987677574157715,
+    "hyperspacePower": 0,
+    "inertiaDampening": 63896394.716205254,
+    "length": 17.91739273071289,
+    "maintenance": 500.30505406190423,
+    "mass": 13554.13427818811,
+    "momentOfInertia": [
+     42102728,
+     48129432,
+     10939334
+    ],
+    "pitch": 1573348743.7418966,
+    "processingPower": 403.9789041311451,
+    "productionCapacity": 0,
+    "radarRadius": 0,
+    "roll": 1236478624.6433628,
+    "shield": 0,
+    "storableEnergy": 20000000000,
+    "thrust": 121195888.51928711,
+    "thrusterPower": [
+     156009952,
+     31943960,
+     15863893
+    ],
+    "torpedoSpace": 0,
+    "volume": 404.1489045412018,
+    "width": 11.307866096496582,
+    "yaw": 5413141454.299447
+   }
+  },
+  {
+   "id": "tutorialship/0/2",
+   "material": 0,
+   "scale": 2,
+   "sockets": 7,
+   "max_velocity": 53.34525680541992,
+   "acceleration": 8.941617965698242,
+   "yaw": 0.8435287475585938,
+   "pitch": 0.2802696228027344,
+   "roll": 0.8477289080619812,
+   "money": 239525,
+   "resources": [
+    53004,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0
+   ],
+   "stats": {
+    "averageSize": [
+     1.2451852560043335,
+     2.175407648086548,
+     1.7198351621627808
+    ],
+    "cargoHold": 532.736794054736,
+    "centerOfMass": [
+     0.00034817701089195907,
+     2.962632417678833,
+     -3.5663483142852783
+    ],
+    "durability": 6323.253455880098,
+    "energyYield": 20874693250.656128,
+    "gyroPower": [
+     0,
+     0,
+     59118367866.23354
+    ],
+    "hangarSpace": 0,
+    "height": 21.97535514831543,
+    "hyperspacePower": 0,
+    "inertiaDampening": 511171157.72964203,
+    "length": 35.83478546142578,
+    "maintenance": 4002.440432495234,
+    "mass": 108433.07422550488,
+    "momentOfInertia": [
+     1347287296,
+     1540141824,
+     350058688
+    ],
+    "pitch": 25173579899.870346,
+    "processingPower": 3231.831233049161,
+    "productionCapacity": 0,
+    "radarRadius": 0,
+    "roll": 19783657994.293804,
+    "shield": 0,
+    "storableEnergy": 20000000000,
+    "thrust": 969567108.1542969,
+    "thrusterPower": [
+     1248079616,
+     255551680,
+     126911144
+    ],
+    "torpedoSpace": 0,
+    "volume": 3233.191236329614,
+    "width": 22.615732192993164,
+    "yaw": 86610263268.79115
+   }
+  },
+  {
+   "id": "tutorialship/0/4",
+   "material": 0,
+   "scale": 4,
+   "sockets": 11,
+   "max_velocity": 74.04994201660156,
+   "acceleration": 8.941617965698242,
+   "yaw": 0.4217643737792969,
+   "pitch": 0.20000000298023224,
+   "roll": 0.4238644540309906,
+   "money": 1914198,
+   "resources": [
+    421707,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0
+   ],
+   "stats": {
+    "averageSize": [
+     2.490370512008667,
+     4.350815296173096,
+     3.4396703243255615
+    ],
+    "cargoHold": 6437.22651588433,
+    "centerOfMass": [
+     0.0006963540217839181,
+     5.925264835357666,
+     -7.132696628570557
+    ],
+    "durability": 50586.027647040784,
+    "energyYield": 163497546005.24902,
+    "gyroPower": [
+     0,
+     0,
+     472946942929.86835
+    ],
+    "hangarSpace": 0,
+    "height": 43.95071029663086,
+    "hyperspacePower": 0,
+    "inertiaDampening": 4089369261.8371363,
+    "length": 71.66957092285156,
+    "maintenance": 32019.52345996187,
+    "mass": 867464.5938040391,
+    "momentOfInertia": [
+     43113193472,
+     49284538368,
+     11201878016
+    ],
+    "pitch": 402777278397.92554,
+    "processingPower": 25854.649864393286,
+    "productionCapacity": 0,
+    "radarRadius": 0,
+    "roll": 316538527908.70087,
+    "shield": 0,
+    "storableEnergy": 20000000000,
+    "thrust": 7756536865.234375,
+    "thrusterPower": [
+     9984636928,
+     2044413440,
+     1015289152
+    ],
+    "torpedoSpace": 0,
+    "volume": 25865.529890636913,
+    "width": 45.23146438598633,
+    "yaw": 1385764212300.6584
+   }
+  },
+  {
+   "id": "tutorialship/0/8",
+   "material": 0,
+   "scale": 8,
+   "sockets": 15,
+   "max_velocity": 94.83309173583984,
+   "acceleration": 8.941617965698242,
+   "yaw": 0.21088218688964844,
+   "pitch": 0.20000000298023224,
+   "roll": 0.2119322270154953,
+   "money": 15311420,
+   "resources": [
+    3371372,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0
+   ],
+   "stats": {
+    "averageSize": [
+     4.980741024017334,
+     8.701630592346191,
+     6.879340648651123
+    ],
+    "cargoHold": 61493.61445873403,
+    "centerOfMass": [
+     0.0013927080435678363,
+     11.850529670715332,
+     -14.265393257141113
+    ],
+    "durability": 404688.2211763263,
+    "energyYield": 1304480368041.9922,
+    "gyroPower": [
+     0,
+     0,
+     3783575543438.947
+    ],
+    "hangarSpace": 0,
+    "height": 87.90142059326172,
+    "hyperspacePower": 0,
+    "inertiaDampening": 32714954094.69709,
+    "length": 143.33914184570312,
+    "maintenance": 256156.18767969497,
+    "mass": 6939716.7504323125,
+    "momentOfInertia": [
+     1379622191104,
+     1577105227776,
+     358460096512
+    ],
+    "pitch": 6444436454366.809,
+    "processingPower": 206837.1989151463,
+    "productionCapacity": 0,
+    "radarRadius": 0,
+    "roll": 5064616446539.214,
+    "shield": 0,
+    "storableEnergy": 20000000000,
+    "thrust": 62052294921.875,
+    "thrusterPower": [
+     79877095424,
+     16355307520,
+     8122313216
+    ],
+    "torpedoSpace": 0,
+    "volume": 206924.2391250953,
+    "width": 90.46292877197266,
+    "yaw": 22172227396810.535
+   }
+  },
+  {
+   "id": "tutorialship/1/1",
+   "material": 1,
+   "scale": 1,
+   "sockets": 4,
+   "max_velocity": 33.241065979003906,
+   "acceleration": 15.200750350952148,
+   "yaw": 2.867997646331787,
+   "pitch": 0.95291668176651,
+   "roll": 2.882275104522705,
+   "money": 35431,
+   "resources": [
+    0,
+    6989,
+    0,
+    0,
+    0,
+    0,
+    0
+   ],
+   "stats": {
+    "averageSize": [
+     0.6225926280021667,
+     1.087703824043274,
+     0.8599175810813904
+    ],
+    "cargoHold": 22.540172525080443,
+    "centerOfMass": [
+     0.00017409099382348359,
+     1.4813188314437866,
+     -1.7831751108169556
+    ],
+    "durability": 1185.6100229775184,
+    "energyYield": 3301520321.9652176,
+    "gyroPower": [
+     0,
+     0,
+     8054794496.960111
+    ],
+    "hangarSpace": 0,
+    "height": 10.987677574157715,
+    "hyperspacePower": 0,
+    "inertiaDampening": 66474811.65305087,
+    "length": 17.91739273071289,
+    "maintenance": 500.30505406190423,
+    "mass": 7973.02016364006,
+    "momentOfInertia": [
+     24766310,
+     28311430,
+     6434902
+    ],
+    "pitch": 1573348617.7146766,
+    "processingPower": 403.9789041311451,
+    "productionCapacity": 0,
+    "radarRadius": 0,
+    "roll": 1236477239.6670127,
+    "shield": 0,
+    "storableEnergy": 20000000000,
+    "thrust": 121195888.51928711,
+    "thrusterPower": [
+     156009952,
+     31943960,
+     15863893
+    ],
+    "torpedoSpace": 0,
+    "volume": 404.1489045412018,
+    "width": 11.307866096496582,
+    "yaw": 5413141077.7020445
+   }
+  },
+  {
+   "id": "tutorialship/1/2",
+   "material": 1,
+   "scale": 2,
+   "sockets": 7,
+   "max_velocity": 53.34525680541992,
+   "acceleration": 15.200750350952148,
+   "yaw": 1.4339988231658936,
+   "pitch": 0.476458340883255,
+   "roll": 1.4411375522613525,
+   "money": 280475,
+   "resources": [
+    0,
+    53004,
+    0,
+    0,
+    0,
+    0,
+    0
+   ],
+   "stats": {
+    "averageSize": [
+     1.2451852560043335,
+     2.175407648086548,
+     1.7198351621627808
+    ],
+    "cargoHold": 532.736794054736,
+    "centerOfMass": [
+     0.00034818198764696717,
+     2.9626376628875732,
+     -3.566350221633911
+    ],
+    "durability": 9484.880183820147,
+    "energyYield": 22912162575.72174,
+    "gyroPower": [
+     0,
+     0,
+     64438355975.680885
+    ],
+    "hangarSpace": 0,
+    "height": 21.97535514831543,
+    "hyperspacePower": 0,
+    "inertiaDampening": 531798493.22440696,
+    "length": 35.83478546142578,
+    "maintenance": 4002.440432495234,
+    "mass": 63784.16130912048,
+    "momentOfInertia": [
+     792521920,
+     905965760,
+     205916864
+    ],
+    "pitch": 25173577883.434826,
+    "processingPower": 3231.831233049161,
+    "productionCapacity": 0,
+    "radarRadius": 0,
+    "roll": 19783635834.672203,
+    "shield": 0,
+    "storableEnergy": 20000000000,
+    "thrust": 969567108.1542969,
+    "thrusterPower": [
+     1248079616,
+     255551680,
+     126911144
+    ],
+    "torpedoSpace": 0,
+    "volume": 3233.191236329614,
+    "width": 22.615732192993164,
+    "yaw": 86610257243.23271
+   }
+  },
+  {
+   "id": "tutorialship/1/4",
+   "material": 1,
+   "scale": 4,
+   "sockets": 11,
+   "max_velocity": 74.04994201660156,
+   "acceleration": 15.200750350952148,
+   "yaw": 0.7169994115829468,
+   "pitch": 0.2382291704416275,
+   "roll": 0.7205687761306763,
+   "money": 2241777,
+   "resources": [
+    0,
+    421707,
+    0,
+    0,
+    0,
+    0,
+    0
+   ],
+   "stats": {
+    "averageSize": [
+     2.490370512008667,
+     4.350815296173096,
+     3.4396703243255615
+    ],
+    "cargoHold": 6437.22651588433,
+    "centerOfMass": [
+     0.0006963639752939343,
+     5.9252753257751465,
+     -7.132700443267822
+    ],
+    "durability": 75879.04147056118,
+    "energyYield": 179797300605.77393,
+    "gyroPower": [
+     0,
+     0,
+     515506847805.4471
+    ],
+    "hangarSpace": 0,
+    "height": 43.95071029663086,
+    "hyperspacePower": 0,
+    "inertiaDampening": 4254387945.7952557,
+    "length": 71.66957092285156,
+    "maintenance": 32019.52345996187,
+    "mass": 510273.2904729638,
+    "momentOfInertia": [
+     25360701440,
+     28990904320,
+     6589339648
+    ],
+    "pitch": 402777246134.9572,
+    "processingPower": 25854.649864393286,
+    "productionCapacity": 0,
+    "radarRadius": 0,
+    "roll": 316538173354.75525,
+    "shield": 0,
+    "storableEnergy": 20000000000,
+    "thrust": 7756536865.234375,
+    "thrusterPower": [
+     9984636928,
+     2044413440,
+     1015289152
+    ],
+    "torpedoSpace": 0,
+    "volume": 25865.529890636913,
+    "width": 45.23146438598633,
+    "yaw": 1385764115891.7234
+   }
+  },
+  {
+   "id": "tutorialship/1/8",
+   "material": 1,
+   "scale": 8,
+   "sockets": 15,
+   "max_velocity": 94.83309173583984,
+   "acceleration": 15.200750350952148,
+   "yaw": 0.3584997057914734,
+   "pitch": 0.20000000298023224,
+   "roll": 0.36028438806533813,
+   "money": 17932042,
+   "resources": [
+    0,
+    3371372,
+    0,
+    0,
+    0,
+    0,
+    0
+   ],
+   "stats": {
+    "averageSize": [
+     4.980741024017334,
+     8.701630592346191,
+     6.879340648651123
+    ],
+    "cargoHold": 61493.61445873403,
+    "centerOfMass": [
+     0.0013927279505878687,
+     11.850550651550293,
+     -14.265400886535645
+    ],
+    "durability": 607032.3317644894,
+    "energyYield": 1434878404846.1914,
+    "gyroPower": [
+     0,
+     0,
+     4124054782443.5767
+    ],
+    "hangarSpace": 0,
+    "height": 87.90142059326172,
+    "hyperspacePower": 0,
+    "inertiaDampening": 34035103566.362045,
+    "length": 143.33914184570312,
+    "maintenance": 256156.18767969497,
+    "mass": 4082186.3237837106,
+    "momentOfInertia": [
+     811542446080,
+     927708938240,
+     210858868736
+    ],
+    "pitch": 6444435938159.315,
+    "processingPower": 206837.1989151463,
+    "productionCapacity": 0,
+    "radarRadius": 0,
+    "roll": 5064610773676.084,
+    "shield": 0,
+    "storableEnergy": 20000000000,
+    "thrust": 62052294921.875,
+    "thrusterPower": [
+     79877095424,
+     16355307520,
+     8122313216
+    ],
+    "torpedoSpace": 0,
+    "volume": 206924.2391250953,
+    "width": 90.46292877197266,
+    "yaw": 22172225854267.574
+   }
+  },
+  {
+   "id": "tutorialship/2/1",
+   "material": 2,
+   "scale": 1,
+   "sockets": 4,
+   "max_velocity": 33.241065979003906,
+   "acceleration": 13.818863868713379,
+   "yaw": 2.6072704792022705,
+   "pitch": 0.8662881851196289,
+   "roll": 2.6202540397644043,
+   "money": 42338,
+   "resources": [
+    0,
+    0,
+    6989,
+    0,
+    0,
+    0,
+    0
+   ],
+   "stats": {
+    "averageSize": [
+     0.6225926280021667,
+     1.087703824043274,
+     0.8599175810813904
+    ],
+    "cargoHold": 22.540172525080443,
+    "centerOfMass": [
+     0.0001741421438055113,
+     1.4813153743743896,
+     -1.783174991607666
+    ],
+    "durability": 1778.4150344662776,
+    "energyYield": 3683545820.41502,
+    "gyroPower": [
+     0,
+     0,
+     9052292267.481485
+    ],
+    "hangarSpace": 0,
+    "height": 10.987677574157715,
+    "hyperspacePower": 0,
+    "inertiaDampening": 70342437.05831929,
+    "length": 17.91739273071289,
+    "maintenance": 500.30505406190423,
+    "mass": 8770.32218000407,
+    "momentOfInertia": [
+     27242940,
+     31142574,
+     7078392.5
+    ],
+    "pitch": 1573349158.702474,
+    "processingPower": 403.9789041311451,
+    "productionCapacity": 0,
+    "radarRadius": 0,
+    "roll": 1236479141.3691792,
+    "shield": 0,
+    "storableEnergy": 20000000000,
+    "thrust": 121195888.51928711,
+    "thrusterPower": [
+     156009952,
+     31943960,
+     15863893
+    ],
+    "torpedoSpace": 0,
+    "volume": 404.1489045412018,
+    "width": 11.307866096496582,
+    "yaw": 5413141121.912787
+   }
+  },
+  {
+   "id": "tutorialship/2/2",
+   "material": 2,
+   "scale": 2,
+   "sockets": 7,
+   "max_velocity": 53.34525680541992,
+   "acceleration": 13.818863868713379,
+   "yaw": 1.3036352396011353,
+   "pitch": 0.43314409255981445,
+   "roll": 1.3101270198822021,
+   "money": 335793,
+   "resources": [
+    0,
+    0,
+    53004,
+    0,
+    0,
+    0,
+    0
+   ],
+   "stats": {
+    "averageSize": [
+     1.2451852560043335,
+     2.175407648086548,
+     1.7198351621627808
+    ],
+    "cargoHold": 532.736794054736,
+    "centerOfMass": [
+     0.0003482842876110226,
+     2.9626307487487793,
+     -3.566349983215332
+    ],
+    "durability": 14227.32027573022,
+    "energyYield": 25968366563.32016,
+    "gyroPower": [
+     0,
+     0,
+     72418338139.85188
+    ],
+    "hangarSpace": 0,
+    "height": 21.97535514831543,
+    "hyperspacePower": 0,
+    "inertiaDampening": 562739496.4665543,
+    "length": 35.83478546142578,
+    "maintenance": 4002.440432495234,
+    "mass": 70162.57744003256,
+    "momentOfInertia": [
+     871774080,
+     996562368,
+     226508560
+    ],
+    "pitch": 25173586539.239586,
+    "processingPower": 3231.831233049161,
+    "productionCapacity": 0,
+    "radarRadius": 0,
+    "roll": 19783666261.906868,
+    "shield": 0,
+    "storableEnergy": 20000000000,
+    "thrust": 969567108.1542969,
+    "thrusterPower": [
+     1248079616,
+     255551680,
+     126911144
+    ],
+    "torpedoSpace": 0,
+    "volume": 3233.191236329614,
+    "width": 22.615732192993164,
+    "yaw": 86610257950.6046
+   }
+  },
+  {
+   "id": "tutorialship/2/4",
+   "material": 2,
+   "scale": 4,
+   "sockets": 11,
+   "max_velocity": 74.04994201660156,
+   "acceleration": 13.818863868713379,
+   "yaw": 0.6518176198005676,
+   "pitch": 0.21657204627990723,
+   "roll": 0.6550635099411011,
+   "money": 2683992,
+   "resources": [
+    0,
+    0,
+    421707,
+    0,
+    0,
+    0,
+    0
+   ],
+   "stats": {
+    "averageSize": [
+     2.490370512008667,
+     4.350815296173096,
+     3.4396703243255615
+    ],
+    "cargoHold": 6437.22651588433,
+    "centerOfMass": [
+     0.0006965685752220452,
+     5.925261497497559,
+     -7.132699966430664
+    ],
+    "durability": 113818.56220584176,
+    "energyYield": 204246932506.56128,
+    "gyroPower": [
+     0,
+     0,
+     579346705118.8151
+    ],
+    "hangarSpace": 0,
+    "height": 43.95071029663086,
+    "hyperspacePower": 0,
+    "inertiaDampening": 4501915971.732434,
+    "length": 71.66957092285156,
+    "maintenance": 32019.52345996187,
+    "mass": 561300.6195202605,
+    "momentOfInertia": [
+     27896770560,
+     31889995776,
+     7248273920
+    ],
+    "pitch": 402777384627.8334,
+    "processingPower": 25854.649864393286,
+    "productionCapacity": 0,
+    "radarRadius": 0,
+    "roll": 316538660190.5099,
+    "shield": 0,
+    "storableEnergy": 20000000000,
+    "thrust": 7756536865.234375,
+    "thrusterPower": [
+     9984636928,
+     2044413440,
+     1015289152
+    ],
+    "torpedoSpace": 0,
+    "volume": 25865.529890636913,
+    "width": 45.23146438598633,
+    "yaw": 1385764127209.6736
+   }
+  },
+  {
+   "id": "tutorialship/2/8",
+   "material": 2,
+   "scale": 8,
+   "sockets": 15,
+   "max_velocity": 94.83309173583984,
+   "acceleration": 13.818863868713379,
+   "yaw": 0.3259088099002838,
+   "pitch": 0.20000000298023224,
+   "roll": 0.32753175497055054,
+   "money": 21469753,
+   "resources": [
+    0,
+    0,
+    3371372,
+    0,
+    0,
+    0,
+    0
+   ],
+   "stats": {
+    "averageSize": [
+     4.980741024017334,
+     8.701630592346191,
+     6.879340648651123
+    ],
+    "cargoHold": 61493.61445873403,
+    "centerOfMass": [
+     0.0013931371504440904,
+     11.850522994995117,
+     -14.265399932861328
+    ],
+    "durability": 910548.4976467341,
+    "energyYield": 1630475460052.4902,
+    "gyroPower": [
+     0,
+     0,
+     4634773640950.5205
+    ],
+    "hangarSpace": 0,
+    "height": 87.90142059326172,
+    "hyperspacePower": 0,
+    "inertiaDampening": 36015327773.859474,
+    "length": 143.33914184570312,
+    "maintenance": 256156.18767969497,
+    "mass": 4490404.956162084,
+    "momentOfInertia": [
+     892696657920,
+     1020479864832,
+     231944765440
+    ],
+    "pitch": 6444438154045.334,
+    "processingPower": 206837.1989151463,
+    "productionCapacity": 0,
+    "radarRadius": 0,
+    "roll": 5064618563048.158,
+    "shield": 0,
+    "storableEnergy": 20000000000,
+    "thrust": 62052294921.875,
+    "thrusterPower": [
+     79877095424,
+     16355307520,
+     8122313216
+    ],
+    "torpedoSpace": 0,
+    "volume": 206924.2391250953,
+    "width": 90.46292877197266,
+    "yaw": 22172226035354.777
+   }
+  },
+  {
+   "id": "tutorialship/3/1",
+   "material": 3,
+   "scale": 1,
+   "sockets": 4,
+   "max_velocity": 33.241065979003906,
+   "acceleration": 21.715356826782227,
+   "yaw": 4.097139358520508,
+   "pitch": 1.3613096475601196,
+   "roll": 4.1175384521484375,
+   "money": 51660,
+   "resources": [
+    0,
+    0,
+    0,
+    6989,
+    0,
+    0,
+    0
+   ],
+   "stats": {
+    "averageSize": [
+     0.6225926280021667,
+     1.087703824043274,
+     0.8599175810813904
+    ],
+    "cargoHold": 22.540172525080443,
+    "centerOfMass": [
+     0.00017409591237083077,
+     1.4813175201416016,
+     -1.7831746339797974
+    ],
+    "durability": 2667.6225516994164,
+    "energyYield": 4192913151.681423,
+    "gyroPower": [
+     0,
+     0,
+     10548538923.26355
+    ],
+    "hangarSpace": 0,
+    "height": 10.987677574157715,
+    "hyperspacePower": 0,
+    "inertiaDampening": 76143875.1662219,
+    "length": 17.91739273071289,
+    "maintenance": 500.30505406190423,
+    "mass": 5581.114114548051,
+    "momentOfInertia": [
+     17336416,
+     19818002,
+     4504431.5
+    ],
+    "pitch": 1573348628.3024685,
+    "processingPower": 403.9789041311451,
+    "productionCapacity": 0,
+    "radarRadius": 0,
+    "roll": 1236477968.7345335,
+    "shield": 0,
+    "storableEnergy": 20000000000,
+    "thrust": 121195888.51928711,
+    "thrusterPower": [
+     156009952,
+     31943960,
+     15863893
+    ],
+    "torpedoSpace": 0,
+    "volume": 404.1489045412018,
+    "width": 11.307866096496582,
+    "yaw": 5413141163.578667
+   }
+  },
+  {
+   "id": "tutorialship/3/2",
+   "material": 3,
+   "scale": 2,
+   "sockets": 7,
+   "max_velocity": 53.34525680541992,
+   "acceleration": 21.715356826782227,
+   "yaw": 2.048569679260254,
+   "pitch": 0.6806548237800598,
+   "roll": 2.0587692260742188,
+   "money": 410395,
+   "resources": [
+    0,
+    0,
+    0,
+    53004,
+    0,
+    0,
+    0
+   ],
+   "stats": {
+    "averageSize": [
+     1.2451852560043335,
+     2.175407648086548,
+     1.7198351621627808
+    ],
+    "cargoHold": 532.736794054736,
+    "centerOfMass": [
+     0.00034819182474166155,
+     2.962635040283203,
+     -3.5663492679595947
+    ],
+    "durability": 21340.98041359533,
+    "energyYield": 30043305213.451385,
+    "gyroPower": [
+     0,
+     0,
+     84388311386.1084
+    ],
+    "hangarSpace": 0,
+    "height": 21.97535514831543,
+    "hyperspacePower": 0,
+    "inertiaDampening": 609151001.3297752,
+    "length": 35.83478546142578,
+    "maintenance": 4002.440432495234,
+    "mass": 44648.912916384405,
+    "momentOfInertia": [
+     554765312,
+     634176064,
+     144141808
+    ],
+    "pitch": 25173578052.839497,
+    "processingPower": 3231.831233049161,
+    "productionCapacity": 0,
+    "radarRadius": 0,
+    "roll": 19783647499.752537,
+    "shield": 0,
+    "storableEnergy": 20000000000,
+    "thrust": 969567108.1542969,
+    "thrusterPower": [
+     1248079616,
+     255551680,
+     126911144
+    ],
+    "torpedoSpace": 0,
+    "volume": 3233.191236329614,
+    "width": 22.615732192993164,
+    "yaw": 86610258617.25867
+   }
+  },
+  {
+   "id": "tutorialship/3/4",
+   "material": 3,
+   "scale": 4,
+   "sockets": 11,
+   "max_velocity": 74.04994201660156,
+   "acceleration": 21.715356826782227,
+   "yaw": 1.024284839630127,
+   "pitch": 0.3403274118900299,
+   "roll": 1.0293846130371094,
+   "money": 3280956,
+   "resources": [
+    0,
+    0,
+    0,
+    421707,
+    0,
+    0,
+    0
+   ],
+   "stats": {
+    "averageSize": [
+     2.490370512008667,
+     4.350815296173096,
+     3.4396703243255615
+    ],
+    "cargoHold": 6437.22651588433,
+    "centerOfMass": [
+     0.0006963836494833231,
+     5.925270080566406,
+     -7.1326985359191895
+    ],
+    "durability": 170727.84330876265,
+    "energyYield": 236846441707.61108,
+    "gyroPower": [
+     0,
+     0,
+     675106491088.8672
+    ],
+    "hangarSpace": 0,
+    "height": 43.95071029663086,
+    "hyperspacePower": 0,
+    "inertiaDampening": 4873208010.638202,
+    "length": 71.66957092285156,
+    "maintenance": 32019.52345996187,
+    "mass": 357191.30333107524,
+    "momentOfInertia": [
+     17752489984,
+     20293634048,
+     4612537856
+    ],
+    "pitch": 402777248845.43195,
+    "processingPower": 25854.649864393286,
+    "productionCapacity": 0,
+    "radarRadius": 0,
+    "roll": 316538359996.0406,
+    "shield": 0,
+    "storableEnergy": 20000000000,
+    "thrust": 7756536865.234375,
+    "thrusterPower": [
+     9984636928,
+     2044413440,
+     1015289152
+    ],
+    "torpedoSpace": 0,
+    "volume": 25865.529890636913,
+    "width": 45.23146438598633,
+    "yaw": 1385764137876.1387
+   }
+  },
+  {
+   "id": "tutorialship/3/8",
+   "material": 3,
+   "scale": 8,
+   "sockets": 15,
+   "max_velocity": 94.83309173583984,
+   "acceleration": 21.715356826782227,
+   "yaw": 0.5121424198150635,
+   "pitch": 0.20000000298023224,
+   "roll": 0.5146923065185547,
+   "money": 26245714,
+   "resources": [
+    0,
+    0,
+    0,
+    3371372,
+    0,
+    0,
+    0
+   ],
+   "stats": {
+    "averageSize": [
+     4.980741024017334,
+     8.701630592346191,
+     6.879340648651123
+    ],
+    "cargoHold": 61493.61445873403,
+    "centerOfMass": [
+     0.0013927672989666462,
+     11.850540161132812,
+     -14.265397071838379
+    ],
+    "durability": 1365822.7464701012,
+    "energyYield": 1891271533660.8887,
+    "gyroPower": [
+     0,
+     0,
+     5400851928710.9375
+    ],
+    "hangarSpace": 0,
+    "height": 87.90142059326172,
+    "hyperspacePower": 0,
+    "inertiaDampening": 38985664085.10561,
+    "length": 143.33914184570312,
+    "maintenance": 256156.18767969497,
+    "mass": 2857530.426648602,
+    "momentOfInertia": [
+     568079679488,
+     649396289536,
+     147601211392
+    ],
+    "pitch": 6444435981526.911,
+    "processingPower": 206837.1989151463,
+    "productionCapacity": 0,
+    "radarRadius": 0,
+    "roll": 5064613759936.649,
+    "shield": 0,
+    "storableEnergy": 20000000000,
+    "thrust": 62052294921.875,
+    "thrusterPower": [
+     79877095424,
+     16355307520,
+     8122313216
+    ],
+    "torpedoSpace": 0,
+    "volume": 206924.2391250953,
+    "width": 90.46292877197266,
+    "yaw": 22172226206018.22
+   }
+  },
+  {
+   "id": "tutorialship/4/1",
+   "material": 4,
+   "scale": 1,
+   "sockets": 4,
+   "max_velocity": 33.241065979003906,
+   "acceleration": 16.88972282409668,
+   "yaw": 3.186664581298828,
+   "pitch": 1.0587961673736572,
+   "roll": 3.2025327682495117,
+   "money": 64181,
+   "resources": [
+    0,
+    0,
+    0,
+    0,
+    6989,
+    0,
+    0
+   ],
+   "stats": {
+    "averageSize": [
+     0.6225926280021667,
+     1.087703824043274,
+     0.8599175810813904
+    ],
+    "cargoHold": 22.540172525080443,
+    "centerOfMass": [
+     0.00017411353474017233,
+     1.4813153743743896,
+     -1.7831727266311646
+    ],
+    "durability": 4001.4338275491245,
+    "energyYield": 4829622315.764427,
+    "gyroPower": [
+     0,
+     0,
+     12792908906.936646
+    ],
+    "hangarSpace": 0,
+    "height": 10.987677574157715,
+    "hyperspacePower": 0,
+    "inertiaDampening": 84846032.32807583,
+    "length": 17.91739273071289,
+    "maintenance": 500.30505406190423,
+    "mass": 7175.718147276049,
+    "momentOfInertia": [
+     22289678,
+     25480288,
+     5791412
+    ],
+    "pitch": 1573348413.5021174,
+    "processingPower": 403.9789041311451,
+    "productionCapacity": 0,
+    "radarRadius": 0,
+    "roll": 1236479132.5451913,
+    "shield": 0,
+    "storableEnergy": 20000000000,
+    "thrust": 121195888.51928711,
+    "thrusterPower": [
+     156009952,
+     31943960,
+     15863893
+    ],
+    "torpedoSpace": 0,
+    "volume": 404.1489045412018,
+    "width": 11.307866096496582,
+    "yaw": 5413141952.269269
+   }
+  },
+  {
+   "id": "tutorialship/4/2",
+   "material": 4,
+   "scale": 2,
+   "sockets": 7,
+   "max_velocity": 53.34525680541992,
+   "acceleration": 16.88972282409668,
+   "yaw": 1.593332290649414,
+   "pitch": 0.5293980836868286,
+   "roll": 1.6012663841247559,
+   "money": 511129,
+   "resources": [
+    0,
+    0,
+    0,
+    0,
+    53004,
+    0,
+    0
+   ],
+   "stats": {
+    "averageSize": [
+     1.2451852560043335,
+     2.175407648086548,
+     1.7198351621627808
+    ],
+    "cargoHold": 532.736794054736,
+    "centerOfMass": [
+     0.00034822706948034465,
+     2.9626307487487793,
+     -3.566345453262329
+    ],
+    "durability": 32011.470620392996,
+    "energyYield": 35136978526.11542,
+    "gyroPower": [
+     0,
+     0,
+     102343271255.49316
+    ],
+    "hangarSpace": 0,
+    "height": 21.97535514831543,
+    "hyperspacePower": 0,
+    "inertiaDampening": 678768258.6246066,
+    "length": 35.83478546142578,
+    "maintenance": 4002.440432495234,
+    "mass": 57405.745178208395,
+    "momentOfInertia": [
+     713269696,
+     815369216,
+     185325184
+    ],
+    "pitch": 25173574616.03388,
+    "processingPower": 3231.831233049161,
+    "productionCapacity": 0,
+    "radarRadius": 0,
+    "roll": 19783666120.72306,
+    "shield": 0,
+    "storableEnergy": 20000000000,
+    "thrust": 969567108.1542969,
+    "thrusterPower": [
+     1248079616,
+     255551680,
+     126911144
+    ],
+    "torpedoSpace": 0,
+    "volume": 3233.191236329614,
+    "width": 22.615732192993164,
+    "yaw": 86610271236.3083
+   }
+  },
+  {
+   "id": "tutorialship/4/4",
+   "material": 4,
+   "scale": 4,
+   "sockets": 11,
+   "max_velocity": 74.04994201660156,
+   "acceleration": 16.88972282409668,
+   "yaw": 0.796666145324707,
+   "pitch": 0.2646990418434143,
+   "roll": 0.8006331920623779,
+   "money": 4086896,
+   "resources": [
+    0,
+    0,
+    0,
+    0,
+    421707,
+    0,
+    0
+   ],
+   "stats": {
+    "averageSize": [
+     2.490370512008667,
+     4.350815296173096,
+     3.4396703243255615
+    ],
+    "cargoHold": 6437.22651588433,
+    "centerOfMass": [
+     0.0006964541389606893,
+     5.925261497497559,
+     -7.132690906524658
+    ],
+    "durability": 256091.76496314397,
+    "energyYield": 277595828208.92334,
+    "gyroPower": [
+     0,
+     0,
+     818746170043.9453
+    ],
+    "hangarSpace": 0,
+    "height": 43.95071029663086,
+    "hyperspacePower": 0,
+    "inertiaDampening": 5430146068.996853,
+    "length": 71.66957092285156,
+    "maintenance": 32019.52345996187,
+    "mass": 459245.96142566716,
+    "momentOfInertia": [
+     22824630272,
+     26091814912,
+     5930405888
+    ],
+    "pitch": 402777193856.54205,
+    "processingPower": 25854.649864393286,
+    "productionCapacity": 0,
+    "radarRadius": 0,
+    "roll": 316538657931.569,
+    "shield": 0,
+    "storableEnergy": 20000000000,
+    "thrust": 7756536865.234375,
+    "thrusterPower": [
+     9984636928,
+     2044413440,
+     1015289152
+    ],
+    "torpedoSpace": 0,
+    "volume": 25865.529890636913,
+    "width": 45.23146438598633,
+    "yaw": 1385764339780.9329
+   }
+  },
+  {
+   "id": "tutorialship/4/8",
+   "material": 4,
+   "scale": 8,
+   "sockets": 15,
+   "max_velocity": 94.83309173583984,
+   "acceleration": 16.88972282409668,
+   "yaw": 0.3983330726623535,
+   "pitch": 0.20000000298023224,
+   "roll": 0.40031659603118896,
+   "money": 32693230,
+   "resources": [
+    0,
+    0,
+    0,
+    0,
+    3371372,
+    0,
+    0
+   ],
+   "stats": {
+    "averageSize": [
+     4.980741024017334,
+     8.701630592346191,
+     6.879340648651123
+    ],
+    "cargoHold": 61493.61445873403,
+    "centerOfMass": [
+     0.0013929082779213786,
+     11.850522994995117,
+     -14.265381813049316
+    ],
+    "durability": 2048734.1197051518,
+    "energyYield": 2217266625671.3867,
+    "gyroPower": [
+     0,
+     0,
+     6549969360351.5625
+    ],
+    "hangarSpace": 0,
+    "height": 87.90142059326172,
+    "hyperspacePower": 0,
+    "inertiaDampening": 43441168551.97482,
+    "length": 143.33914184570312,
+    "maintenance": 256156.18767969497,
+    "mass": 3673967.6914053373,
+    "momentOfInertia": [
+     730388168704,
+     834938077184,
+     189772988416
+    ],
+    "pitch": 6444435101704.673,
+    "processingPower": 206837.1989151463,
+    "productionCapacity": 0,
+    "radarRadius": 0,
+    "roll": 5064618526905.104,
+    "shield": 0,
+    "storableEnergy": 20000000000,
+    "thrust": 62052294921.875,
+    "thrusterPower": [
+     79877095424,
+     16355307520,
+     8122313216
+    ],
+    "torpedoSpace": 0,
+    "volume": 206924.2391250953,
+    "width": 90.46292877197266,
+    "yaw": 22172229436494.926
+   }
+  },
+  {
+   "id": "tutorialship/5/1",
+   "material": 5,
+   "scale": 1,
+   "sockets": 4,
+   "max_velocity": 33.241065979003906,
+   "acceleration": 10.133833885192871,
+   "yaw": 1.9119983911514282,
+   "pitch": 0.6352781653404236,
+   "roll": 1.9215211868286133,
+   "money": 81182,
+   "resources": [
+    0,
+    0,
+    0,
+    0,
+    0,
+    6989,
+    0
+   ],
+   "stats": {
+    "averageSize": [
+     0.6225926280021667,
+     1.087703824043274,
+     0.8599175810813904
+    ],
+    "cargoHold": 22.540172525080443,
+    "centerOfMass": [
+     0.0001741101295920089,
+     1.481313705444336,
+     -1.7831754684448242
+    ],
+    "durability": 6002.150741323687,
+    "energyYield": 5593673312.664032,
+    "gyroPower": [
+     0,
+     0,
+     16159463882.44629
+    ],
+    "hangarSpace": 0,
+    "height": 10.987677574157715,
+    "hyperspacePower": 0,
+    "inertiaDampening": 97899268.07085672,
+    "length": 17.91739273071289,
+    "maintenance": 500.30505406190423,
+    "mass": 11959.53024546009,
+    "momentOfInertia": [
+     37149464,
+     42467144,
+     9652353
+    ],
+    "pitch": 1573349524.5092208,
+    "processingPower": 403.9789041311451,
+    "productionCapacity": 0,
+    "radarRadius": 0,
+    "roll": 1236480032.4044456,
+    "shield": 0,
+    "storableEnergy": 20000000000,
+    "thrust": 121195888.51928711,
+    "thrusterPower": [
+     156009952,
+     31943960,
+     15863893
+    ],
+    "torpedoSpace": 0,
+    "volume": 404.1489045412018,
+    "width": 11.307866096496582,
+    "yaw": 5413140752.115457
+   }
+  },
+  {
+   "id": "tutorialship/5/2",
+   "material": 5,
+   "scale": 2,
+   "sockets": 7,
+   "max_velocity": 53.34525680541992,
+   "acceleration": 10.133833885192871,
+   "yaw": 0.9559991955757141,
+   "pitch": 0.3176390826702118,
+   "roll": 0.9607605934143066,
+   "money": 647137,
+   "resources": [
+    0,
+    0,
+    0,
+    0,
+    0,
+    53004,
+    0
+   ],
+   "stats": {
+    "averageSize": [
+     1.2451852560043335,
+     2.175407648086548,
+     1.7198351621627808
+    ],
+    "cargoHold": 532.736794054736,
+    "centerOfMass": [
+     0.0003482202591840178,
+     2.962627410888672,
+     -3.5663509368896484
+    ],
+    "durability": 48017.205930589495,
+    "energyYield": 41249386501.312256,
+    "gyroPower": [
+     0,
+     0,
+     129275711059.57031
+    ],
+    "hangarSpace": 0,
+    "height": 21.97535514831543,
+    "hyperspacePower": 0,
+    "inertiaDampening": 783194144.5668538,
+    "length": 35.83478546142578,
+    "maintenance": 4002.440432495234,
+    "mass": 95676.24196368072,
+    "momentOfInertia": [
+     1188782848,
+     1358948608,
+     308875296
+    ],
+    "pitch": 25173592392.147533,
+    "processingPower": 3231.831233049161,
+    "productionCapacity": 0,
+    "radarRadius": 0,
+    "roll": 19783680518.47113,
+    "shield": 0,
+    "storableEnergy": 20000000000,
+    "thrust": 969567108.1542969,
+    "thrusterPower": [
+     1248079616,
+     255551680,
+     126911144
+    ],
+    "torpedoSpace": 0,
+    "volume": 3233.191236329614,
+    "width": 22.615732192993164,
+    "yaw": 86610252033.8473
+   }
+  },
+  {
+   "id": "tutorialship/5/4",
+   "material": 5,
+   "scale": 4,
+   "sockets": 11,
+   "max_velocity": 74.04994201660156,
+   "acceleration": 10.133833885192871,
+   "yaw": 0.47799959778785706,
+   "pitch": 0.20000000298023224,
+   "roll": 0.4803802967071533,
+   "money": 5174917,
+   "resources": [
+    0,
+    0,
+    0,
+    0,
+    0,
+    421707,
+    0
+   ],
+   "stats": {
+    "averageSize": [
+     2.490370512008667,
+     4.350815296173096,
+     3.4396703243255615
+    ],
+    "cargoHold": 6437.22651588433,
+    "centerOfMass": [
+     0.0006964405183680356,
+     5.925254821777344,
+     -7.132701873779297
+    ],
+    "durability": 384137.64744471596,
+    "energyYield": 326495092010.49805,
+    "gyroPower": [
+     0,
+     0,
+     1034205688476.5625
+    ],
+    "hangarSpace": 0,
+    "height": 43.95071029663086,
+    "hyperspacePower": 0,
+    "inertiaDampening": 6265553156.53483,
+    "length": 71.66957092285156,
+    "maintenance": 32019.52345996187,
+    "mass": 765409.9357094457,
+    "momentOfInertia": [
+     38041051136,
+     43486355456,
+     9884009472
+    ],
+    "pitch": 402777478274.36053,
+    "processingPower": 25854.649864393286,
+    "productionCapacity": 0,
+    "radarRadius": 0,
+    "roll": 316538888295.5381,
+    "shield": 0,
+    "storableEnergy": 20000000000,
+    "thrust": 7756536865.234375,
+    "thrusterPower": [
+     9984636928,
+     2044413440,
+     1015289152
+    ],
+    "torpedoSpace": 0,
+    "volume": 25865.529890636913,
+    "width": 45.23146438598633,
+    "yaw": 1385764032541.557
+   }
+  },
+  {
+   "id": "tutorialship/5/8",
+   "material": 5,
+   "scale": 8,
+   "sockets": 15,
+   "max_velocity": 94.83309173583984,
+   "acceleration": 10.133833885192871,
+   "yaw": 0.23899979889392853,
+   "pitch": 0.20000000298023224,
+   "roll": 0.24019014835357666,
+   "money": 41397417,
+   "resources": [
+    0,
+    0,
+    0,
+    0,
+    0,
+    3371372,
+    0
+   ],
+   "stats": {
+    "averageSize": [
+     4.980741024017334,
+     8.701630592346191,
+     6.879340648651123
+    ],
+    "cargoHold": 61493.61445873403,
+    "centerOfMass": [
+     0.0013928810367360711,
+     11.850509643554688,
+     -14.265403747558594
+    ],
+    "durability": 3073101.1795577276,
+    "energyYield": 2608460736083.9844,
+    "gyroPower": [
+     0,
+     0,
+     8273645507812.5
+    ],
+    "hangarSpace": 0,
+    "height": 87.90142059326172,
+    "hyperspacePower": 0,
+    "inertiaDampening": 50124425252.27864,
+    "length": 143.33914184570312,
+    "maintenance": 256156.18767969497,
+    "mass": 6123279.485675566,
+    "momentOfInertia": [
+     1217313636352,
+     1391563374592,
+     316288303104
+    ],
+    "pitch": 6444439652389.769,
+    "processingPower": 206837.1989151463,
+    "productionCapacity": 0,
+    "radarRadius": 0,
+    "roll": 5064622212728.609,
+    "shield": 0,
+    "storableEnergy": 20000000000,
+    "thrust": 62052294921.875,
+    "thrusterPower": [
+     79877095424,
+     16355307520,
+     8122313216
+    ],
+    "torpedoSpace": 0,
+    "volume": 206924.2391250953,
+    "width": 90.46292877197266,
+    "yaw": 22172224520664.91
+   }
+  },
+  {
+   "id": "tutorialship/6/1",
+   "material": 6,
+   "scale": 1,
+   "sockets": 4,
+   "max_velocity": 33.241065979003906,
+   "acceleration": 12.667291641235352,
+   "yaw": 2.389998197555542,
+   "pitch": 0.7940972447395325,
+   "roll": 2.4018969535827637,
+   "money": 104123,
+   "resources": [
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    6989
+   ],
+   "stats": {
+    "averageSize": [
+     0.6225926280021667,
+     1.087703824043274,
+     0.8599175810813904
+    ],
+    "cargoHold": 22.540172525080443,
+    "centerOfMass": [
+     0.00017411141016054899,
+     1.4813176393508911,
+     -1.7831746339797974
+    ],
+    "durability": 9003.226111985525,
+    "energyYield": 6485066142.380238,
+    "gyroPower": [
+     0,
+     0,
+     21209296345.710754
+    ],
+    "hangarSpace": 0,
+    "height": 10.987677574157715,
+    "hyperspacePower": 0,
+    "inertiaDampening": 117479121.68502808,
+    "length": 17.91739273071289,
+    "maintenance": 500.30505406190423,
+    "mass": 9567.62419636808,
+    "momentOfInertia": [
+     29719570,
+     33973716,
+     7721883
+    ],
+    "pitch": 1573348610.1206157,
+    "processingPower": 403.9789041311451,
+    "productionCapacity": 0,
+    "radarRadius": 0,
+    "roll": 1236477874.798346,
+    "shield": 0,
+    "storableEnergy": 20000000000,
+    "thrust": 121195888.51928711,
+    "thrusterPower": [
+     156009952,
+     31943960,
+     15863893
+    ],
+    "torpedoSpace": 0,
+    "volume": 404.1489045412018,
+    "width": 11.307866096496582,
+    "yaw": 5413141173.605162
+   }
+  },
+  {
+   "id": "tutorialship/6/2",
+   "material": 6,
+   "scale": 2,
+   "sockets": 7,
+   "max_velocity": 53.34525680541992,
+   "acceleration": 12.667291641235352,
+   "yaw": 1.194999098777771,
+   "pitch": 0.39704862236976624,
+   "roll": 1.2009484767913818,
+   "money": 830701,
+   "resources": [
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    53004
+   ],
+   "stats": {
+    "averageSize": [
+     1.2451852560043335,
+     2.175407648086548,
+     1.7198351621627808
+    ],
+    "cargoHold": 532.736794054736,
+    "centerOfMass": [
+     0.00034822282032109797,
+     2.9626352787017822,
+     -3.5663492679595947
+    ],
+    "durability": 72025.8088958842,
+    "energyYield": 48380529139.0419,
+    "gyroPower": [
+     0,
+     0,
+     169674370765.68604
+    ],
+    "hangarSpace": 0,
+    "height": 21.97535514831543,
+    "hyperspacePower": 0,
+    "inertiaDampening": 939832973.4802246,
+    "length": 35.83478546142578,
+    "maintenance": 4002.440432495234,
+    "mass": 76540.99357094464,
+    "momentOfInertia": [
+     951026240,
+     1087158912,
+     247100256
+    ],
+    "pitch": 25173577761.92985,
+    "processingPower": 3231.831233049161,
+    "productionCapacity": 0,
+    "radarRadius": 0,
+    "roll": 19783645996.773537,
+    "shield": 0,
+    "storableEnergy": 20000000000,
+    "thrust": 969567108.1542969,
+    "thrusterPower": [
+     1248079616,
+     255551680,
+     126911144
+    ],
+    "torpedoSpace": 0,
+    "volume": 3233.191236329614,
+    "width": 22.615732192993164,
+    "yaw": 86610258777.68259
+   }
+  },
+  {
+   "id": "tutorialship/6/4",
+   "material": 6,
+   "scale": 4,
+   "sockets": 11,
+   "max_velocity": 74.04994201660156,
+   "acceleration": 12.667291641235352,
+   "yaw": 0.5974995493888855,
+   "pitch": 0.20000000298023224,
+   "roll": 0.6004742383956909,
+   "money": 6643737,
+   "resources": [
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    421707
+   ],
+   "stats": {
+    "averageSize": [
+     2.490370512008667,
+     4.350815296173096,
+     3.4396703243255615
+    ],
+    "cargoHold": 6437.22651588433,
+    "centerOfMass": [
+     0.0006964456406421959,
+     5.9252705574035645,
+     -7.1326985359191895
+    ],
+    "durability": 576206.4711670736,
+    "energyYield": 383544233112.3352,
+    "gyroPower": [
+     0,
+     0,
+     1357394966125.4883
+    ],
+    "hangarSpace": 0,
+    "height": 43.95071029663086,
+    "hyperspacePower": 0,
+    "inertiaDampening": 7518663787.841797,
+    "length": 71.66957092285156,
+    "maintenance": 32019.52345996187,
+    "mass": 612327.9485675571,
+    "momentOfInertia": [
+     30432839680,
+     34789085184,
+     7907208192
+    ],
+    "pitch": 402777244190.8776,
+    "processingPower": 25854.649864393286,
+    "productionCapacity": 0,
+    "radarRadius": 0,
+    "roll": 316538335948.3766,
+    "shield": 0,
+    "storableEnergy": 20000000000,
+    "thrust": 7756536865.234375,
+    "thrusterPower": [
+     9984636928,
+     2044413440,
+     1015289152
+    ],
+    "torpedoSpace": 0,
+    "volume": 25865.529890636913,
+    "width": 45.23146438598633,
+    "yaw": 1385764140442.9214
+   }
+  },
+  {
+   "id": "tutorialship/6/8",
+   "material": 6,
+   "scale": 8,
+   "sockets": 15,
+   "max_velocity": 94.83309173583984,
+   "acceleration": 12.667291641235352,
+   "yaw": 0.29874977469444275,
+   "pitch": 0.20000000298023224,
+   "roll": 0.30023711919784546,
+   "money": 53148045,
+   "resources": [
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    3371372
+   ],
+   "stats": {
+    "averageSize": [
+     4.980741024017334,
+     8.701630592346191,
+     6.879340648651123
+    ],
+    "cargoHold": 61493.61445873403,
+    "centerOfMass": [
+     0.0013928912812843919,
+     11.850541114807129,
+     -14.265397071838379
+    ],
+    "durability": 4609651.769336589,
+    "energyYield": 3064853864898.6816,
+    "gyroPower": [
+     0,
+     0,
+     10859159729003.906
+    ],
+    "hangarSpace": 0,
+    "height": 87.90142059326172,
+    "hyperspacePower": 0,
+    "inertiaDampening": 60149310302.734375,
+    "length": 143.33914184570312,
+    "maintenance": 256156.18767969497,
+    "mass": 4898623.588540457,
+    "momentOfInertia": [
+     973850869760,
+     1113250725888,
+     253030662144
+    ],
+    "pitch": 6444435907054.042,
+    "processingPower": 206837.1989151463,
+    "productionCapacity": 0,
+    "radarRadius": 0,
+    "roll": 5064613375174.025,
+    "shield": 0,
+    "storableEnergy": 20000000000,
+    "thrust": 62052294921.875,
+    "thrusterPower": [
+     79877095424,
+     16355307520,
+     8122313216
+    ],
+    "torpedoSpace": 0,
+    "volume": 206924.2391250953,
+    "width": 90.46292877197266,
+    "yaw": 22172226247086.742
+   }
+  }
+ ]
+}

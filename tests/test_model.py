@@ -109,7 +109,7 @@ def test_loose_parts_are_named():
     model = Model()
     model.box((-1, 1), (-1, 1), (0, 5))
     model.box((3, 4), (-1, 1), (0, 5))
-    with pytest.raises(BuildError, match=r"hängt lose: 1 Blöcke von \[3\.0"):
+    with pytest.raises(BuildError, match=r"is loose: 1 blocks from \[3\.0"):
         model.ship()
 
 
@@ -127,44 +127,44 @@ m = Model("c0c4c8", raster=.1)
 m.box((-3, 3), (-1.5, 1.5), (-8, 6))
 m.prism("y", [(-3, 6), (3, 6), (0, 10)], -1.5, 1.5)
 m.turret(0, 1.5, 0, 1)
-schiff = {"length": 40, "ship_class": "freighter"}
-vorlagen = {"oben": "oben.png"}
+ship = {"length": 40, "ship_class": "freighter"}
+templates = {"top": "top.png"}
 '''
 
 
 def test_the_commands_make_a_finished_ship(tmp_path, capsys):
     script = tmp_path / "ship.py"
     script.write_text(SCRIPT, encoding="utf-8")
-    Image.new("RGB", (50, 40), "red").save(tmp_path / "oben.png")
-    assert commands.main(["ansehen", str(script), "--ansichten", "oben"]) == 0
-    with Image.open(tmp_path / "huelle.png") as image:
+    Image.new("RGB", (50, 40), "red").save(tmp_path / "top.png")
+    assert commands.main(["preview", str(script), "--views", "top"]) == 0
+    with Image.open(tmp_path / "hull.png") as image:
         assert image.size == (960, 360)
         assert image.convert("RGB").getpixel((720, 180)) == (255, 0, 0)
-    assert commands.main(["bauen", str(script), "--ansichten", "oben"]) == 0
-    assert "Systemplätze" in capsys.readouterr().out
-    ship = commands.read_ship(tmp_path / "schiff.xml")
+    assert commands.main(["build", str(script), "--views", "top"]) == 0
+    assert "system slots" in capsys.readouterr().out
+    ship = commands.read_ship(tmp_path / "ship.xml")
     assert check_ship(ship) == [] and ship.turrets
     assert {3, 14} <= {b.type for b in ship.blocks}  # engines and gyros
     folder = tmp_path / "ships"
     folder.mkdir()
-    for name in ("Kahn", "Kahn (2)"):  # never overwritten
+    for name in ("Barge", "Barge (2)"):  # never overwritten
         assert commands.main(
-            ["uebernehmen", str(tmp_path / "schiff.xml"), "Kahn", "--ordner", str(folder)]) == 0
+            ["save", str(tmp_path / "ship.xml"), "Barge", "--folder", str(folder)]) == 0
         assert (folder / f"{name}.xml").is_file()
 
 
 def test_an_unknown_view_is_an_error(tmp_path, capsys):
     script = tmp_path / "ship.py"
-    script.write_text(SCRIPT.replace('"oben":', '"quer":'), encoding="utf-8")
-    assert commands.main(["ansehen", str(script)]) == 1
-    assert "quer" in capsys.readouterr().err
+    script.write_text(SCRIPT.replace('"top":', '"across":'), encoding="utf-8")
+    assert commands.main(["preview", str(script)]) == 1
+    assert "across" in capsys.readouterr().err
 
 
 def test_the_picture_shows_port_on_the_left_from_behind():
     model = Model("808080")
     model.box((-1, 1), (-1, 1), (-5, 5))
     model.box((1, 5), (-1, 1), (-1, 1), "ff0000")
-    image = np.array(picture.view(picture.triangles(model.ship()), picture.VIEWS["hinten"], (100, 100)))
+    image = np.array(picture.view(picture.triangles(model.ship()), picture.VIEWS["back"], (100, 100)))
     red = (image[..., 0] > 60) & (image[..., 1] < 20)
     assert red[:, :50].sum() > 0 and red[:, 50:].sum() < red[:, :50].sum()
 

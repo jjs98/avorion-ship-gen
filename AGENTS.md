@@ -1,30 +1,32 @@
-# Hinweise für KI-Werkzeuge
+# Notes for AI tools
 
-Dieses Repo ist ein Skill, der Schiffe für das Spiel Avorion baut.
+This repo is a skill that builds ships for the game Avorion.
 
-- **Ein Schiff bauen oder ändern:** `skills/avorion-schiff/SKILL.md` lesen und befolgen.
-- **Am Skill selbst arbeiten:** weiterlesen.
+- **Build or change a ship:** read and follow `skills/avorion-ship-builder/SKILL.md`.
+- **Work on the skill itself:** read on.
 
-## Aufbau
+## Structure
 
-| Ort | Inhalt |
+| Place | Content |
 |---|---|
-| `skills/avorion-schiff/` | der ganze Skill, für sich lauffähig: Anleitung, Python-Code, Messdaten |
-| `…/src/avogen/model/` | Grundformen (`parts.py`) und Bilder (`picture.py`) |
-| `…/src/avogen/build/` | Blocktypen, Prüfung, Turmsockel, Turmdesigns |
-| `…/src/avogen/interior/` | Panzerung, Innenausbau, Werte, Ziele |
-| `…/src/avogen/calibration/` | Messungen und Test auf dem Spielserver |
-| `.claude/skills/`, `.agents/skills/` | nur Verweise auf den Skill, für die Arbeit in diesem Repo |
-| `tests/` | Tests |
+| `skills/avorion-ship-builder/` | the whole skill, works on its own: guide, Python code, measurements |
+| `…/src/avogen/model/` | basic shapes (`parts.py`), pictures (`picture.py`), 3D view (`viewer.*`) |
+| `…/src/avogen/build/` | block types, checks, turret bases, turret designs |
+| `…/src/avogen/interior/` | armor, interior, values, targets |
+| `…/src/avogen/calibration/` | measurements and test on the game's server |
+| `.claude/skills/`, `.agents/skills/` | only pointers to the skill, for work in this repo |
+| `tests/` | tests |
 
-## Regeln
+## Rules
 
-- Werkzeuge über mise: `mise run setup`, `mise run test`, `mise run test-game` (braucht Avorion).
-- Alle Blöcke berühren sich genau und überlappen nie; `check_ship` muss leer bleiben.
-- Neue Schiffe bekommen fensterlose Hülle, keine Smart-Hülle.
-- Den Spielordner und vorhandene Schiffe nie verändern. Nur selbst gestartete Server beenden.
-- Gebaute Schiffe und Vorlagenbilder (`schiffe/`) nicht committen.
-- Keine Texturen, Bilder oder andere Dateien des Spiels committen, auch keine `ansicht.html`: Dafür gibt es
-  keine Lizenz. `tests/test_viewer.py` prüft das.
-- Texte für Nutzer auf Deutsch, Code und Kommentare auf Englisch.
-- Ändert sich ein Befehl oder eine Einstellung, auch `SKILL.md` und `references/` anpassen.
+- Tools via mise: `mise run setup`, `mise run test`, `mise run test-game` (needs Avorion).
+- Changes go through a feature branch and a pull request; `main` is protected.
+- All blocks touch exactly and never overlap; `check_ship` must stay empty.
+- New ships get a windowless hull, no smart hull.
+- Never change the game folder or existing ships. Only stop servers you started yourself.
+- Do not commit built ships and template pictures (`ships/`).
+- Do not commit textures, pictures or other files of the game, nor a `view.html`: there is no license for
+  them. The only picture is our own `.claude-plugin/icon.png`; `tests/test_viewer.py` checks this.
+- Everything in the repo is in English. The skill answers in the language of the user.
+- When a command or setting changes, also update `SKILL.md`, `references/` and `README.md`.
+- Files of the skill stay below 256 KiB and are plain text; larger ones hold up the review of the plugin.

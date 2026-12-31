@@ -29,7 +29,7 @@ def data_of(page):
 
 @pytest.fixture
 def no_game(monkeypatch, tmp_path):
-    monkeypatch.setenv("AVORION_DIR", str(tmp_path / "nichts"))
+    monkeypatch.setenv("AVORION_DIR", str(tmp_path / "nothing"))
 
 
 def test_the_page_has_every_triangle(tmp_path, no_game):
@@ -41,7 +41,7 @@ def test_the_page_has_every_triangle(tmp_path, no_game):
     vertices = np.frombuffer(gzip.decompress(base64.b64decode(data["vertices"])), viewer._VERTEX)
     # two boxes of twelve triangles, a wedge of eight
     assert len(vertices) == sum(d["count"] for d in data["draws"]) == 3 * (12 + 8 + 12)
-    assert {(d["look"], d["part"]) for d in data["draws"]} == {("hull", "Hülle"), ("engine", "Triebwerk")}
+    assert {(d["look"], d["part"]) for d in data["draws"]} == {("hull", "Hull"), ("engine", "Engine")}
     # each face goes from corner to corner, and looks outwards
     assert set(np.unique(vertices["face"])) == {0, 65535}
     normal = vertices["normal"][:, :3] / 32767
@@ -51,7 +51,7 @@ def test_the_page_has_every_triangle(tmp_path, no_game):
 
 
 def test_the_textures_come_from_the_game(tmp_path, monkeypatch):
-    game = tmp_path / "spiel"
+    game = tmp_path / "game"
     blocks = game / "data" / "textures" / "blocks"
     blocks.mkdir(parents=True)
     (game / "bin").mkdir()
@@ -69,14 +69,14 @@ def test_the_textures_come_from_the_game(tmp_path, monkeypatch):
 def test_the_command_writes_beside_the_ship(tmp_path, no_game, monkeypatch, capsys):
     opened = []
     monkeypatch.setattr(cli.webbrowser, "open", lambda url: opened.append(url) or True)
-    folder = tmp_path / "falke"
+    folder = tmp_path / "falcon"
     folder.mkdir()
-    write_ship(SHIP, folder / "schiff.xml")
-    assert cli.main(["zeigen", str(folder / "schiff.xml"), "--nur-datei"]) == 0 and not opened
-    assert cli.main(["zeigen", str(folder / "schiff.xml")]) == 0
-    assert opened[0].startswith("file:") and opened[0].endswith("falke/ansicht.html")
-    assert data_of(folder / "ansicht.html")["name"] == "falke"
-    assert "Ohne Texturen" in capsys.readouterr().out
+    write_ship(SHIP, folder / "ship.xml")
+    assert cli.main(["show", str(folder / "ship.xml"), "--no-browser"]) == 0 and not opened
+    assert cli.main(["show", str(folder / "ship.xml")]) == 0
+    assert opened[0].startswith("file:") and opened[0].endswith("falcon/view.html")
+    assert data_of(folder / "view.html")["name"] == "falcon"
+    assert "Without textures" in capsys.readouterr().out
 
 
 def test_no_files_of_the_game_are_in_the_repo():
@@ -84,6 +84,7 @@ def test_no_files_of_the_game_are_in_the_repo():
                              capture_output=True, text=True, check=True).stdout.splitlines()
     assert tracked
     pictures = (".png", ".bmp", ".dds", ".jpg", ".jpeg", ".webp", ".tga", ".gif")
-    assert [f for f in tracked if f.lower().endswith((*pictures, "ansicht.html"))] == []
-    page = (REPO / "skills/avorion-schiff/src/avogen/model/viewer.html").read_text(encoding="utf-8")
+    own = [".claude-plugin/icon.png"]  # our own drawing
+    assert [f for f in tracked if f.lower().endswith((*pictures, "ansicht.html", "/view.html"))] == own
+    page = (REPO / "skills/avorion-ship-builder/src/avogen/model/viewer.html").read_text(encoding="utf-8")
     assert "data:image" not in page
