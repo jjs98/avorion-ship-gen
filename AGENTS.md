@@ -24,5 +24,7 @@ Dieses Repo ist ein Skill, der Schiffe für das Spiel Avorion baut.
 - Neue Schiffe bekommen fensterlose Hülle, keine Smart-Hülle.
 - Den Spielordner und vorhandene Schiffe nie verändern. Nur selbst gestartete Server beenden.
 - Gebaute Schiffe und Vorlagenbilder (`schiffe/`) nicht committen.
+- Keine Texturen, Bilder oder andere Dateien des Spiels committen, auch keine `ansicht.html`: Dafür gibt es
+  keine Lizenz. `tests/test_viewer.py` prüft das.
 - Texte für Nutzer auf Deutsch, Code und Kommentare auf Englisch.
 - Ändert sich ein Befehl oder eine Einstellung, auch `SKILL.md` und `references/` anpassen.

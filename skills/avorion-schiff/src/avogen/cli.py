@@ -4,6 +4,7 @@
     avorion-schiff ansehen <schiff.py>             picture of the hull -> huelle.png
     avorion-schiff bauen <schiff.py>               interior and turrets -> schiff.xml, .png
     avorion-schiff testen <schiff.xml>             the ship on the game's own server
+    avorion-schiff zeigen <schiff.xml>             the ship in 3D in the browser -> ansicht.html
     avorion-schiff uebernehmen <schiff.xml> <Name> into the game's folder of ships
     avorion-schiff umgebung                        whether game and folders are found
     avorion-schiff installieren                    the skill for AI tools
@@ -16,6 +17,7 @@ import argparse
 import math
 import runpy
 import sys
+import webbrowser
 from pathlib import Path
 
 from avogen import game, install
@@ -24,7 +26,7 @@ from avogen.build.blocks import MAX_BLOCKS, BuildError, check_ship
 from avogen.export import ExportError, save_ship
 from avogen.interior.targets import build_with_targets
 from avogen.interior.values import Values, measured_values, ship_values
-from avogen.model import picture
+from avogen.model import picture, viewer
 from avogen.settings import Settings
 from avogen.shipfile import Ship, ShipFormatError, read_ship, write_ship
 
@@ -152,6 +154,9 @@ def main(argv: list[str] | None = None) -> int:
                          help="Bildmitte in Metern im fertigen Schiff")
         sub.add_argument("--breite", type=float, help="Bildbreite in Metern, für Ausschnitte")
     commands.add_parser("testen").add_argument("datei", type=Path)
+    sub = commands.add_parser("zeigen")
+    sub.add_argument("datei", type=Path)
+    sub.add_argument("--nur-datei", action="store_true", help="den Browser nicht öffnen")
     sub = commands.add_parser("uebernehmen")
     sub.add_argument("datei", type=Path)
     sub.add_argument("name")
@@ -188,6 +193,16 @@ def _run(args) -> int:
             return 0 if test([args.datei]) else 1
         except CalibrationError as error:
             raise ValueError(error) from error
+    if args.befehl == "zeigen":
+        ship = read_ship(args.datei)
+        name = args.datei.stem if args.datei.stem != "schiff" else args.datei.resolve().parent.name
+        target = args.datei.with_name("ansicht.html").resolve()
+        if not viewer.write(ship, target, name, report(ship, ship_values(ship))):
+            print("Ohne Texturen: Avorion nicht gefunden (AVORION_DIR setzen).")
+        print(f"3D-Ansicht: {target}")
+        if not args.nur_datei and not webbrowser.open(target.as_uri()):
+            print("Kein Browser gefunden, bitte die Datei selbst öffnen.")
+        return 0
     if args.befehl == "uebernehmen":
         name = save_ship(read_ship(args.datei), args.ordner, args.name)
         print(f"Gespeichert: {args.ordner / name}.xml")

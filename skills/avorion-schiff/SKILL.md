@@ -4,7 +4,7 @@ description: Baut ein Avorion-Schiff im Gespräch - Fragen stellen, Form aus Gru
 license: MIT
 compatibility: Braucht uv (oder Python ab 3.10 mit pip) und eine KI, die Bilder ansehen und Befehle ausführen kann. Für den Test im Spiel muss Avorion installiert sein.
 metadata:
-  version: "1.0.0"
+  version: "1.1.0"
 ---
 
 # Avorion-Schiff bauen
@@ -113,7 +113,13 @@ und das sagen.
 
 ## 5. Zeigen und übernehmen
 
-`schiff.png` zeigen, dazu die wichtigsten Werte und was von den Wünschen fehlt. Änderungen im Skript
+`avorion-schiff zeigen schiffe/<name>/schiff.xml` schreibt `ansicht.html` daneben, eine 3D-Ansicht mit
+den Texturen aus dem installierten Spiel, und öffnet sie im Browser. Immer am Ende ausführen, auch nach
+Änderungen. Hat dein Werkzeug ein eigenes Browserfenster, dort öffnen und den Befehl mit `--nur-datei`
+aufrufen. Zusätzlich `schiff.png` im Gespräch zeigen; ohne Bildschirm nur das. Die Texturen gehören den
+Machern des Spiels: `ansicht.html` nie committen, hochladen oder veröffentlichen.
+
+Dazu die wichtigsten Werte und was von den Wünschen fehlt. Änderungen im Skript
 machen und ab Schritt 2 wiederholen. Ist der Nutzer zufrieden:
 
 `avorion-schiff uebernehmen schiffe/<name>/schiff.xml "<Name>"` legt es in den Schiffsordner des Spiels;

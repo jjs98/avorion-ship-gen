@@ -52,7 +52,9 @@ In Claude Code `/avorion-schiff`, sonst einfach sagen, was du willst:
 > Bau mir ein Avorion-Schiff nach diesen Bildern: Frachter, 80 m, höchstens 500.000 Credits.
 
 Die KI fragt, was fehlt, zeigt dir Bilder und ändert, was dir nicht gefällt. Am besten sind gerade
-Ansichten von vorn, von der Seite und von oben. Die Arbeitsdateien liegen in `schiffe/<name>/`; mit
+Ansichten von vorn, von der Seite und von oben. Am Ende
+öffnet sich eine 3D-Ansicht zum Drehen, mit den Texturen aus deinem Spiel und einem Schnitt durchs
+Innere. Die Arbeitsdateien liegen in `schiffe/<name>/`; mit
 `schiff.py` lässt sich ein Schiff später weiter ändern.
 
 ## Was ein Schiff kostet
@@ -80,11 +82,17 @@ avorion-schiff …` oder in diesem Repo `mise run schiff -- …`):
 | `ansehen <schiff.py>` | Bild der Hülle neben den Vorlagen |
 | `bauen <schiff.py>` | Innenausbau und Türme, schreibt `schiff.xml` und `schiff.png` |
 | `testen <schiff.xml>` | auf dem Spielserver laden und Werte vergleichen |
+| `zeigen <schiff.xml>` | 3D-Ansicht mit den Texturen des Spiels im Browser, schreibt `ansicht.html` |
 | `uebernehmen <schiff.xml> <Name>` | in den Schiffsordner legen, überschreibt nie |
 | `umgebung` | zeigt, ob Spiel und Schiffsordner gefunden werden |
 | `installieren` | Skill für KI-Werkzeuge einrichten |
 
 Alle Einstellungen eines Schiffs: [einstellungen.md](skills/avorion-schiff/references/einstellungen.md).
+
+## Texturen
+
+Dieses Repo enthält keine Dateien aus Avorion. Die 3D-Ansicht liest die Texturen aus deinem installierten
+Spiel und packt sie in `ansicht.html`. Diese Datei ist nur für dich: bitte nicht veröffentlichen.
 
 ## Grenzen
 

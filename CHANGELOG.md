@@ -1,5 +1,9 @@
 # Änderungen
 
+## 1.1.0 (31.12.2026)
+
+- `zeigen`: 3D-Ansicht im Browser mit den Texturen des installierten Spiels und Schnitt durchs Innere.
+
 ## 1.0.0 (31.12.2026)
 
 - Aus der App ist ein Skill geworden: Die KI modelliert die Form selbst aus Grundformen.
