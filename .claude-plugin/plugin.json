@@ -2,6 +2,17 @@
   "name": "avorion-schiff",
   "version": "1.1.0",
   "description": "Baut Schiffe für das Spiel Avorion aus Bildern oder einer Beschreibung",
+  "author": {
+    "name": "jjs98",
+    "url": "https://github.com/jjs98"
+  },
+  "homepage": "https://github.com/jjs98/avorion-ship-gen",
+  "repository": "https://github.com/jjs98/avorion-ship-gen",
   "license": "MIT",
-  "keywords": ["avorion", "ship", "game", "modelling"]
+  "keywords": [
+    "avorion",
+    "ship",
+    "game",
+    "modelling"
+  ]
 }

@@ -39,7 +39,7 @@ Das Spiel nennt in seinen Matrizen **+x „right“** (right = +x, up = +y, look
 
 ## Behobene Abweichung
 
-**Material und Preis** (`src/avogen/interior/values.py`, `compute`): Das Spiel rundet `money` und `resources` **je Block auf**. Summe von `ceil(k · Volumen)` trifft auf die Einheit genau (vier Schiffe nachgerechnet); die frühere Summe ohne Rundung lag je Schiff um rund 1000 zu niedrig (etwa 0,5 je Block), beim Material 4 bis 6,5 %, beim Preis bis 1,7 %. Seit 63e77ad rundet das Wertemodell ebenso; Material und Preis aller zwölf Schiffe stimmen damit genau.
+**Material und Preis** (`src/avogen/interior/values.py`, `compute`): Das Spiel rundet `money` und `resources` **je Block auf**. Summe von `ceil(k · Volumen)` trifft auf die Einheit genau (vier Schiffe nachgerechnet); die frühere Summe ohne Rundung lag je Schiff um rund 1000 zu niedrig (etwa 0,5 je Block), beim Material 4 bis 6,5 %, beim Preis bis 1,7 %. Seit b6919b8 rundet das Wertemodell ebenso; Material und Preis aller zwölf Schiffe stimmen damit genau.
 
 ## Unbekannt
 
