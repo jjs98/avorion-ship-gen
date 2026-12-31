@@ -167,3 +167,20 @@ def test_the_picture_shows_port_on_the_left_from_behind():
     image = np.array(picture.view(picture.triangles(model.ship()), picture.VIEWS["hinten"], (100, 100)))
     red = (image[..., 0] > 60) & (image[..., 1] < 20)
     assert red[:, :50].sum() > 0 and red[:, 50:].sum() < red[:, :50].sum()
+
+
+def test_slants_through_steps_leave_no_needles():
+    model = Model(raster=0.1)
+    for radius, low in ((11.8, 1.6), (9.2, 2.05), (6.6, 2.5)):
+        model.prism("y", circle(0, 0, radius, sides=16), low, low + 0.45)
+    model.prism("y", [(-11, 10.6), (-12, 7.6), (-15.6, 7.6), (-6.4, 2.6), (-3.8, 5.2)], 1.6, 2.9)
+    ship = model.ship(50)
+    assert check_ship(ship) == []
+    assert min(sorted(b.size)[1] for b in ship.blocks) >= 0.001
+
+
+def test_slants_side_by_side_come_to_an_end():
+    model = Model(raster=0.06)
+    model.prism("x", [(0, 13.86), (17.28, 9.9), (16.3, 9.3), (0, 12.9)], 0, 1)
+    model.prism("x", [(0, 13.86), (17.28, 9.9), (15.1, 8.7), (0.7, 12.2)], 0, 1)
+    assert len(model.pieces) < 1500

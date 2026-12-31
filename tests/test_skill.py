@@ -76,14 +76,23 @@ def test_the_installer_copies_and_replaces_only_the_skill(tmp_path, capsys):
         copy = tmp_path / folder / "skills" / install.NAME
         assert (copy / "SKILL.md").is_file() and (copy / "src" / "avogen" / "cli.py").is_file()
         assert (copy / "data" / "components.json").is_file() and not (copy / ".venv").exists()
-    old = tmp_path / ".claude" / "skills" / install.NAME / "alt.txt"
-    old.write_text("x")
-    assert cli.main(["installieren", "--fuer", "claude", "--projekt", str(tmp_path)]) == 0
-    assert not old.exists()
+    claude = tmp_path / ".claude" / "skills" / install.NAME
+    stale = claude / "src" / "avogen" / "alt.py"
+    stale.write_text("x")
+    again = ["installieren", "--fuer", "claude", "--projekt", str(tmp_path)]
+    assert cli.main(again) == 0 and not stale.exists()
+    assert [path.name for path in claude.parent.iterdir()] == [install.NAME]
+    (claude / "schiffe").mkdir()
+    assert cli.main(again) == 1 and "schiffe" in capsys.readouterr().err
     foreign = tmp_path / ".agents" / "skills" / install.NAME
     (foreign / "SKILL.md").write_text("---\nname: anderes\n---\n", encoding="utf-8")
-    assert cli.main(["installieren", "--projekt", str(tmp_path)]) == 1
+    assert cli.main(["installieren", "--fuer", "andere", "--projekt", str(tmp_path)]) == 1
     assert (foreign / "SKILL.md").is_file() and "nicht dieser Skill" in capsys.readouterr().err
+
+
+def test_the_installer_leaves_the_links_of_this_repo(capsys):
+    assert cli.main(["installieren", "--projekt", str(REPO)]) == 1
+    assert "Verweis" in capsys.readouterr().err
 
 
 def test_a_new_script_does_not_replace_one(tmp_path):

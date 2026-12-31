@@ -31,6 +31,9 @@ _ON = 1.09
 _CUBE = tuple(itertools.product((-1, 1), repeat=3))
 _FINEST = 3  # how often a piece is halved where its rest is no basic shape
 _SMALL = 1e-7
+# where slants cross, needles are left that are thinner than this share of the ship; the interior
+# cannot tell them from their neighbours, and nobody sees them
+_NEEDLE = 2e-5
 _CRUMB = 1e-4  # loose parts up to this share of the volume are left out
 
 
@@ -138,11 +141,15 @@ def _inside(value: float, low: float, high: float) -> bool:
     return low + small < value < high - small
 
 
-def _without(piece: Piece, others: list[Piece], depth: int = 0) -> list[Piece]:
-    """What is left of a piece outside of the others."""
+def _without(piece: Piece, others: list[Piece], finest: float = 1e-4,
+             depth: int = 0) -> list[Piece]:
+    """What is left of a piece outside of the others. Where slants cross, it would be cut without
+    end: needles thinner than `finest` that still meet another piece are given up."""
     others = [o for o in others if _meet(piece, o)]
     if not others:
         return [piece]
+    if sorted(np.subtract(piece.upper, piece.lower))[1] < finest:
+        return []
     first = others[0]
     cut = None
     if piece.shape in ("Box", "Edge"):
@@ -167,12 +174,12 @@ def _without(piece: Piece, others: list[Piece], depth: int = 0) -> list[Piece]:
             if cut is None and piece.shape == "Box":
                 # the slanted plane goes from corner to corner: the other half is left
                 rest = replace(piece, shape="Edge", empty=tuple(-e for e in first.empty))
-                return _without(rest, others[1:], depth) if not _meet(rest, first) else []
+                return _without(rest, others[1:], finest, depth) if not _meet(rest, first) else []
     if cut:
-        return [r for p in _split(piece, *cut) for r in _without(p, others, depth)]
+        return [r for p in _split(piece, *cut) for r in _without(p, others, finest, depth)]
     if depth >= _FINEST:
         return []
-    return [r for p in _halved(piece) for r in _without(p, others, depth + 1)]
+    return [r for p in _halved(piece) for r in _without(p, others, finest, depth + 1)]
 
 
 def _joined(pieces: list[Piece]) -> list[Piece]:
@@ -289,7 +296,8 @@ class Model:
         for piece in pieces:
             near = ((low < np.array(piece.upper) - _SMALL)
                     & (high > np.array(piece.lower) + _SMALL)).all(1)
-            result += _without(piece, [self.pieces[k] for k in np.flatnonzero(near)] + also)
+            result += _without(piece, [self.pieces[k] for k in np.flatnonzero(near)] + also,
+                               self._finest)
         return result
 
     def box(self, x, y, z, color=None, kind="hull", mirror=False) -> None:
@@ -319,8 +327,8 @@ class Model:
                                 "Edge" if su else "Box", tuple(empty)))
         return result
 
-    def tube(self, axis: str, stations, sides: int = 12, step: float | None = None, color=None,
-             kind="hull", mirror=False) -> None:
+    def tube(self, axis: str, stations, color=None, kind="hull", *, sides: int = 12,
+             step: float | None = None, mirror=False) -> None:
         """A round body along an axis. stations: (place along it, centre, centre, radius[,
         other radius]); in between it changes in steps, each at most `step` in radius."""
         stations = [tuple(map(float, (*s, s[3]) if len(s) == 4 else s)) for s in stations]
@@ -394,7 +402,7 @@ class Model:
     def _cut(self, holes: list[Piece], mirror: bool) -> None:
         if mirror:
             holes = holes + [_reflected(p) for p in holes]
-        self.pieces = _joined([r for p in self.pieces for r in _without(p, holes)])
+        self.pieces = _joined([r for p in self.pieces for r in _without(p, holes, self._finest)])
 
     def paint(self, x, y, z, color=None, kind=None, mirror=False) -> None:
         """Colour (and kind: hull, glow, glass) of what is there in a region."""
@@ -438,6 +446,10 @@ class Model:
             self.pieces.append(Piece(tuple(map(float, low)), tuple(map(float, high)),
                                      self.color, "base"))
 
+    @property
+    def _finest(self) -> float:
+        return max(self.raster / 4, 1e-4)
+
     def _snap(self, value: float) -> float:
         return round(round(value / self.raster) * self.raster, 9) if self.raster else float(value)
 
@@ -461,10 +473,12 @@ class Model:
             # rounded, so that faces that belong together stay so
             return tuple(round(float(v), 5) for v in (np.array(corner) - middle) * factor)
 
+        needle = max(_NEEDLE * float((high - low).max()) * factor, 1e-4)
         blocks = []
         for piece in self.pieces:
             lower, upper = placed(piece.lower), placed(piece.upper)
-            if min(b - a for a, b in zip(lower, upper)) < 1e-4:
+            thin, middling, _ = sorted(b - a for a, b in zip(lower, upper))
+            if thin < 1e-4 or middling < needle:
                 continue
             look, up = _way(piece.shape, piece.empty)
             blocks.append(Block(

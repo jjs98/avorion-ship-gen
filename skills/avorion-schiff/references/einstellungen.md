@@ -18,8 +18,11 @@
 `InertiaDampener`.
 
 **Wählbar:** `CargoBay`, `ShieldGenerator`, `IntegrityGenerator`, `ComputerCore` (mehr
-Systemplätze), `HyperspaceCore`, `Torpedoes`, `Hangar` (Jäger). Nicht jedes gibt es in jedem Material:
-Schild ab Naonit, Hangar und Computerkern ab Trinium, in Ogonit weder Schild noch Computerkern. Was nicht geht, steht nach dem Bauen in den Hinweisen.
+Systemplätze), `HyperspaceCore`, `Torpedoes`, `Hangar` (Jäger). Nicht jedes
+gibt es in jedem Material: Hyperraumkern und Schild ab Naonit, Hangar und Computerkern ab Trinium,
+Integritätsfeld ab Titan; in Ogonit von diesen nur den Hangar. Was `select` ausdrücklich verlangt, wird
+im nächstmöglichen anderen Material gebaut, das man dann auch braucht. Das steht nach dem Bauen in den
+Hinweisen.
 
 **Ziele** (`targets`), alle freiwillig. Das Schiff wird dafür gleichmäßig größer oder kleiner, die
 Länge kann sich also ändern:

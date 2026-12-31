@@ -757,7 +757,7 @@ def test_a_hull_without_room_for_blocks_says_what_to_do(monkeypatch):
     full = ship_of(*[box(b.lower, b.upper, b.color) for b in hull.blocks], *filler)
     assert len(full.blocks) > 2000
     result = build_interior(full, InteriorOptions())
-    assert result.ship == layout._bare(full).ship and any("Farbdetails" in note for note in result.notes)
+    assert result.ship == layout._bare(full).ship and any("gröber stufen" in note for note in result.notes)
 
 
 @pytest.mark.parametrize("armor", [None, "none"])

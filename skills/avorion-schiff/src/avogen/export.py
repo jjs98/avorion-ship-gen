@@ -20,30 +20,26 @@ _DEVICE = re.compile(r"(CON|PRN|AUX|NUL|CONIN\$|CONOUT\$|(COM|LPT)[0-9¹²³])",
 
 
 class ExportError(RuntimeError):
-    """The ship was not written; status is the HTTP status that fits."""
-
-    def __init__(self, status: int, message: str):
-        super().__init__(message)
-        self.status = status
+    """The ship was not written."""
 
 
 def check_name(name: str) -> str:
     """The trimmed name, or ExportError if it cannot be a file name on Windows."""
     name = name.strip()
     if not name:
-        raise ExportError(422, "Bitte einen Namen für das Schiff angeben.")
+        raise ExportError("Bitte einen Namen für das Schiff angeben.")
     if len(name) > MAX_NAME:
-        raise ExportError(422, f"Der Name ist zu lang (höchstens {MAX_NAME} Zeichen).")
+        raise ExportError(f"Der Name ist zu lang (höchstens {MAX_NAME} Zeichen).")
     # Cc: control characters, Cs: unpaired surrogates
     if any(c in _FORBIDDEN or unicodedata.category(c) in ("Cc", "Cs") for c in name):
         raise ExportError(
-            422, 'Der Name darf keine Steuerzeichen und keines dieser Zeichen enthalten: '
+            'Der Name darf keine Steuerzeichen und keines dieser Zeichen enthalten: '
             '< > : " / \\ | ? *')
     if name.endswith("."):
-        raise ExportError(422, "Der Name darf nicht mit einem Punkt enden.")
+        raise ExportError("Der Name darf nicht mit einem Punkt enden.")
     # "nul.txt" is a device as well
     if _DEVICE.fullmatch(name.split(".")[0].rstrip()):
-        raise ExportError(422, f"„{name}“ ist unter Windows als Name reserviert.")
+        raise ExportError(f"„{name}“ ist unter Windows als Name reserviert.")
     return name
 
 
@@ -53,8 +49,8 @@ def save_ship(ship: Ship, folder: Path, name: str) -> str:
     if not folder.is_dir():
         _log.warning("Schiffsordner fehlt: %s", folder)
         raise ExportError(
-            409, "Der Schiffsordner von Avorion fehlt. Bitte Avorion einmal starten, ein "
-            "Schiff speichern und dann erneut exportieren.")
+            "Der Schiffsordner von Avorion fehlt. Bitte Avorion einmal starten, ein "
+            "Schiff speichern und es dann erneut versuchen.")
     # not *.xml, so that the game does not list the unfinished file
     temporary = folder / f".avogen-{secrets.token_hex(8)}.tmp"
     created = False
@@ -72,14 +68,14 @@ def save_ship(ship: Ship, folder: Path, name: str) -> str:
             except FileExistsError:
                 continue
             return candidate
-        raise ExportError(409, f"Es gibt schon zu viele Schiffe mit dem Namen „{name}“.")
+        raise ExportError(f"Es gibt schon zu viele Schiffe mit dem Namen „{name}“.")
     except OSError as error:
         _log.exception("Export nach %s fehlgeschlagen", folder)
         reason = (
             "Die Datei ist gesperrt oder der Zugriff wurde verweigert (Virenscanner, "
             "Synchronisierung?). Bitte erneut versuchen."
             if isinstance(error, PermissionError) else "Ist der Datenträger voll?")
-        raise ExportError(500, f"Das Schiff konnte nicht geschrieben werden. {reason}") from error
+        raise ExportError(f"Das Schiff konnte nicht geschrieben werden. {reason}") from error
     finally:
         if created:
             try:
@@ -101,12 +97,12 @@ def _verify(ship: Ship, path: Path) -> None:
     try:
         written = read_ship(path)
     except ShipFormatError as error:
-        raise ExportError(500, "Die geschriebene Datei ist nicht wieder lesbar.") from error
+        raise ExportError("Die geschriebene Datei ist nicht wieder lesbar.") from error
     if ship_to_xml(written) != ship_to_xml(ship):
-        raise ExportError(500, "Die geschriebene Datei weicht vom Schiff ab.")
+        raise ExportError("Die geschriebene Datei weicht vom Schiff ab.")
     problems = check_ship(written)
     if problems:
-        raise ExportError(422, f"Das Schiff ist ungültig: {' '.join(problems[:3])}")
+        raise ExportError(f"Das Schiff ist ungültig: {' '.join(problems[:3])}")
 
 
 def _publish(temporary: Path, target: Path) -> None:

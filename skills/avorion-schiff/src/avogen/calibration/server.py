@@ -86,8 +86,7 @@ def game_dir() -> Path:
 
 @contextlib.contextmanager
 def _alone(patience_s: float = 300):
-    """Wait until no other run uses the server: it has one galaxy and one port. The system
-    gives the lock back even if we crash."""
+    """Wait until no other run uses the server: it has one galaxy and one port."""
     WORK_DIR.mkdir(parents=True, exist_ok=True)
     with open(WORK_DIR / "lock", "a+b") as file:
         deadline = time.monotonic() + patience_s
@@ -124,7 +123,12 @@ def _run_probe(input_lua: str, timeout_s: float) -> list[dict]:
     galaxy_dir = WORK_DIR / GALAXY
     for folder in (mod_dir, galaxy_dir):
         if folder.exists():
-            shutil.rmtree(folder)
+            try:
+                shutil.rmtree(folder)
+            except OSError as error:
+                raise CalibrationError(
+                    f"{folder} ist belegt. Läuft noch ein AvorionServer von einem abgebrochenen "
+                    "Test? Dann diesen beenden, keinen anderen.") from error
     shutil.copytree(MOD_DIR, mod_dir)
     library = mod_dir / "data" / "scripts" / "lib"
     library.mkdir(parents=True)

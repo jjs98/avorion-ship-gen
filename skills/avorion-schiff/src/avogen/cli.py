@@ -76,7 +76,10 @@ def _check(ship: Ship) -> None:
 
 
 def report(ship: Ship, values: Values) -> str:
-    turns = (2 * math.pi / v if v else math.inf for v in (values.yaw, values.pitch, values.roll))
+    turns = map(_seconds, (values.yaw, values.pitch, values.roll))
+    rooms = "".join(f", {label} {value:,.0f}" for label, value in (
+        ("Fracht", values.cargo), ("Schild", values.shield), ("Hangar", values.hangar),
+        ("Torpedolager", values.torpedoes)) if value)
     sizes = [max(b.upper[a] for b in ship.blocks) - min(b.lower[a] for b in ship.blocks)
              for a in (2, 0, 1)]
     energy = values.energy_use / values.energy_yield if values.energy_yield else math.inf
@@ -84,10 +87,15 @@ def report(ship: Ship, values: Values) -> str:
         f"Maße L/B/H: {' / '.join(f'{s:.1f}' for s in sizes)} m, {len(ship.blocks)} Blöcke, "
         f"{len(ship.turrets)} Türme",
         "Volle Drehung (gieren/nicken/rollen): " + " / ".join(f"{t:.1f} s" for t in turns),
-        f"Beschleunigung {values.acceleration:.0f}, Bremse {values.brake:.0f}, "
-        f"Haltbarkeit {values.durability:.0f}",
+        f"Tempo {values.max_velocity:.0f} m/s, Beschleunigung {values.acceleration:.0f}, Bremse {values.brake:.0f}, "
+        f"Haltbarkeit {values.durability:.0f}{rooms}",
         f"Energie: {energy:.0%} genutzt, Crew {values.crew_needed} von {values.crew_places}, "
         f"{values.sockets} Systemplätze, {values.money:,.0f} Credits"))
+
+
+def _seconds(rate: float) -> float:
+    """The time of a full turn."""
+    return 2 * math.pi / rate if rate else math.inf
 
 
 def test(paths: list[Path]) -> bool:
@@ -109,10 +117,12 @@ def test(paths: list[Path]) -> bool:
         for label, game, own in (
                 ("Systemplätze", record["sockets"], values.sockets),
                 ("Credits", record["money"], values.money),
-                ("Gieren", record["craft"]["YawSpeed"], values.yaw),
-                ("Nicken", record["craft"]["PitchSpeed"], values.pitch),
-                ("Rollen", record["craft"]["RollSpeed"], values.roll)):
+                ("Gieren, s", record["craft"]["YawSpeed"], values.yaw),
+                ("Nicken, s", record["craft"]["PitchSpeed"], values.pitch),
+                ("Rollen, s", record["craft"]["RollSpeed"], values.roll)):
             same = abs(game - own) <= max(0.02 * abs(own), 0.02)
+            if label.endswith(", s"):
+                game, own = round(_seconds(game), 1), round(_seconds(own), 1)
             good &= same
             print(f"  {label}: Spiel {game:g}, Rechnung {own:g}{'' if same else '  <-- weicht ab'}")
     return good

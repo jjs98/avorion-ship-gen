@@ -1337,8 +1337,8 @@ def _build(ship: Ship, options: InteriorOptions, analysis: Analysis,
     if len(blocks) > MAX_BLOCKS:
         notes.append(
             f"Die Hülle hat schon {len(ship.blocks)} Blöcke, für ein Innenleben ist kein Platz "
-            f"mehr (höchstens {MAX_BLOCKS}). Weniger Farbdetails oder eine niedrigere "
-            "Detailstufe wählen.")
+            f"mehr (höchstens {MAX_BLOCKS}). Runde Teile gröber stufen oder "
+            "Einzelheiten weglassen.")
         return _bare(ship, notes)
     if number:
         notes.append("Wegen der Blockzahl ist das Innenleben gröber aufgeteilt.")
@@ -1372,7 +1372,6 @@ def _build(ship: Ship, options: InteriorOptions, analysis: Analysis,
     values = ship_values(Ship(blocks))
     if values.energy_yield < values.energy_use * (1 + spec.reserve):
         notes.append("Die Energie reicht nicht mit der geplanten Reserve.")
-    notes.append("Der Energieverbrauch beim Boosten ist unbekannt.")
     if values.crew_places < values.crew_needed:
         notes.append("Nicht genug Quartiere für die nötige Crew.")
     blocks = _brightened(blocks, options.material)
