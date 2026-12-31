@@ -2,10 +2,9 @@
 
 import pytest
 
-from avogen.app import jobs
-from avogen.app.interior import InteriorSettings
 from avogen.build import turrets
 from avogen.interior.options import CLASSES
+from avogen.settings import Settings
 from avogen.shipfile import Block, Ship, ShipFormatError, read_ship, write_ship
 
 PAINT = turrets.Paint("ffb0b0b0", "ff555555", "ffa03020", "ffa0d0f0", 1)
@@ -82,6 +81,5 @@ def test_a_broken_design_is_an_error_of_the_file(tmp_path):
 
 def test_the_kind_follows_the_class_until_one_is_chosen():
     assert set(turrets.OF_CLASS) == set(CLASSES) and set(turrets.OF_CLASS.values()) <= set(turrets.KINDS)
-    assert InteriorSettings(ship_class="miner").turret_kind() == "mining"
-    assert InteriorSettings(ship_class="miner", turret="missile").turret_kind() == "missile"
-    assert jobs._equip(Ship([HULL, TOP]), "none").turrets == []
+    assert Settings(ship_class="miner").turret_kind() == "mining"
+    assert Settings(ship_class="miner", turret="missile").turret_kind() == "missile"

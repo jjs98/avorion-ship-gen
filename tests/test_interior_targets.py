@@ -9,7 +9,7 @@ from pathlib import Path
 import pytest
 
 from avogen.blockshapes import block_vertices
-from avogen.build.hull import MAX_BLOCKS, check_ship, link
+from avogen.build.blocks import MAX_BLOCKS, check_ship, link
 from avogen.interior import layout
 from avogen.interior.layout import build_interior
 from avogen.interior.layout import _bare

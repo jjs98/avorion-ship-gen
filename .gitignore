@@ -1,7 +1,7 @@
 .work/
+.superpowers/
+schiffe/
 .venv/
 __pycache__/
 .pytest_cache/
-.superpowers/
-web/node_modules/
-web/dist/
+*.egg-info/

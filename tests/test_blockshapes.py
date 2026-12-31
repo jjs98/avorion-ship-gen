@@ -7,9 +7,10 @@ import pytest
 from avogen.blockshapes import block_vertices, rotation, shape_of
 from avogen.calibration import probes, shapes
 from avogen.calibration.server import CalibrationError
+from avogen.game import DATA_DIR
 from avogen.shipfile import Block, ShipFormatError, read_ship
 
-DATA = Path(__file__).resolve().parents[1] / "data"
+DATA = DATA_DIR
 TYPES = DATA / "block_types.json"
 SHAPES = DATA / "block_shapes.json"
 OWN_SHIPS = sorted((Path(os.environ.get("APPDATA", "")) / "Avorion/ships").glob("*.xml"))

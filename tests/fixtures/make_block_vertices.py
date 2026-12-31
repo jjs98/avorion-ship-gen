@@ -8,7 +8,7 @@ import json
 from pathlib import Path
 
 from avogen.blockshapes import block_vertices
-from avogen.build.solver import HULL_TYPES
+from avogen.build.blocks import HULL_TYPES
 from avogen.shipfile import Block
 
 FILE = Path(__file__).with_name("block_vertices.json")

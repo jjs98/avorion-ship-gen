@@ -3,8 +3,8 @@
 import pytest
 
 from avogen.build import mounts, turrets
-from avogen.build.guns import TURRET_BASE
-from avogen.build.hull import check_ship
+from avogen.build.blocks import TURRET_BASE
+from avogen.build.blocks import check_ship
 from avogen.interior.layout import InteriorOptions
 from avogen.interior.targets import Targets, build_with_targets
 from avogen.shipfile import Block, Ship

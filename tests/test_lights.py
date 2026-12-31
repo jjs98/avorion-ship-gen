@@ -4,7 +4,7 @@ import numpy as np
 import pytest
 
 from avogen.blockshapes import block_vertices, shape_of
-from avogen.build.hull import check_ship, link
+from avogen.build.blocks import check_ship, link
 from avogen.interior.lights import STYLES, Light, build, styled, tint
 from avogen.shipfile import Block
 

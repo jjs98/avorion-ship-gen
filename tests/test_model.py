@@ -6,9 +6,9 @@ import numpy as np
 import pytest
 from PIL import Image
 
-from avogen.build.guns import TURRET_BASE
-from avogen.build.hull import BuildError, check_ship
-from avogen.model import __main__ as commands
+from avogen.build.blocks import TURRET_BASE
+from avogen.build.blocks import BuildError, check_ship
+from avogen import cli as commands
 from avogen.model import picture
 from avogen.model.parts import Model, Piece, _halved, _meet, _split, _without, circle
 
@@ -138,8 +138,8 @@ def test_the_commands_make_a_finished_ship(tmp_path, capsys):
     Image.new("RGB", (50, 40), "red").save(tmp_path / "oben.png")
     assert commands.main(["ansehen", str(script), "--ansichten", "oben"]) == 0
     with Image.open(tmp_path / "huelle.png") as image:
-        assert image.size == (1280, 480)
-        assert image.convert("RGB").getpixel((960, 240)) == (255, 0, 0)
+        assert image.size == (960, 360)
+        assert image.convert("RGB").getpixel((720, 180)) == (255, 0, 0)
     assert commands.main(["bauen", str(script), "--ansichten", "oben"]) == 0
     assert "Systemplätze" in capsys.readouterr().out
     ship = commands.read_ship(tmp_path / "schiff.xml")

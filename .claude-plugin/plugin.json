@@ -1,0 +1,7 @@
+{
+  "name": "avorion-schiff",
+  "version": "1.0.0",
+  "description": "Baut Schiffe für das Spiel Avorion aus Bildern oder einer Beschreibung",
+  "license": "MIT",
+  "keywords": ["avorion", "ship", "game", "modelling"]
+}

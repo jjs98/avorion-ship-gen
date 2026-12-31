@@ -5,15 +5,15 @@ from dataclasses import replace
 
 import numpy as np
 import pytest
-import trimesh
 from scipy.spatial import ConvexHull
 
 from avogen.blockshapes import block_vertices, shape_of
-from avogen.build.hull import MAX_BLOCKS, HullOptions, build_ship, check_ship, link
+from avogen.build.blocks import MAX_BLOCKS, check_ship, link
 from avogen.interior import layout
 from avogen.interior.layout import _LEVELS, Analysis, _Cube, _Hull, _Packing, _rest, _stern, brighten, build_interior
 from avogen.interior.lights import tint
 from avogen.interior.options import ALWAYS, CLASSES, LABELS, InteriorOptions
+from avogen.model.parts import Model
 from avogen.shipfile import Block, Ship, read_ship, write_ship
 
 RED, GREY, BLUE = "ffc03020", "ff808080", "ff2040fa"
@@ -604,9 +604,9 @@ def test_a_hull_with_gaps_stays_without_interior():
 
 @pytest.mark.parametrize("armor", ["none", "high"])
 def test_a_built_hull_gets_an_interior(armor):
-    mesh = trimesh.creation.icosphere(subdivisions=2)
-    mesh.apply_scale((5, 2.5, 12))
-    hull = build_ship(mesh, None, HullOptions(resolution=128, detail=300)).ship
+    model = Model()
+    model.ball((0, 0, 0), (5, 2.5, 12))
+    hull = model.ship()
     result = build_interior(hull, InteriorOptions(armor=armor, material=6))
     assert check_ship(result.ship) == []
     assert result.placed["Engine"] > 0 and result.placed["Generator"] > 0

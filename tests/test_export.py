@@ -3,8 +3,8 @@ from pathlib import Path
 
 import pytest
 
-from avogen.app import export
-from avogen.app.export import ExportError, save_ship
+from avogen import export
+from avogen.export import ExportError, save_ship
 from avogen.shipfile import Block, Ship, read_ship, ship_to_xml
 
 

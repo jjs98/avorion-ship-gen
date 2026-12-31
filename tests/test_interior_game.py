@@ -3,7 +3,7 @@
 import pytest
 
 from avogen.blockshapes import block_vertices
-from avogen.build.hull import check_ship, link
+from avogen.build.blocks import check_ship, link
 from avogen.calibration import server
 from avogen.calibration import ship_checks as checks
 from avogen.interior.layout import build_interior

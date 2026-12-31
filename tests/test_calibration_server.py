@@ -6,17 +6,16 @@ import sys
 import pytest
 
 from avogen.blockshapes import block_vertices
-from avogen.calibration import shapes
+from avogen.calibration import server, shapes
 from avogen.calibration.probes import cube_probe
 from avogen.calibration.server import (
     GALAXY,
-    REPO_DIR,
-    WORK_DIR,
     CalibrationError,
     parse_records,
     run_command,
     run_probe,
 )
+from avogen.game import DATA_DIR, WORK_DIR
 from avogen.shipfile import ship_to_xml
 
 
@@ -79,6 +78,16 @@ def test_failed_taskkill_still_kills_process(fake_server, monkeypatch):
     assert not pid_alive(fake_server.pid_file)
 
 
+def test_only_one_run_at_a_time(tmp_path, monkeypatch):
+    monkeypatch.setattr(server, "WORK_DIR", tmp_path)
+    with server._alone():
+        with pytest.raises(CalibrationError, match="belegt"):
+            with server._alone(patience_s=0):
+                pass
+    with server._alone(patience_s=0):
+        pass
+
+
 @pytest.mark.game
 def test_server_reports_plan_and_error_records():
     xml = ship_to_xml(cube_probe(1, 0, 4.0))
@@ -111,7 +120,7 @@ def test_server_reports_block_type():
 
 @pytest.mark.game
 def test_game_shows_every_hull_shape_as_block_vertices_predicts():
-    block_types = json.loads((REPO_DIR / "data" / "block_types.json").read_text())
+    block_types = json.loads((DATA_DIR / "block_types.json").read_text())
     # another size than the one the shapes were measured with
     half = (3, 7, 5)
     blocks = {}
