@@ -63,13 +63,13 @@ def test_default_orientation_is_the_identity():
     assert rotation(1, 3) == ((1, 0, 0), (0, 1, 0), (0, 0, 1))
 
 
-@pytest.mark.skipif(not OWN_SHIPS, reason="keine Avorion-Schiffe auf diesem Rechner")
+@pytest.mark.skipif(not OWN_SHIPS, reason="no Avorion ships on this computer")
 @pytest.mark.parametrize("path", OWN_SHIPS, ids=lambda p: p.stem)
 def test_vertices_of_real_ships_stay_inside_their_box(path):
     try:
         ship = read_ship(path)
     except ShipFormatError:
-        pytest.skip("Schiffsdatei ist nicht lesbar")
+        pytest.skip("the ship file cannot be read")
     for block in ship.blocks:
         vertices = block_vertices(block)
         assert len(vertices) >= 4
@@ -96,7 +96,7 @@ def test_only_the_known_types_are_unmeasurable_and_every_shape_matches_its_name(
     holo = {"190", "191", "192", "193", "194", "199", "200", "203"}
     assert set(measured["unfitted"]) == holo | {"500"}
     assert set(measured["assumed"]) == holo | {"500"}
-    names = {0: "Typ 0", **{type_id: name for name, type_id in json.loads(TYPES.read_text()).items()}}
+    names = {0: "type 0", **{type_id: name for name, type_id in json.loads(TYPES.read_text()).items()}}
     by_name = ("TwistedCorner1", "TwistedCorner2", "FlatCorner", "InnerCorner", "OuterCorner", "Corner", "Edge")
     for type_id, name in names.items():
         expected = next((shape for shape in by_name if shape in name), "Box")
@@ -105,5 +105,5 @@ def test_only_the_known_types_are_unmeasurable_and_every_shape_matches_its_name(
 
 def test_wrong_number_of_hits_is_an_error(monkeypatch):
     monkeypatch.setattr(probes, "_probe", lambda **kwargs: [{"kind": "scan", "id": "a", "hits": [1.0]}])
-    with pytest.raises(CalibrationError, match="Strahlen"):
+    with pytest.raises(CalibrationError, match="rays"):
         shapes.scan({"a": shapes.single_block(1)}, shapes.HALF)

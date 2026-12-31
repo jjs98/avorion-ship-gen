@@ -42,9 +42,9 @@ def test_measure_plans_merges_records_and_fills_unread_values(monkeypatch):
 
 
 def test_measure_plans_reports_server_errors(monkeypatch):
-    records = [{"kind": "error", "id": "a", "message": "kaputt"}, {"kind": "done"}]
+    records = [{"kind": "error", "id": "a", "message": "broken"}, {"kind": "done"}]
     monkeypatch.setattr(probes, "run_probe", lambda input_lua: records)
-    with pytest.raises(CalibrationError, match="kaputt"):
+    with pytest.raises(CalibrationError, match="broken"):
         probes.measure_plans([{"id": "a", "xml": "<x/>"}])
 
 

@@ -42,7 +42,7 @@ def test_broken_file_raises(tmp_path):
 SHIPS = sorted((Path(os.environ.get("APPDATA", "")) / "Avorion/ships").glob("*.xml"))
 
 
-@pytest.mark.skipif(not SHIPS, reason="keine Avorion-Schiffe auf diesem Rechner")
+@pytest.mark.skipif(not SHIPS, reason="no Avorion ships on this computer")
 @pytest.mark.parametrize("path", SHIPS, ids=lambda p: p.stem)
 def test_real_ships_roundtrip(path, tmp_path):
     ship = read_ship(path); write_ship(ship, tmp_path / "o.xml")

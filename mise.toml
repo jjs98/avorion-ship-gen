@@ -3,28 +3,28 @@ python = "3.10"
 uv = "0.14.0"
 
 [env]
-UV_PROJECT = "{{config_root}}/skills/avorion-schiff"
+UV_PROJECT = "{{config_root}}/skills/avorion-ship-builder"
 
 [tasks.setup]
-description = "Python-Umgebung einrichten"
+description = "Set up the Python environment"
 run = "uv sync --group dev"
 
-[tasks.schiff]
-description = "Befehle des Skills: mise run schiff -- <Befehl> ..."
-run = "uv run avorion-schiff"
+[tasks.ship]
+description = "Commands of the skill: mise run ship -- <command> ..."
+run = "uv run avorion-ship-builder"
 
 [tasks.test]
-description = "Tests ausführen"
+description = "Run the tests"
 run = "uv run --group dev pytest -q -m \"not game\""
 
 [tasks.test-game]
-description = "Tests mit dem echten Avorion-Server ausführen"
+description = "Run the tests with the real Avorion server"
 run = "uv run --group dev pytest -q -m game"
 
 [tasks.calibrate]
-description = "Blockwerte, Kosten und Slots im Spiel messen (nach Spielupdates)"
+description = "Measure block values, costs and slots in the game (after updates of the game)"
 run = "uv run python -m avogen.calibration.probes"
 
 [tasks.calibrate-shapes]
-description = "Form und Ausrichtung der Blocktypen im Spiel messen (nach Spielupdates)"
+description = "Measure shape and orientation of the block types in the game (after updates of the game)"
 run = "uv run python -m avogen.calibration.shapes"

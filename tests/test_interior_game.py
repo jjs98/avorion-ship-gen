@@ -36,7 +36,7 @@ def test_loaded_blocks_are_compared_field_by_field():
     record["blocks"][1][4] = "ff000000"
     assert checks.differences(ship, record) == ["Block 1: color ffc03020 -> ff000000"]
     del record["blocks"][1]
-    assert checks.differences(ship, record) == ["Block 1: fehlt im Spiel"]
+    assert checks.differences(ship, record) == ["Block 1: missing in the game"]
 
 
 def test_orientation_is_only_dropped_where_it_means_nothing():

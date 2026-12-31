@@ -541,7 +541,7 @@ def test_freighter_and_miner_carry_cargo():
 def test_unbuildable_blocks_take_the_next_lower_material():
     result = built("warship")
     assert {b.material for b in result.ship.blocks if b.type == 15} == {0}
-    assert any("Trägheitsdämpfer" in note and "Eisen" in note for note in result.notes)
+    assert any("Inertia dampener" in note and "Iron" in note for note in result.notes)
 
 
 def test_without_a_lower_material_the_higher_one_is_named():
@@ -549,14 +549,14 @@ def test_without_a_lower_material_the_higher_one_is_named():
     options = InteriorOptions(ship_class="warship", material=1, select={"ShieldGenerator": True})
     result = build_interior(SHIP, options)
     assert {b.material for b in result.ship.blocks if b.type == 50} == {2}
-    assert any("Schild" in n and "Naonit" in n and "freigeschaltet" in n for n in result.notes)
+    assert any("Shield" in n and "Naonite" in n and "unlocked" in n for n in result.notes)
 
 
-@pytest.mark.parametrize("material, armour, name", [(2, 1, "Titan"), (4, 3, "Trinium"), (6, 5, "Ogonit")])
+@pytest.mark.parametrize("material, armour, name", [(2, 1, "Titanium"), (4, 3, "Trinium"), (6, 5, "Ogonite")])
 def test_armour_material_that_exists(material, armour, name):
     result = built("warship", material=material)
     assert {b.material for b in result.ship.blocks if b.type in ARMOR_TYPES} == {armour}
-    assert any("Panzerung" in note and name in note for note in result.notes)
+    assert any("Armor" in note and name in note for note in result.notes)
 
 
 def test_colours_are_brightened_without_hue_shift():
@@ -685,7 +685,7 @@ def test_the_integrity_field_reaches_every_block(size, ship_class):
     for block in result.ship.blocks:
         assert any((np.array(block.lower) < at + half).all() and (np.array(block.upper) > at - half).all()
                    for at, half in map(reach, fields)), block
-    assert not any("Integritätsfeld" in note for note in result.notes)
+    assert not any("ntegrity field" in note for note in result.notes)
 
 
 def test_a_warship_turns_about_equally_fast_about_every_axis():
@@ -714,8 +714,8 @@ def test_engines_that_cannot_be_seen_are_noted():
     ship = ship_of(box((-4, -3, -12), (4, 3, 12)), box((-4, -3, -16), (4, 3, -12), BLUE, 5))
     result = build_interior(ship, InteriorOptions())
     assert result.stern == 0 and result.placed["Engine"] > 0
-    assert any("von hinten" in note for note in result.notes)
-    assert not any("von hinten" in note for note in build_interior(BLOCK, InteriorOptions()).notes)
+    assert any("from behind" in note for note in result.notes)
+    assert not any("from behind" in note for note in build_interior(BLOCK, InteriorOptions()).notes)
 
 
 def tiled():
@@ -757,7 +757,7 @@ def test_a_hull_without_room_for_blocks_says_what_to_do(monkeypatch):
     full = ship_of(*[box(b.lower, b.upper, b.color) for b in hull.blocks], *filler)
     assert len(full.blocks) > 2000
     result = build_interior(full, InteriorOptions())
-    assert result.ship == layout._bare(full).ship and any("gröber stufen" in note for note in result.notes)
+    assert result.ship == layout._bare(full).ship and any("coarser steps" in note for note in result.notes)
 
 
 @pytest.mark.parametrize("armor", [None, "none"])
@@ -843,13 +843,13 @@ def test_trimming_keeps_every_gyro_axis_and_the_reserved_volume():
 
 
 def test_an_unknown_amount_is_named():
-    with pytest.raises(ValueError, match="Menge.*viel.*Triebwerk"):
-        InteriorOptions(amounts={"Engine": "viel"})
+    with pytest.raises(ValueError, match="amount.*lots.*Engine"):
+        InteriorOptions(amounts={"Engine": "lots"})
 
 
 @pytest.mark.parametrize("enabled", [True, False])
 def test_a_ship_without_blocks_is_an_error_in_plain_words(enabled):
-    with pytest.raises(ValueError, match="keine Blöcke"):
+    with pytest.raises(ValueError, match="no blocks"):
         build_interior(Ship([]), InteriorOptions(enabled=enabled))
 
 

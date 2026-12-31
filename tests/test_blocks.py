@@ -38,21 +38,21 @@ def test_check_ship_finds_faults():
     def says(text, *blocks):
         assert any(text in error for error in check_ship(Ship(list(blocks))))
 
-    says("keine Blöcke")
-    says("überlappen", root, replace(good, lower=(0.5, 0, 0)))
-    says("berührt", root, replace(good, lower=(1.5, 0, 0)))
-    says("berührt", root, replace(good, lower=(1, 1, 1), upper=(2, 2, 2)))  # edge only
-    says("Größe", root, replace(good, upper=(1, 1, 1)))
-    says("Achse", root, replace(good, look=2, up=3))
-    says("Wurzel", root, replace(good, parent=-1))
-    says("fehlt", root, replace(good, parent=7))
-    says("doppelt", root, replace(good, id=0))
+    says("no blocks")
+    says("overlap", root, replace(good, lower=(0.5, 0, 0)))
+    says("touch", root, replace(good, lower=(1.5, 0, 0)))
+    says("touch", root, replace(good, lower=(1, 1, 1), upper=(2, 2, 2)))  # edge only
+    says("size", root, replace(good, upper=(1, 1, 1)))
+    says("axis", root, replace(good, look=2, up=3))
+    says("root", root, replace(good, parent=-1))
+    says("missing", root, replace(good, parent=7))
+    says("not unique", root, replace(good, id=0))
     nan = float("nan")
-    says("Koordinate", root, replace(good, upper=(nan, 1, 1)))
-    says("Koordinate", replace(root, lower=(nan,) * 3, upper=(nan,) * 3))
+    says("coordinate", root, replace(good, upper=(nan, 1, 1)))
+    says("coordinate", replace(root, lower=(nan,) * 3, upper=(nan,) * 3))
     # two blocks that are each other's parent
     third = block(2, 1, (2, 0, 0), (3, 1, 1))
-    says("nicht am Baum", root, replace(good, parent=2), third)
+    says("not attached to the tree", root, replace(good, parent=2), third)
 
 
 def chain(count, color=lambda i: WHITE):
@@ -63,8 +63,8 @@ def chain(count, color=lambda i: WHITE):
 
 def test_check_ship_limits_colours_and_blocks():
     assert check_ship(chain(8, lambda i: f"ff00000{i}")) == []
-    assert any("Farben" in e for e in check_ship(chain(9, lambda i: f"ff00000{i}")))
-    assert any("Zu viele" in e for e in check_ship(chain(MAX_BLOCKS + 1)))
+    assert any("colours" in e for e in check_ship(chain(9, lambda i: f"ff00000{i}")))
+    assert any("Too many" in e for e in check_ship(chain(MAX_BLOCKS + 1)))
 
 
 def edge_with_face(z, points):
@@ -86,12 +86,12 @@ def test_touching_needs_a_common_area():
     assert check_ship(Ship([wedge, same])) == []
     # the complementary triangle shares only the diagonal, although the boxes share a face
     complement = edge_with_face(1, {(0, 0), (0, 1), (1, 1)})
-    assert any("berührt" in error for error in check_ship(Ship([wedge, complement])))
+    assert any("touch" in error for error in check_ship(Ship([wedge, complement])))
 
 
 def test_overlap_uses_the_exact_shape():
     def overlaps(a, b):
-        return any("überlappen" in error for error in check_ship(Ship([a, b])))
+        return any("overlap" in error for error in check_ship(Ship([a, b])))
 
     # the default wedge drops the corners at low x and high y; its complement is that half
     wedge = block(0, -1, (0, 0, 0), (1, 1, 1), type=100)

@@ -61,7 +61,7 @@ def test_parse_records_ignores_other_lines():
 
 
 def test_parse_records_reports_truncated_json():
-    with pytest.raises(CalibrationError, match="unvollständig"):
+    with pytest.raises(CalibrationError, match="incomplete"):
         parse_records('AVOCAL|{"kind":')
 
 
@@ -80,7 +80,7 @@ def test_failed_taskkill_still_kills_process(fake_server, monkeypatch):
         return real_run(cmd, **kwargs)
 
     monkeypatch.setattr(subprocess, "run", run)
-    with pytest.raises(CalibrationError, match="Zeitlimit"):
+    with pytest.raises(CalibrationError, match="Time limit"):
         run_command(fake_server, timeout_s=1)
     assert not pid_alive(fake_server.pid_file)
 
@@ -88,7 +88,7 @@ def test_failed_taskkill_still_kills_process(fake_server, monkeypatch):
 def test_only_one_run_at_a_time(tmp_path, monkeypatch):
     monkeypatch.setattr(server, "WORK_DIR", tmp_path)
     with server._alone():
-        with pytest.raises(CalibrationError, match="belegt"):
+        with pytest.raises(CalibrationError, match="using the server"):
             with server._alone(patience_s=0):
                 pass
     with server._alone(patience_s=0):

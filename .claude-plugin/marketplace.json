@@ -1,12 +1,12 @@
 {
-  "name": "avorion-schiff",
+  "name": "avorion-ship-builder",
   "owner": { "name": "jjs98" },
-  "description": "Schiffe für das Spiel Avorion bauen",
+  "description": "Build ships for the game Avorion",
   "plugins": [
     {
-      "name": "avorion-schiff",
+      "name": "avorion-ship-builder",
       "source": "./",
-      "description": "Baut Schiffe für das Spiel Avorion aus Bildern oder einer Beschreibung"
+      "description": "Builds ships for the game Avorion from pictures or a description"
     }
   ]
 }

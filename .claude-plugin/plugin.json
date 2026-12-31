@@ -1,7 +1,7 @@
 {
-  "name": "avorion-schiff",
-  "version": "1.1.0",
-  "description": "Baut Schiffe für das Spiel Avorion aus Bildern oder einer Beschreibung",
+  "name": "avorion-ship-builder",
+  "version": "2.0.0",
+  "description": "Builds ships for the game Avorion from pictures or a description",
   "author": {
     "name": "jjs98",
     "url": "https://github.com/jjs98"

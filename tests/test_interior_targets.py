@@ -78,7 +78,7 @@ def test_a_faster_ship_can_be_had(ship_class):
     assert check_ship(result.result.ship) == []
     assert len(result.result.ship.blocks) <= MAX_BLOCKS
     assert length(result.result.ship) == pytest.approx(length(HULL) * result.scale)
-    assert any("Länge" in note and f"{length(HULL):.0f}" in note for note in result.notes)
+    assert any("length" in note and f"{length(HULL):.0f}" in note for note in result.notes)
 
 
 @pytest.mark.parametrize("ship_class", list(CLASSES))
@@ -86,7 +86,7 @@ def test_more_slots_than_the_knowledge_allows_are_impossible(ship_class):
     options = InteriorOptions(ship_class=ship_class, material=1)
     targets = Targets(min_slots=KNOWLEDGE[1] + 1)
     messages = impossible(options, targets)
-    assert len(messages) == 1 and "Bauwissen" in messages[0] and str(KNOWLEDGE[1]) in messages[0]
+    assert len(messages) == 1 and "building knowledge" in messages[0] and str(KNOWLEDGE[1]) in messages[0]
     result = build_with_targets(HULL, options, targets)
     found = check(result, "slots")
     assert not found.met and found.reason == messages[0]
@@ -112,7 +112,7 @@ def test_a_speed_no_size_gives_does_not_grow_the_ship():
     found = check(result, "speed")
     # the second build shows what more engines would give
     assert result.scale == 1 and result.builds == 2 and not found.met
-    assert "höchstens etwa" in found.reason and "m/s bei Länge 1000" in found.reason
+    assert "at most about" in found.reason and "m/s at length 1000" in found.reason
     assert result.result.ship.blocks == plain().ship.blocks
 
 
@@ -120,14 +120,14 @@ def test_the_other_targets_size_the_ship_beside_an_unreachable_one():
     alone = aimed(material=6, min_slots=9)
     both = aimed(material=6, min_slots=9, min_speed=5000)
     assert both.scale == alone.scale and check(both, "slots").met
-    assert not check(both, "speed").met and "höchstens etwa" in check(both, "speed").reason
+    assert not check(both, "speed").met and "at most about" in check(both, "speed").reason
 
 
 def test_much_longer_ships_name_the_target_that_asks_for_it():
     result = aimed(min_speed=1100, min_slots=2)
     assert check(result, "speed").met and result.scale > 5
-    note = next(n for n in result.notes if "5-mal" in n)
-    assert "Tempo" in note and f"{length(HULL):.0f}" in note
+    note = next(n for n in result.notes if "5 times" in n)
+    assert "speed" in note and f"{length(HULL):.0f}" in note
     assert f"{length(result.result.ship):.0f}" in note
 
 
@@ -136,7 +136,7 @@ def test_the_cost_limit_wins_over_slots():
     result = aimed(material=6, max_credits=limit, min_slots=12)
     money, slots = check(result, "credits"), check(result, "slots")
     assert money.met and result.result.values.money <= limit
-    assert not slots.met and "Kostenlimit" in slots.reason
+    assert not slots.met and "cost limit" in slots.reason
 
 
 def test_the_cost_limit_shrinks_the_ship():
@@ -197,7 +197,7 @@ def test_torpedoes_switched_off_stay_off():
     options = InteriorOptions(select={"Torpedoes": False})
     result = build_with_targets(HULL, options, Targets(min_torpedoes=20))
     found = check(result, "torpedoes")
-    assert not found.met and "abgewählt" in found.reason
+    assert not found.met and "switched off" in found.reason
     assert result.result.values.torpedoes == 0 and result.scale == 1
 
 
@@ -207,7 +207,7 @@ def test_fighters_get_a_hangar():
     assert found.met and found.reached >= 12
     assert result.result.values.hangar >= 12 * FIGHTER_SPACE
     assert FIGHTER_SPACE == 1
-    assert any("kleine Jäger" in note and "bis zu 8" in note for note in result.notes)
+    assert any("small fighters" in note and "up to 8" in note for note in result.notes)
 
 
 def test_a_material_without_hangars_has_no_fighters():
@@ -231,7 +231,7 @@ def test_a_hull_at_the_block_limit_has_no_room():
     full.blocks = [replace(b, type=5) for b in full.blocks]
     result = build_with_targets(full, InteriorOptions(), Targets(min_speed=300))
     found = check(result, "speed")
-    assert not found.met and "Blöcke" in found.reason
+    assert not found.met and "blocks" in found.reason
     assert result.scale == 1 and result.builds == 1 and len(result.result.ship.blocks) == MAX_BLOCKS
 
 
@@ -276,20 +276,20 @@ def test_without_an_interior_there_is_no_speed():
 
 @pytest.mark.parametrize("field", [
     "max_credits", "max_material", "min_slots", "min_fighters", "min_torpedoes", "min_speed"])
-@pytest.mark.parametrize("value", [-1, math.nan, math.inf, 1e30, "viel", True])
+@pytest.mark.parametrize("value", [-1, math.nan, math.inf, 1e30, "lots", True])
 def test_invalid_values_are_refused_in_german(field, value):
-    with pytest.raises(ValueError, match="Zielvorgabe"):
+    with pytest.raises(ValueError, match="Target"):
         Targets(**{field: value})
 
 
-@pytest.mark.parametrize("value", ["sehr", (1.0, 2.0), (-1.0, 0.5, 0.5), (math.nan, 1, 1), 2.0])
+@pytest.mark.parametrize("value", ["very", (1.0, 2.0), (-1.0, 0.5, 0.5), (math.nan, 1, 1), 2.0])
 def test_invalid_agility_is_refused(value):
-    with pytest.raises(ValueError, match="Zielvorgabe"):
+    with pytest.raises(ValueError, match="Target"):
         Targets(min_agility=value)
 
 
 def test_fractional_slots_are_refused():
-    with pytest.raises(ValueError, match="ganze"):
+    with pytest.raises(ValueError, match="whole"):
         Targets(min_slots=2.5)
 
 
@@ -323,7 +323,7 @@ def test_check_stops_between_builds():
 @pytest.mark.parametrize("ship_class", ["fighter", "freighter"])
 def test_the_computer_core_stays_when_a_build_breaks_the_limit(ship_class):
     free = aimed(ship_class, 6, min_slots=8)
-    assert any("Computerkern" in note for note in free.notes)
+    assert any("computer core" in note for note in free.notes)
     limit = free.result.values.money * 1.03
     limited = aimed(ship_class, 6, min_slots=8, max_credits=limit)
     assert check(limited, "slots").met and check(limited, "credits").met
@@ -332,7 +332,7 @@ def test_the_computer_core_stays_when_a_build_breaks_the_limit(ship_class):
 
 def highest(result):
     """The highest value that the reason of a missed speed names."""
-    return int(re.search(r"höchstens etwa (\d+) m/s", check(result, "speed").reason)[1])
+    return int(re.search(r"at most about (\d+) m/s", check(result, "speed").reason)[1])
 
 
 def test_the_highest_speed_is_that_with_more_engines():
@@ -376,12 +376,12 @@ def test_a_limit_that_no_length_keeps_leaves_the_size(long):
     assert result.scale == 1 and length(result.result.ship) == pytest.approx(long)
     assert result.result.ship.blocks == build_interior(ship, options).ship.blocks
     reason = check(result, "credits").reason
-    assert f"Länge {min(long, 5)}" in reason
+    assert f"length {min(long, 5)}" in reason
     # the cost named is that of the smallest ship
     smallest = build_interior(scaled(HULL, min(long, 5) / length(HULL)), options).values.money
-    assert int(re.search(r"noch ([\d.]+)", reason)[1].replace(".", "")) == pytest.approx(smallest, rel=0.01)
-    assert "nicht einzuhalten" in check(result, "speed").reason
-    assert not any("Länge ändert sich" in note for note in result.notes)
+    assert int(re.search(r"still ([\d,]+)", reason)[1].replace(",", "")) == pytest.approx(smallest, rel=0.01)
+    assert "cannot be kept" in check(result, "speed").reason
+    assert not any("change the length" in note for note in result.notes)
 
 
 def test_the_other_limit_still_holds_beside_one_that_no_length_keeps():
@@ -395,32 +395,32 @@ def test_a_reason_names_only_the_limit_that_binds():
     values = plain(material=6).values
     result = aimed(material=6, max_credits=1e12, max_material=values.resources, min_slots=12)
     reason = check(result, "slots").reason
-    assert "die Materialgrenze lässt" in reason and "Kostenlimit" not in reason
+    assert "the material limit does" in reason and "cost limit" not in reason
     result = aimed(material=6, max_credits=values.money, max_material=1e12, min_slots=12)
     reason = check(result, "slots").reason
-    assert "das Kostenlimit lässt" in reason and "Materialgrenze" not in reason
+    assert "the cost limit does" in reason and "material limit" not in reason
 
 
 def test_two_binding_limits_are_plural():
     values = plain(material=6).values
     result = aimed(
         material=6, max_credits=values.money, max_material=values.resources, min_slots=12)
-    assert "das Kostenlimit und die Materialgrenze lassen" in check(result, "slots").reason
+    assert "the cost limit and the material limit do" in check(result, "slots").reason
 
 
 def test_the_size_is_not_blamed_for_agility_missed_anyway():
     alone = check(aimed(min_agility=(3.95, 3.95, 3.95)), "agility")
-    assert not alone.met and "träger" not in alone.reason
+    assert not alone.met and "sluggish" not in alone.reason
     both = aimed(min_agility=(3.95, 3.95, 3.95), min_speed=round(plain().values.max_velocity) + 80)
     found = check(both, "agility")
     assert both.scale > 1.1 and not found.met
-    assert "träger" not in found.reason and "diese Form" in found.reason
+    assert "sluggish" not in found.reason and "this shape" in found.reason
 
 
 def test_the_size_is_blamed_for_agility_it_costs():
     start = plain().values
     result = aimed(min_agility=(start.yaw, start.pitch, start.roll), min_speed=1000)
-    assert "träger" in check(result, "agility").reason
+    assert "sluggish" in check(result, "agility").reason
 
 
 def test_the_hull_is_analysed_once(monkeypatch):
@@ -478,7 +478,7 @@ def test_a_limit_that_leaves_room_without_any_gain_is_still_the_reason():
     result = build_with_targets(tiny, options, Targets(max_material=limit, min_slots=5))
     found = check(result, "slots")
     assert check(result, "material").met and not found.met
-    assert "die Materialgrenze lässt" in found.reason
+    assert "the material limit does" in found.reason
 
 
 def test_the_resources_add_up_and_scale_with_the_ship():
@@ -498,5 +498,5 @@ def test_a_limit_for_one_resource_shrinks_the_ship():
 
 def test_a_resource_that_the_ship_needs_cannot_be_forbidden():
     found = check(aimed(max_titanium=0), "titanium")
-    assert not found.met and "Titan" in found.reason
+    assert not found.met and "Titanium" in found.reason
     assert check(aimed(max_avorion=0), "avorion").met
