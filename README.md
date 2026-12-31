@@ -89,6 +89,7 @@ Alle Einstellungen eines Schiffs: [einstellungen.md](skills/avorion-schiff/refer
 ## Grenzen
 
 - Der Test prüft Laden, Systemplätze, Preis und Drehraten. Er ist kein Probeflug.
+- Mit dem Spiel geprüft ist alles nur unter Windows; unter Linux laufen die Tests ohne Spiel.
 - Schräge Flächen in alle Richtungen gibt es nur bei Kugeln; verjüngte Röhren haben feine Stufen.
 - Beschriftungen und sehr feine Muster gehen nicht. Höchstens 8 Farben und 4000 Blöcke.
 - Die Blockwerte sind im Spiel gemessen (Dezember 2026). Nach einem Spielupdate können sie abweichen.

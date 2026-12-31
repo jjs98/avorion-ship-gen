@@ -1,4 +1,5 @@
 import json
+import os
 import random
 import subprocess
 import sys
@@ -21,6 +22,12 @@ from avogen.shipfile import ship_to_xml
 
 def pid_alive(pid_file) -> bool:
     pid = pid_file.read_text()
+    if os.name != "nt":
+        try:
+            os.kill(int(pid), 0)
+        except ProcessLookupError:
+            return False
+        return True
     listing = subprocess.run(
         ["tasklist", "/FI", f"PID eq {pid}", "/NH"], capture_output=True, text=True, errors="replace"
     ).stdout
