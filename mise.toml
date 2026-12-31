@@ -15,7 +15,7 @@ run = "uv run avorion-ship-builder"
 
 [tasks.test]
 description = "Run the tests"
-run = "uv run --group dev pytest -q -m \"not game\""
+run = "uv run --group dev pytest -q -n auto --dist worksteal -m \"not game\""
 
 [tasks.test-game]
 description = "Run the tests with the real Avorion server"

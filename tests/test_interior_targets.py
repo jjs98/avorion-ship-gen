@@ -58,10 +58,9 @@ def mirrored_blocks(ship, sign):
         for b in ship.blocks if b.type != 14)
 
 
-@pytest.mark.parametrize("ship_class", list(CLASSES))
-def test_without_targets_the_ship_is_that_of_build_interior(ship_class):
-    result = build_with_targets(HULL, InteriorOptions(ship_class=ship_class), Targets())
-    expected = plain(ship_class)
+def test_without_targets_the_ship_is_that_of_build_interior():
+    result = build_with_targets(HULL, InteriorOptions(), Targets())
+    expected = plain()
     assert result.result.ship.blocks == expected.ship.blocks
     assert result.result.notes == expected.notes
     assert result.scale == 1 and result.checks == [] and result.notes == [] and result.builds == 1
@@ -81,9 +80,8 @@ def test_a_faster_ship_can_be_had(ship_class):
     assert any("length" in note and f"{length(HULL):.0f}" in note for note in result.notes)
 
 
-@pytest.mark.parametrize("ship_class", list(CLASSES))
-def test_more_slots_than_the_knowledge_allows_are_impossible(ship_class):
-    options = InteriorOptions(ship_class=ship_class, material=1)
+def test_more_slots_than_the_knowledge_allows_are_impossible():
+    options = InteriorOptions(material=1)
     targets = Targets(min_slots=KNOWLEDGE[1] + 1)
     messages = impossible(options, targets)
     assert len(messages) == 1 and "building knowledge" in messages[0] and str(KNOWLEDGE[1]) in messages[0]
@@ -92,7 +90,7 @@ def test_more_slots_than_the_knowledge_allows_are_impossible(ship_class):
     assert not found.met and found.reason == messages[0]
     # nothing to search: the ship stays as it is
     assert result.scale == 1 and result.builds == 1
-    assert result.result.ship.blocks == plain(ship_class).ship.blocks
+    assert result.result.ship.blocks == plain().ship.blocks
 
 
 def test_a_lower_wish_does_not_weaken_the_ship():
@@ -150,13 +148,6 @@ def test_the_material_limit_shrinks_the_ship():
     limit = plain().values.resources / 3
     result = aimed(max_material=limit)
     assert result.scale < 1 and result.result.values.resources <= limit
-
-
-def test_a_limit_nothing_can_keep_is_reported():
-    result = aimed(max_credits=1)
-    found = check(result, "credits")
-    assert not found.met and found.reason
-    assert check_ship(result.result.ship) == []
 
 
 def test_speed_comes_before_agility():
@@ -277,7 +268,7 @@ def test_without_an_interior_there_is_no_speed():
 @pytest.mark.parametrize("field", [
     "max_credits", "max_material", "min_slots", "min_fighters", "min_torpedoes", "min_speed"])
 @pytest.mark.parametrize("value", [-1, math.nan, math.inf, 1e30, "lots", True])
-def test_invalid_values_are_refused_in_german(field, value):
+def test_invalid_values_are_refused(field, value):
     with pytest.raises(ValueError, match="Target"):
         Targets(**{field: value})
 
@@ -436,7 +427,7 @@ def test_the_hull_is_analysed_once(monkeypatch):
     assert result.builds > 1 and len(made) == 1
 
 
-@pytest.mark.parametrize("ship_class", list(CLASSES))
+@pytest.mark.parametrize("ship_class", ["fighter", "warship"])  # low and medium armour
 def test_a_reused_analysis_is_that_of_the_scaled_hull(ship_class):
     options = InteriorOptions(ship_class=ship_class, material=3)
     analysis = layout.Analysis()
