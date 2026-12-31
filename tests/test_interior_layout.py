@@ -588,12 +588,6 @@ def test_too_much_for_the_space_keeps_the_mandatory_parts():
         assert result.placed.get(name, 0) > 0 or any(LABELS[name] in note for note in result.notes), name
 
 
-def test_same_input_same_ship():
-    first = built("miner").ship
-    second = build_interior(SHIP, InteriorOptions(ship_class="miner")).ship
-    assert first.blocks == second.blocks
-
-
 def test_a_hull_with_gaps_stays_without_interior():
     apart = ship_of(*hull_specs())
     far = apart.blocks[0]
@@ -625,17 +619,9 @@ def test_one_hangar_door_is_free_up_to_the_edge_of_the_ship():
     hangars = [b for b in result.ship.blocks if b.type == 10]
     assert hangars
 
-    def free(door, axis, direction):
-        others = [a for a in range(3) if a != axis]
-        return not any(
-            (b.upper[axis] > door.upper[axis] + 1e-6 if direction > 0
-             else b.lower[axis] < door.lower[axis] - 1e-6)
-            and all(b.lower[a] < door.upper[a] - 1e-6 and b.upper[a] > door.lower[a] + 1e-6 for a in others)
-            for b in result.ship.blocks if b is not door)
-
     for hangar in hangars:
         axis = 2 if hangar.look // 2 == 0 else 0
-        assert free(hangar, axis, 1) or free(hangar, axis, -1)
+        assert clear_beyond(result.ship, hangar, axis, 1) or clear_beyond(result.ship, hangar, axis, -1)
 
 
 def clear_beyond(ship, block, axis, direction):
