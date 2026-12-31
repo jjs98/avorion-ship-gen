@@ -99,3 +99,9 @@ Ohne Oberfläche baut `mise run ship` ebenfalls ein Innenleben: `--innen aus` sc
 - **Maus:** Ziehen dreht, rechte Taste verschiebt, Mausrad zoomt, Klick zeigt Angaben zum Block.
 - **Tastatur** (3D-Ansicht im Fokus): Pfeiltasten drehen, `+`/`-` zoomen, Eingabe wählt den Block in der Mitte, Escape hebt die Wahl auf.
 - **Blöcke filtern:** rechts jede Blockart einzeln aus- und einblenden, oder alle auf einmal (nicht in der Ansicht „Hülle“).
+
+## Schiffe im Gespräch bauen
+
+In Claude Code baut der Skill `/avorion-schiff` ein Schiff aus Bildern oder einer Beschreibung: Er
+fragt nach den Wünschen, modelliert die Form aus Grundformen (`src/avogen/model`), testet das
+Schiff auf dem Server des Spiels und zeigt Bilder davon.
