@@ -1,6 +1,6 @@
 {
   "name": "avorion-ship-builder",
-  "version": "2.0.0",
+  "version": "2.1.0",
   "description": "Builds ships for the game Avorion from pictures or a description",
   "author": {
     "name": "jjs98",

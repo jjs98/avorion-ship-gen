@@ -71,6 +71,14 @@ def test_materials_go_by_name_or_number():
     assert Settings.read({"material": "trinium"}).material == Settings(material=3).material == 3
 
 
+def test_of_several_materials_the_first_is_the_main_one():
+    settings = Settings.read({"material": ["Iron", "titanium"]})
+    assert settings.material == 0 and settings.options().highest == 1
+    for given in ([], ["Iron", "Wood"]):
+        with pytest.raises(ValueError, match="material"):
+            Settings.read({"material": given})
+
+
 def test_the_installer_copies_and_replaces_only_the_skill(tmp_path, capsys):
     assert cli.main(["install", "--project", str(tmp_path)]) == 0
     for folder in (".claude", ".agents"):

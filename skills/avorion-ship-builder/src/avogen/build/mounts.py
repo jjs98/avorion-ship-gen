@@ -30,6 +30,12 @@ _FREE = (0.1, 0.06), (0.4, 0.3)
 _SLIVER = 1e-3  # thinner rests of a block are dropped
 _SPACE = 1.4  # edges between the centres of two turrets
 _LONG = 45.0  # from this length on lasers get the larger base
+# a turret fires to the bow: hull ahead of it may reach this share of its edge above the base,
+# and this much more per metre of distance; else the place costs as much as this
+_MUZZLE, _RISE, _BLIND = 0.25, 0.1, 1.5
+# height of a turret above its base, as a share of its edge: the highest design (turrets.py, the
+# heavy cannon), as the kind is not known yet when the bases are placed
+_TALL = 0.65
 _GIANT = 0.02  # largest turret of a giant ship, as a share of its length
 
 
@@ -55,11 +61,34 @@ class _Place:
         return lower, upper
 
 
-class _Hull:
-    """The faces of all blocks, for the search."""
+def _in_sight(size: float, level: float, off, width, gap, starts, ends):
+    """Whether something ahead reaches into the line of fire of a turret of this size with its
+    base at this level. off: between the middles across the line of fire, width: of what is ahead,
+    gap: distance to it, starts and ends: how far it reaches out. Also for arrays."""
+    rise = _MUZZLE * size + _RISE * np.maximum(gap, 0)
+    return (2 * off < width + 0.98 * size) & (ends > level + rise) & (starts < level + size + rise)
 
-    def __init__(self, blocks: list[Block]):
+
+def _shadows(back: _Place, front: _Place) -> bool:
+    """Whether the turret on `front` stands in the line of fire of the one on `back`."""
+    if (back.axis, back.direction) != (front.axis, front.direction):
+        return False
+    size, side = back.size, 1 - back.axis
+    if front.centre[2] <= back.centre[2] + 0.02 * size:
+        return False
+    level = front.direction * front.centre[front.axis]
+    gap = front.centre[2] - front.size / 2 - (back.centre[2] + size / 2)
+    return bool(_in_sight(
+        size, back.direction * back.centre[back.axis], abs(front.centre[side] - back.centre[side]),
+        front.size, gap, level, level + _TALL * front.size))
+
+
+class _Hull:
+    """The faces of all blocks, for the search, and the turrets that have their place."""
+
+    def __init__(self, blocks: list[Block], seats: list[_Place] = ()):
         self.blocks = blocks
+        self.seats = seats
         self.low = np.array([b.lower for b in blocks])
         self.high = np.array([b.upper for b in blocks])
         types = np.array([b.type for b in blocks])
@@ -72,6 +101,22 @@ class _Hull:
         """Inner and outer end of every block, seen along this direction."""
         ends = direction * self.low[:, axis], direction * self.high[:, axis]
         return ends if direction > 0 else ends[::-1]
+
+    def blind(self, place: _Place, level: float) -> bool:
+        """Whether hull stands in the line of fire of a turret with its base at this level."""
+        size, side = place.size, 1 - place.axis  # the axis across the line of fire
+        front = place.centre[2] + size / 2
+        starts, ends = self.outward(place.axis, place.direction)
+        return bool(((self.high[:, 2] > front + 0.02 * size) & _in_sight(
+            size, level, np.abs(self.low[:, side] + self.high[:, side] - 2 * place.centre[side]) / 2,
+            self.high[:, side] - self.low[:, side], self.low[:, 2] - front, starts, ends)).any())
+
+    def crowds(self, place: _Place, level: float) -> bool:
+        """Whether a turret there would stand behind one of the others or in front of it."""
+        at = list(place.centre)
+        at[place.axis] = place.direction * level
+        here = replace(place, centre=at)
+        return any(_shadows(here, seat) or _shadows(seat, here) for seat in self.seats)
 
     def rate(self, place: _Place, reach: float) -> _Place | None:
         """The best height for a base there, with what it costs the hull."""
@@ -103,6 +148,9 @@ class _Hull:
             lost = ((full - area) * (ends - starts) / size)[wedges].sum() / 2
             held = area[boxes & (starts < floor - 1e-6) & (ends > floor - 1e-6)].sum()
             cost = max(1 - flat, 0) + above + 0.7 * lost + 0.5 * max(1 - held, 0)
+            if best is not None and cost >= best.cost:
+                continue
+            cost += _BLIND * (self.blind(place, float(level)) or self.crowds(place, float(level)))
             if best is None or cost < best.cost:
                 at = list(place.centre)
                 at[axis] = place.direction * float(level)
@@ -160,7 +208,7 @@ def fit(ship: Ship, extra: bool = True, giant: bool = False) -> Ship:
     seats: list[_Place] = []
     for place in _wanted(own, ship.blocks, both, length):
         for size in [s for s in reversed(SIZES) if s <= min(place.size, largest)]:
-            found = _Hull(blocks).best(replace(place, size=size), both)
+            found = _Hull(blocks, seats).best(replace(place, size=size), both)
             built = found and _add(blocks, found, both, seats, "")
             if built:
                 blocks = built
@@ -176,6 +224,35 @@ def fit(ship: Ship, extra: bool = True, giant: bool = False) -> Ship:
     return replace(ship, blocks=blocks) if seats else ship
 
 
+def blind(ship: Ship) -> list[tuple]:
+    """The centres of the turret bases that have hull in their line of fire."""
+    hull, found = None, []
+    for block in ship.blocks:
+        if block.type != TURRET_BASE:
+            continue
+        hull = hull or _Hull(ship.blocks)
+        place = _place_of(block, ship.blocks)
+        if hull.blind(place, place.direction * place.centre[place.axis]):
+            found.append(tuple(place.centre))
+    return found
+
+
+def shadowed(ship: Ship) -> list[tuple]:
+    """The centres of the turret bases that have another turret in their line of fire."""
+    places = [_place_of(b, ship.blocks) for b in ship.blocks if b.type == TURRET_BASE]
+    return [tuple(one.centre) for one in places if any(_shadows(one, other) for other in places)]
+
+
+def _place_of(block: Block, blocks: list[Block]) -> _Place:
+    """The place that a turret base takes, in the size it has."""
+    from avogen.build.turrets import open_side
+
+    axis, direction = open_side(block, blocks)
+    centre = [(l + u) / 2 for l, u in zip(block.lower, block.upper)]
+    centre[axis] = (block.upper if direction > 0 else block.lower)[axis]
+    return _Place(centre, max(s for a, s in enumerate(block.size) if a != axis), axis, direction)
+
+
 def _is_mirrored(blocks: list[Block]) -> bool:
     def key(low, high, b):
         return tuple(round(v, 3) + 0.0 for v in (low, high, *b.lower[1:], *b.upper[1:]))
@@ -186,21 +263,17 @@ def _is_mirrored(blocks: list[Block]) -> bool:
 
 def _wanted(own: list[Block], blocks: list[Block], both: bool, length: float) -> list[_Place]:
     """The bases to build, one for each mirrored pair, in the size nearest to what they had."""
-    from avogen.build.turrets import open_side
-
     places = []
     for block in own:
-        axis, direction = open_side(block, blocks)
-        edge = max(s for a, s in enumerate(block.size) if a != axis)
-        centre = [(l + u) / 2 for l, u in zip(block.lower, block.upper)]
-        centre[axis] = (block.upper if direction > 0 else block.lower)[axis]
+        place = _place_of(block, blocks)
+        centre, axis, edge = place.centre, place.axis, place.size
         if both and centre[0] < -0.1 * edge:
             continue  # the image of the one on the other side
         if both and axis != 0 and abs(centre[0]) <= 0.1 * edge:
             centre[0] = 0.0
         # the larger one in the middle between two sizes
         size = min(reversed(SIZES), key=lambda s: round(abs(s - edge), 2))
-        places.append(_Place(centre, size, axis, direction))
+        places.append(replace(place, size=size))
     for one, other in itertools.combinations(places, 2):
         if (one.axis == other.axis == 1 and one.direction != other.direction
                 and abs(one.centre[0] - other.centre[0]) < max(one.size, other.size) / 2
@@ -312,7 +385,7 @@ def _free(blocks: list[Block], size: float, up: int, along: float, both: bool,
     """Places on flat hull above or below, the best ones first: near `along` (share of the
     length from the middle to the bow), far from the middle, in the main colour, with a free
     view. Not in the middle in another colour, which often is a canopy."""
-    ship = _Hull(blocks)
+    ship = _Hull(blocks, seats)
     low, high = ship.low.min(0), ship.high.max(0)
     _, ends = ship.outward(1, up)
     outer = ship.boxes & (np.minimum(ship.high - ship.low, size)[:, (0, 2)].min(1) > 0.4 * size)

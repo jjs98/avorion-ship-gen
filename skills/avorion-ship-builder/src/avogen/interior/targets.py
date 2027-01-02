@@ -11,7 +11,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field, replace
 
 from avogen.interior.layout import Analysis, InteriorResult, build_interior
-from avogen.interior.options import MATERIALS, InteriorOptions, buildable
+from avogen.interior.options import MATERIALS, InteriorOptions
 from avogen.interior.values import Resized, load_data, ship_values
 from avogen.shipfile import Ship
 
@@ -129,8 +129,8 @@ def impossible(options: InteriorOptions, targets: Targets) -> list[str]:
 
 def _impossible(options: InteriorOptions, targets: Targets) -> dict[str, str]:
     wanted, found = targets.set(), {}
-    material = MATERIALS[options.material]
-    slots = KNOWLEDGE[options.material]
+    material = MATERIALS[options.highest]
+    slots = KNOWLEDGE[options.highest]
     if wanted.get("slots", 0) > slots:
         found["slots"] = f"system slots: building knowledge {material} allows at most {slots}."
     for name, part in _PARTS.items():
@@ -141,7 +141,7 @@ def _impossible(options: InteriorOptions, targets: Targets) -> dict[str, str]:
             found[name] = f"{label}: not possible without an interior."
         elif options.select.get(part) is False:
             found[name] = f"{label}: {'the hangar is' if part == 'Hangar' else 'torpedoes are'} switched off."
-        elif part == "Hangar" and not options.select.get(part) and not buildable(part, options.material):
+        elif part == "Hangar" and not options.select.get(part) and not options.offers(part):
             lowest = MATERIALS[min(load_data()["components"][part]["materials"])]
             found[name] = f"{label}: hangars can only be built from {lowest} on, chosen is {material}."
     if not options.enabled:
@@ -274,7 +274,7 @@ class _Search:
         """The components with more of what helps the goal, unless the user has decided."""
         parts = _ADJUST.get(goal, ())
         if goal == "slots":
-            parts = [n for n in parts if n not in options.select and buildable(n, options.material)]
+            parts = [n for n in parts if n not in options.select and options.offers(n)]
             return replace(options, select={**options.select, **dict.fromkeys(parts, True)})
         parts = [n for n in parts if n not in options.amounts]
         return replace(options, amounts={**options.amounts, **dict.fromkeys(parts, "more")})
@@ -289,7 +289,7 @@ class _Search:
         target) of a build that is needed to know, unless `final`."""
         for name, limit in list(self.limits.items()):
             source = self.nearest(self.smallest, self.start)
-            reached = _reached(name, limit, source.at(self.smallest), self.options.material)
+            reached = _reached(name, limit, source.at(self.smallest), self.options.highest)
             if reached <= limit:
                 continue
             if source.scale != self.smallest and not final:
@@ -315,7 +315,7 @@ class _Search:
             options = self.adjusted(self.start, name)
             if options not in self.variants():
                 return self.largest, options, name
-            highest = max(_reached(name, self.goals[name], v, self.options.material)
+            highest = max(_reached(name, self.goals[name], v, self.options.highest)
                           for v in values)
             if highest >= 1000:  # three leading digits are as exact as this is
                 step = 10 ** (int(math.log10(highest)) - 2)
@@ -338,11 +338,11 @@ class _Search:
         return max(needed, key=needed.get, default=None)
 
     def fits(self, values, below: float = 1.0) -> bool:
-        return all(_reached(n, w, values, self.options.material) <= w * below
+        return all(_reached(n, w, values, self.options.highest) <= w * below
                    for n, w in self.limits.items())
 
     def ratio(self, name: str, values, above: bool = False) -> float:
-        return _ratio(name, self.goals[name], values, self.options.material,
+        return _ratio(name, self.goals[name], values, self.options.highest,
                       _ABOVE.get(name, 1.0) if above else 1.0)
 
     def share(self, name: str, values) -> float:
@@ -351,12 +351,12 @@ class _Search:
         if name == "agility" or not wanted:
             share = self.ratio(name, values)
         else:
-            share = _reached(name, wanted, values, self.options.material) / wanted
+            share = _reached(name, wanted, values, self.options.highest) / wanted
         return 1.0 if share >= 1 else min(round(share, 2), 0.99)
 
     def rank(self, values, scale: float) -> tuple:
         if not self.fits(values):
-            over = max(_reached(n, w, values, self.options.material) / max(w, 1e-9)
+            over = max(_reached(n, w, values, self.options.highest) / max(w, 1e-9)
                        for n, w in self.limits.items())
             return (False, (-over,), 0.0)
         met = tuple(self.share(n, values) for n in self.goals)
@@ -380,7 +380,7 @@ class _Search:
         """The largest scale that keeps the limits."""
         limits = self.limits if limits is None else limits
         over = lambda s: any(
-            _reached(n, self.limits[n], source.at(s), self.options.material)
+            _reached(n, self.limits[n], source.at(s), self.options.highest)
             > self.limits[n] * below for n in limits)
         if not limits or not over(self.largest):
             return self.largest
@@ -539,11 +539,11 @@ def build_with_targets(ship: Ship, options: InteriorOptions, targets: Targets,
     build = search.run()
 
     def meets(name: str, value, values) -> bool:
-        reached = _reached(name, value, values, options.material)
+        reached = _reached(name, value, values, options.highest)
         if name in _LIMITS:
             return reached <= value
         if name == "agility":
-            return _ratio(name, value, values, options.material) >= 1
+            return _ratio(name, value, values, options.highest) >= 1
         return reached >= value
 
     met = {n for n, value in wanted.items() if meets(n, value, build.result.values)}
@@ -564,7 +564,7 @@ def build_with_targets(ship: Ship, options: InteriorOptions, targets: Targets,
     result, scale = build.result, build.scale
 
     checks = [
-        Check(name, value, _reached(name, value, result.values, options.material), name in met,
+        Check(name, value, _reached(name, value, result.values, options.highest), name in met,
               None if name in met else search.reason(name, build))
         for name, value in wanted.items()]
 

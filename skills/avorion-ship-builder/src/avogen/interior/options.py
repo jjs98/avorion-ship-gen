@@ -45,9 +45,9 @@ class ShipClass:
     lively: float = 0.6
     thinner: str | None = None
 
-    def defaults(self, material: int) -> tuple[str, ...]:
-        """The optional components that are on: preset ones that the material offers."""
-        return tuple(n for n in self.preset if buildable(n, material))
+    def defaults(self, *materials: int) -> tuple[str, ...]:
+        """The optional components that are on: preset ones that one of the materials offers."""
+        return tuple(n for n in self.preset if any(buildable(n, m) for m in materials))
 
 
 def buildable(name: str, material: int) -> bool:
@@ -90,12 +90,24 @@ CLASSES = {
 class InteriorOptions:
     enabled: bool = True
     ship_class: str = "warship"
-    material: int = 1
+    material: int = 1  # what the ship is mostly made of
+    others: tuple[int, ...] = ()  # further materials that may be used
     armor: str | None = None  # None: as the class has it
     amounts: dict[str, Amount] = field(default_factory=dict)
     extras: frozenset[str] = frozenset()
     # optional components the user switched on or off; the others follow the class
     select: dict[str, bool] = field(default_factory=dict)
+
+    @property
+    def materials(self) -> tuple[int, ...]:
+        return self.material, *self.others
+
+    @property
+    def highest(self) -> int:
+        return max(self.materials)
+
+    def offers(self, name: str) -> bool:
+        return any(buildable(name, m) for m in self.materials)
 
     def __post_init__(self):
         for name, amount in self.amounts.items():

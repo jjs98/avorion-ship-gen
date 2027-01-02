@@ -1,5 +1,19 @@
 # Changes
 
+## 2.1.0 (2 January 2027)
+
+- `material` also takes a list, such as `["Iron", "Titanium"]`: the first is used for most of the ship,
+  turret bases are always made of the highest. The guide has advice for starter ships, and `build` names
+  the amount of each material.
+- Turrets avoid places with hull or another turret in their line of fire to the bow; `preview` and
+  `build` name those that have one. Added small turrets never stand behind or in front of another.
+- Cargo gets large blocks first, before the other parts divide the room, so it holds more; flat and
+  disc-shaped ships still get as many smaller ones as it takes.
+- With a shield (from naonite on) the guide asks for far more detail; `preview` and `build` say when
+  the hull has too few blocks for it.
+- Without a shield (iron, titanium) the interior has fewer, larger blocks.
+- Less blocky shapes: `box(round=..., flat=...)` and `rounded()` for outlines; own designs are curved.
+
 ## 2.0.0 (31 December 2026)
 
 - The skill is now called `avorion-ship-builder`; guide, commands, settings and output are in English. It
