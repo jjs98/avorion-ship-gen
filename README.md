@@ -4,7 +4,7 @@ A skill for AI tools: you show pictures or describe a ship, the AI models it, fi
 [Avorion](https://store.steampowered.com/app/445220/Avorion/) and puts it into your ship folder.
 It talks to you in your language.
 
-- **Shape** from spheres, tubes, plates and slopes, after your templates or freely designed
+- **Shape** from spheres, tubes, rounded boxes, plates and slopes, after your templates or freely designed
 - **Interior** by class: engines, gyros, power, quarters, shield, cargo, armor
 - **Turrets** with their own designs in the colours of the ship
 - **Targets** for cost, system slots, speed, agility, torpedoes and fighters

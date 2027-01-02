@@ -96,6 +96,25 @@ def test_without_a_place_the_ship_stays_as_it_is():
     assert mounts.fit(thin) is thin
 
 
+def test_a_base_behind_a_wall_moves_out_of_its_shadow():
+    wall = block((-2, 2, 2), (0.2, 5, 3))
+    ship = mounts.fit(slab(wall, base((0.6, 0), 1)), extra=False)
+    assert mounts.blind(ship) == [] and len(bases(ship)) == 1
+    assert check_ship(ship) == []
+
+
+def test_bases_with_hull_ahead_are_named():
+    wall = block((-6, 2, 2), (6, 5, 3))
+    (x, y, z), = mounts.blind(slab(wall, base((0, 0), 1)))
+    assert (x, z) == (0, 0) and y == pytest.approx(2.3)
+    # behind it or far below its line of fire a wall does no harm
+    assert mounts.blind(slab(wall, base((0, 8), 1))) == []
+    assert mounts.blind(slab(block((-6, 2, 10), (6, 3, 11)), base((0, -8), 1))) == []
+    # places that are added have a free view
+    ship = mounts.fit(slab(wall))
+    assert len(bases(ship)) == 6 and mounts.blind(ship) == []
+
+
 def test_windows_are_not_built_over():
     glass = [block((-6, 2, -15), (6, 2.2, 15), 170)]
     ship = mounts.fit(slab(*glass))

@@ -291,13 +291,16 @@ def saucer():
 
 def rows_of(engines):
     """How many engines there are if the tiles of one count as one."""
-    found = set()
-    for b in engines:
-        beside = [o for o in engines if (o.lower[2], o.upper[2]) == (b.lower[2], b.upper[2])
-                  and all(o.lower[a] <= b.upper[a] + 1e-6 and o.upper[a] >= b.lower[a] - 1e-6
-                          for a in (0, 1))]
-        found.add(min(o.id for o in beside))
-    return len(found)
+    left, rows = list(engines), 0
+    while left:
+        rows, row = rows + 1, [left.pop()]
+        for b in row:
+            beside = [o for o in left if (o.lower[2], o.upper[2]) == (b.lower[2], b.upper[2])
+                      and all(o.lower[a] <= b.upper[a] + 1e-6 and o.upper[a] >= b.lower[a] - 1e-6
+                              for a in (0, 1))]
+            row += beside
+            left = [o for o in left if o not in beside]
+    return rows
 
 
 # thrust when every gap still got an engine of its own
@@ -529,6 +532,30 @@ def test_every_chosen_component_is_placed_or_reported(ship_class):
         name = "TorpedoStorage" if name == "Torpedoes" else name
         assert result.placed.get(name, 0) > 0 or any(word in note for note in result.notes), name
     assert result.placed["Engine"] > 0 and result.placed["Generator"] > 0
+
+
+@pytest.mark.parametrize("ship_class", ["freighter", "miner"])
+def test_cargo_is_one_large_block(ship_class):
+    result = build_interior(BLOCK, InteriorOptions(ship_class=ship_class))
+    assert sum(b.type == 5 for b in result.ship.blocks) == 1
+
+
+def test_turret_bases_are_made_of_the_highest_material():
+    hull = Ship([*BLOCK.blocks, Block(
+        len(BLOCK.blocks), 0, (-1, 4, -2), (1, 4.6, 0), 20, 0, 1, 3, "ff808080")])
+    options = InteriorOptions(material=0, others=(1,))
+    result = build_interior(hull, options)
+    assert [b.material for b in result.ship.blocks if b.type == 20] == [1]
+    assert {b.material for b in result.ship.blocks if b.type in (1, 8)} == {0}
+    # a part that the main material does not offer comes from the other one
+    assert result.placed.get("IntegrityGenerator") and not any("unlocked" in n for n in result.notes)
+    assert check_ship(result.ship) == []
+
+
+def test_without_a_shield_the_interior_has_fewer_blocks():
+    weak, strong = (len(build_interior(saucer(), InteriorOptions(
+        ship_class="fighter", material=m)).ship.blocks) for m in (1, 2))
+    assert weak < strong
 
 
 def test_freighter_and_miner_carry_cargo():

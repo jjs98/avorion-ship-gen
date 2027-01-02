@@ -10,7 +10,7 @@ from avogen.build.blocks import TURRET_BASE
 from avogen.build.blocks import BuildError, check_ship
 from avogen import cli as commands
 from avogen.model import picture
-from avogen.model.parts import Model, Piece, _halved, _meet, _split, _without, circle
+from avogen.model.parts import Model, Piece, _halved, _meet, _split, _without, circle, rounded
 
 WEDGE = Piece((0, 0, 0), (4, 2, 1), "a0a0a0", "hull", "Edge", (1, 1, 0))
 
@@ -53,6 +53,36 @@ def test_a_circle_becomes_a_prism_with_its_area():
     model = Model()
     model.prism("z", circle(0, 0, 2, sides=24), 0, 3)
     assert volume(model.pieces) == pytest.approx(3 * 24 * 4 * math.tan(math.pi / 24))
+
+
+@pytest.mark.parametrize("radius, flat", [(1, ""), ((1, 1, 4), "-z"), ((1, 1, 0), ""), (9, "-y")])
+def test_a_box_gets_round_edges(radius, flat):
+    model = Model(raster=0.05)
+    model.box((-3, 3), (-2, 2), (-8, 8), round=radius, flat=flat)
+    assert 0.5 * 6 * 4 * 16 < volume(model.pieces) < 0.99 * 6 * 4 * 16
+    ship = model.ship()
+    assert check_ship(ship) == [] and len(ship.blocks) < 130
+    size = [max(b.upper[a] for b in ship.blocks) - min(b.lower[a] for b in ship.blocks) for a in range(3)]
+    assert size == pytest.approx([6, 4, 16])
+
+
+def test_a_flat_side_stays_whole():
+    model = Model()
+    model.box((-3, 3), (-2, 2), (-8, 8), round=(0, 0, 3), flat="-z")
+    assert volume(model.pieces) == pytest.approx(6 * 4 * 16)  # nothing to round along one axis
+    model = Model()
+    model.box((-3, 3), (-2, 2), (-8, 8), round=(0, 1, 3), flat="-z")
+    rear = [p for p in model.pieces if p.lower[2] == -8]
+    assert sum(p.upper[1] - p.lower[1] for p in rear if p.shape == "Box") > 2
+    assert volume(model.pieces) < 6 * 4 * 16
+
+
+def test_an_outline_gets_round_corners():
+    square = [(0, 0), (4, 0), (4, 4), (0, 4)]
+    assert rounded(square, 0) == square
+    found = rounded(square, [1, 0, 0, 9], steps=3)
+    assert len(found) == 4 + 2 + 4 and (4, 0) in found and (0, 0) not in found
+    assert found[0] == (0, 1) and found[3] == (1, 0)
 
 
 def test_a_leaning_strut_has_its_area():

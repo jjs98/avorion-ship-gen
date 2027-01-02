@@ -30,6 +30,9 @@ _FREE = (0.1, 0.06), (0.4, 0.3)
 _SLIVER = 1e-3  # thinner rests of a block are dropped
 _SPACE = 1.4  # edges between the centres of two turrets
 _LONG = 45.0  # from this length on lasers get the larger base
+# a turret fires to the bow: hull ahead of it may reach this share of its edge above the base,
+# and this much more per metre of distance; else the place costs as much as this
+_MUZZLE, _RISE, _BLIND = 0.25, 0.1, 1.5
 _GIANT = 0.02  # largest turret of a giant ship, as a share of its length
 
 
@@ -73,6 +76,17 @@ class _Hull:
         ends = direction * self.low[:, axis], direction * self.high[:, axis]
         return ends if direction > 0 else ends[::-1]
 
+    def blind(self, place: _Place, level: float) -> bool:
+        """Whether hull stands in the line of fire of a turret with its base at this level."""
+        size, side = place.size, 1 - place.axis  # the axis across the line of fire
+        front = place.centre[2] + size / 2
+        starts, ends = self.outward(place.axis, place.direction)
+        ahead = (self.high[:, 2] > front + 0.02 * size) & (
+            np.abs(self.low[:, side] + self.high[:, side] - 2 * place.centre[side])
+            < self.high[:, side] - self.low[:, side] + 0.98 * size)
+        rise = _MUZZLE * size + _RISE * np.maximum(self.low[:, 2] - front, 0)
+        return bool((ahead & (ends > level + rise) & (starts < level + size + rise)).any())
+
     def rate(self, place: _Place, reach: float) -> _Place | None:
         """The best height for a base there, with what it costs the hull."""
         size, axis = place.size, place.axis
@@ -103,6 +117,9 @@ class _Hull:
             lost = ((full - area) * (ends - starts) / size)[wedges].sum() / 2
             held = area[boxes & (starts < floor - 1e-6) & (ends > floor - 1e-6)].sum()
             cost = max(1 - flat, 0) + above + 0.7 * lost + 0.5 * max(1 - held, 0)
+            if best is not None and cost >= best.cost:
+                continue
+            cost += _BLIND * self.blind(place, float(level))
             if best is None or cost < best.cost:
                 at = list(place.centre)
                 at[axis] = place.direction * float(level)
@@ -174,6 +191,24 @@ def fit(ship: Ship, extra: bool = True, giant: bool = False) -> Ship:
                 for place in _free(blocks, size, up, along, both, seats, cost, step))), None)
             blocks = built or blocks
     return replace(ship, blocks=blocks) if seats else ship
+
+
+def blind(ship: Ship) -> list[tuple]:
+    """The centres of the turret bases that have hull in their line of fire."""
+    from avogen.build.turrets import open_side
+
+    hull, found = None, []
+    for block in ship.blocks:
+        if block.type != TURRET_BASE:
+            continue
+        hull = hull or _Hull(ship.blocks)
+        axis, direction = open_side(block, ship.blocks)
+        centre = [(l + u) / 2 for l, u in zip(block.lower, block.upper)]
+        centre[axis] = (block.upper if direction > 0 else block.lower)[axis]
+        size = max(s for a, s in enumerate(block.size) if a != axis)
+        if hull.blind(_Place(centre, size, axis, direction), direction * centre[axis]):
+            found.append(tuple(centre))
+    return found
 
 
 def _is_mirrored(blocks: list[Block]) -> bool:

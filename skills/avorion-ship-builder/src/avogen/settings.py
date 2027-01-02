@@ -15,7 +15,8 @@ MAX_LENGTH = 1000.0
 class Settings:
     length: float = 30.0  # metres
     ship_class: str = "warship"
-    material: int | str = 1  # number from 0 = Iron, or its name
+    # number from 0 = Iron, or its name; of a list the first is what the ship is mostly made of
+    material: int | str | list = 1
     armor: str | None = None  # None: as the class has it
     amounts: dict = field(default_factory=dict)  # part -> less, normal, more
     select: dict = field(default_factory=dict)  # optional part -> True, False
@@ -26,11 +27,11 @@ class Settings:
     targets: Targets = field(default_factory=Targets)
 
     def __post_init__(self):
-        if isinstance(self.material, str):
-            names = [name.casefold() for name in MATERIALS]
-            _one_of("material", self.material.casefold(), names, MATERIALS)
-            self.material = names.index(self.material.casefold())
-        _one_of("material", self.material, range(len(MATERIALS)))
+        given = self.material if isinstance(self.material, (list, tuple)) else [self.material]
+        if not given:
+            raise ValueError("material: the list is empty.")
+        self.material, *others = map(_material, given)
+        self.others = tuple(others)
         if not isinstance(self.length, (int, float)) or not 1 <= self.length <= MAX_LENGTH:
             raise ValueError(f"length: possible are 1 to {MAX_LENGTH:g} m, not {self.length!r}.")
         _one_of("ship_class", self.ship_class, CLASSES)
@@ -58,11 +59,21 @@ class Settings:
 
     def options(self) -> InteriorOptions:
         return InteriorOptions(
-            ship_class=self.ship_class, material=self.material, armor=self.armor,
+            ship_class=self.ship_class, material=self.material, others=self.others,
+            armor=self.armor,
             amounts=dict(self.amounts), extras=frozenset(self.extras), select=dict(self.select))
 
     def turret_kind(self) -> str:
         return self.turret or turrets.OF_CLASS[self.ship_class]
+
+
+def _material(given: int | str) -> int:
+    if isinstance(given, str):
+        names = [name.casefold() for name in MATERIALS]
+        _one_of("material", given.casefold(), names, MATERIALS)
+        return names.index(given.casefold())
+    _one_of("material", given, range(len(MATERIALS)))
+    return given
 
 
 def _one_of(name: str, value, allowed, shown=None) -> None:

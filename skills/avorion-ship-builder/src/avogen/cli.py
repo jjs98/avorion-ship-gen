@@ -24,6 +24,7 @@ from avogen import game, install
 from avogen.build import mounts, turrets
 from avogen.build.blocks import MAX_BLOCKS, BuildError, check_ship
 from avogen.export import ExportError, save_ship
+from avogen.interior.options import MATERIALS
 from avogen.interior.targets import build_with_targets
 from avogen.interior.values import Values, measured_values, ship_values
 from avogen.model import picture, viewer
@@ -68,7 +69,14 @@ def finish(hull: Ship, settings: Settings) -> tuple[Ship, Values, list[str]]:
     _check(ship)
     checks = [f"Target {c.name}: {'met' if c.met else 'missed'} ({c.reached})"
               + (f" - {c.reason}" if c.reason else "") for c in found.checks]
-    return ship, ship_values(ship), found.result.notes + found.notes + checks
+    notes = found.result.notes + found.notes + _blind(ship) + checks
+    return ship, ship_values(ship), notes
+
+
+def _blind(ship: Ship) -> list[str]:
+    places = ["/".join(f"{v:.1f}" for v in centre) for centre in mounts.blind(ship)]
+    return [f"Hull in the line of fire to the bow of {len(places)} turrets, at x/y/z in metres: "
+            f"{', '.join(places)}."] if places else []
 
 
 def _check(ship: Ship) -> None:
@@ -92,7 +100,9 @@ def report(ship: Ship, values: Values) -> str:
         f"Speed {values.max_velocity:.0f} m/s, acceleration {values.acceleration:.0f}, brakes {values.brake:.0f}, "
         f"durability {values.durability:.0f}{rooms}",
         f"Energy: {energy:.0%} used, crew {values.crew_needed} of {values.crew_places}, "
-        f"{values.sockets} system slots, {values.money:,.0f} credits"))
+        f"{values.sockets} system slots, {values.money:,.0f} credits",
+        "Material: " + ", ".join(f"{amount:,.0f} {name}" for name, amount in zip(
+            MATERIALS, values.by_material) if amount)))
 
 
 def _seconds(rate: float) -> float:
@@ -217,6 +227,8 @@ def _run(args) -> int:
         print(f"Too many for a full interior (up to {_ROOM} are fine, "
               f"a finished ship may have {MAX_BLOCKS}).")
     if args.command == "preview":
+        for note in _blind(hull):
+            print(note)
         target = args.file.with_name("hull.png")
         picture.sheet(hull, target, templates, **look)
     else:

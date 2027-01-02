@@ -1,6 +1,6 @@
 [project]
 name = "avorion-ship-builder"
-version = "2.0.0"
+version = "2.1.0"
 description = "Model Avorion ships from basic shapes, fit them out and test them on the game's server"
 requires-python = ">=3.10"
 license = "MIT"

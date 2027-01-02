@@ -4,7 +4,7 @@
 |---|---|---|
 | `length` | 1 to 1000 m | 30 |
 | `ship_class` | `fighter`, `freighter`, `warship`, `miner` | `warship` |
-| `material` | `Iron`, `Titanium`, `Naonite`, `Trinium`, `Xanion`, `Ogonite`, `Avorion` | `Titanium` |
+| `material` | `Iron`, `Titanium`, `Naonite`, `Trinium`, `Xanion`, `Ogonite`, `Avorion`; or a list, see below | `Titanium` |
 | `armor` | `none`, `low`, `medium`, `high` | by class |
 | `amounts` | part → `less`, `normal`, `more` | `normal` |
 | `select` | optional part → `True`, `False` | by class |
@@ -13,6 +13,14 @@
 | `mounts` | additional small turrets for point defence and lasers | `True` |
 | `giant` | meant as a giant ship: turrets stay small | `False` |
 | `targets` | see below | empty |
+
+**Several materials:** `"material": ["Iron", "Titanium"]`. The first one is what the ship is mostly made of.
+Turret bases are always made of the highest one. Parts that do not exist in the first one come from the
+highest other one of the list that has them. Generators and energy containers need titanium or higher,
+so a ship of iron always needs a little of it.
+
+**Without a shield** (no naonite, trinium, xanion or avorion in `material`) the interior is divided into
+fewer, larger blocks, which last longer.
 
 **Parts that are always there:** `Engine`, `Generator`, `Quarters`, `Thruster`, `Gyro`, `EnergyContainer`,
 `InertiaDampener`.

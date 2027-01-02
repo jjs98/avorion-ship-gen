@@ -19,7 +19,9 @@ from scipy.spatial import ConvexHull
 
 from avogen.blockshapes import block_vertices, shape_of
 from avogen.build import merge
-from avogen.build.blocks import GLOW_TYPES, MAX_BLOCKS, MAX_COLORS, BuildError, link, overlap
+from avogen.build.blocks import (
+    GLOW_TYPES, MAX_BLOCKS, MAX_COLORS, TURRET_BASE, BuildError, link, overlap,
+)
 from avogen.interior import lights
 from avogen.interior.balance import centred
 from avogen.interior.grid import (
@@ -70,12 +72,15 @@ class _Level:
 _LEVELS = (
     _Level(fill=1.6, cut=3.0),
     _Level(fill=2.5, cut=5.0),
+    _Level(fill=4.0, cut=5.0),
     _Level(fill=4.0, cut=100.0),
     _Level(fill=4.0, engines=24),
     _Level(engines=8),
     _Level(engines=2, single=True),
     _Level(engines=1, single=True, optional=False),
 )
+# the finest one for a ship whose materials offer no shield
+_ROBUST = 2
 _MANDATORY = ("Engine", "Generator", "Quarters", "Thruster", "Gyro", "EnergyContainer", "InertiaDampener")
 # share of its part of the interior that a mandatory component keeps, whatever else is chosen
 _KEEP = 0.6
@@ -83,10 +88,12 @@ _KEEP = 0.6
 _FIRST = _KEEP / 0.9
 # share of its wanted size below which the pieces of a chosen part are not worth a block
 _CRUMB = 0.04
-# what the second round may put into gaps
+# share of the cargo below which no further cargo block is added
+_HOLD = 0.15
+# what the second round may put into gaps; cargo is not worth a small block
 _FILLERS = (
     "Engine", "Thruster", "Gyro", "Generator", "EnergyContainer", "Quarters", "InertiaDampener",
-    "CargoBay", "ShieldGenerator", "ComputerCore", "HyperspaceCore", "TorpedoStorage",
+    "ShieldGenerator", "ComputerCore", "HyperspaceCore", "TorpedoStorage",
 )
 # engines aim this much above their share, as they get next to nothing in the gaps
 _ENGINES = 1.04
@@ -860,19 +867,22 @@ def _slices(box) -> tuple:
 def _wanted(options: InteriorOptions, notes: list) -> dict[str, float]:
     """Components that go in and their share of the interior, before their amount."""
     spec = CLASSES[options.ship_class]
-    preset = spec.defaults(options.material)
+    preset = spec.defaults(*options.materials)
     for name in spec.preset:
         if name not in preset and name not in options.select:
-            notes.append(f"{LABELS[name]}: cannot be built in {MATERIALS[options.material]}, left out.")
+            notes.append(f"{LABELS[name]}: cannot be built in "
+                         f"{' or '.join(MATERIALS[m] for m in options.materials)}, left out.")
     chosen = [*ALWAYS, *(n for n in OPTIONAL if options.select.get(n, n in preset))]
     total = sum(spec.shares[n] for n in ALWAYS) + sum(spec.shares[n] for n in preset)
     total += sum(spec.shares[n] for n in chosen if n not in ALWAYS and n not in preset)
     return {n: _FILL * spec.shares[n] / total for n in chosen}
 
 
-def _material(name: str, wanted: int, notes: list) -> int:
-    material = usable_material(load_data()["components"][name]["materials"], wanted)
-    if material != wanted:
+def _material(name: str, options: InteriorOptions, notes: list) -> int:
+    wanted = options.highest if name == "TurretBase" else options.material
+    material = usable_material(
+        load_data()["components"][name]["materials"], wanted, options.others)
+    if material not in options.materials:
         if material < wanted:
             note = (f"{LABELS[name]}: cannot be built in {MATERIALS[wanted]}, "
                     f"{MATERIALS[material]} is used instead.")
@@ -941,6 +951,10 @@ def _pack(hull: _Hull, options: InteriorOptions, shares: dict, floors: dict, fou
     if placed < 0.97 * targets["Engine"]:
         packing.place("Engine", targets["Engine"] - placed, "rear", count(2), crumb=0.1)
 
+    # the walls of a cargo bay take room from it, so one large block holds more than several
+    # small ones: it gets its place before the others divide the interior
+    if "CargoBay" in targets:
+        packing.place("CargoBay", targets["CargoBay"], "centre", crumb=_HOLD)
     order = [("Generator", first["Generator"], "centre", 2),
              ("Quarters", first["Quarters"], "front", 2)]
     order += [("Gyro", first["Gyro"] * packing.turns[look // 2], "centre", 1, {"look": look, "up": up})
@@ -949,13 +963,10 @@ def _pack(hull: _Hull, options: InteriorOptions, shares: dict, floors: dict, fou
               ("EnergyContainer", first["EnergyContainer"], "centre", 2),
               ("InertiaDampener", first["InertiaDampener"], "centre", 1)]
     for name, where, pieces in (
-            ("CargoBay", "centre", 6),
             ("ShieldGenerator", "centre", 1), ("ComputerCore", "centre", 1),
             ("HyperspaceCore", "rear", 1)):
         if name in targets:
-            # cargo is the bulk of a freighter and fills what is there
-            crumb = 0.0 if name == "CargoBay" else _CRUMB
-            order.append((name, targets[name], where, pieces, {"crumb": crumb}))
+            order.append((name, targets[name], where, pieces, {"crumb": _CRUMB}))
     order += [(name, targets[name], "front", 1, {"crumb": _CRUMB})
               for name in EXTRAS if name in targets and name != "TurretBase"]
     if "Torpedoes" in targets:
@@ -1040,7 +1051,8 @@ def _blocks(hull: _Hull, packing: _Packing, options: InteriorOptions, materials:
                 lower, upper = grid.bounds(part)
                 blocks.append(replace(
                     block, lower=lower, upper=upper, type=type_id,
-                    material=armor_material if type_id != kind else options.material))
+                    material=armor_material if type_id != kind
+                    else options.highest if type_id == TURRET_BASE else options.material))
             continue
         near = np.flatnonzero(((ups > box[0]) & (lows < box[1])).all(1))
         for part in subtract(box, [cubes[i] for i in near]):
@@ -1307,7 +1319,7 @@ def _build(ship: Ship, options: InteriorOptions, analysis: Analysis,
     level = options.armor or spec.armor
     armor_material = options.material
     if ARMOR[level] > 0:
-        armor_material = _material("Armor", options.material, notes)
+        armor_material = _material("Armor", options, notes)
     hull = analysis.hull(ship, level)
     hull.cut = analysis.cut
     shares = _wanted(options, notes)
@@ -1319,12 +1331,14 @@ def _build(ship: Ship, options: InteriorOptions, analysis: Analysis,
     if "Torpedoes" in shares:
         names += ["TorpedoStorage", "TorpedoLauncher"]
     names += [n for n in EXTRAS if n in options.extras]
-    found = {n: usable_material(load_data()["components"][n]["materials"], options.material)
-             for n in names}
+    found = {n: _material(n, options, []) for n in names}
 
     # a hull near the limit leaves no room for fine division
     spare = MAX_BLOCKS - len(ship.blocks)
-    number = 4 if spare < 700 else 3 if spare < 1100 else 1 if spare < 1300 else 0
+    number = 5 if spare < 700 else 4 if spare < 1100 else 1 if spare < 1300 else 0
+    # without a shield blocks get hit: fewer, larger ones last longer
+    robust = not options.offers("ShieldGenerator") and number < _ROBUST
+    number = _ROBUST if robust else number
     while number in analysis.crowded and number < len(_LEVELS) - 1:
         number = _coarser(number, analysis.crowded[number])
     while True:
@@ -1340,7 +1354,7 @@ def _build(ship: Ship, options: InteriorOptions, analysis: Analysis,
             f"interior (at most {MAX_BLOCKS}). Use coarser steps for round parts or "
             "leave out details.")
         return _bare(ship, notes)
-    if number:
+    if number > (_ROBUST if robust else 0):
         notes.append("The interior is divided more coarsely because of the number of blocks.")
     if not level.optional and (options.extras or any(n not in _MANDATORY for n in shares)):
         notes.append("Only the mandatory parts are built in because of the number of blocks.")
@@ -1355,7 +1369,7 @@ def _build(ship: Ship, options: InteriorOptions, analysis: Analysis,
         if name in packing.hollow or name.startswith("Torpedo") and "Torpedoes" in packing.hollow:
             continue
         if name in placed:
-            _material(name, options.material, notes)
+            _material(name, options, notes)
         elif level.optional or name in _MANDATORY:
             notes.append(f"{LABELS[name]}: no room in the ship.")
         elif name != "TorpedoLauncher":  # goes with its storage

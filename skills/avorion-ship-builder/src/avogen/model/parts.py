@@ -219,6 +219,25 @@ def circle(cx: float, cy: float, rx: float, ry: float | None = None, sides: int 
             for a in (2 * math.pi * (k + 0.5) / sides for k in range(sides))]
 
 
+def rounded(outline, radius, steps: int = 2) -> list:
+    """The outline with its corners rounded. radius: how far before and behind a corner the curve
+    starts, at most half a side; one number or one for each corner (0: stays sharp). steps:
+    edges per curve."""
+    points = [np.array(p, float) for p in outline]
+    radii = np.broadcast_to(np.array(radius, float), len(points))
+    result = []
+    for before, corner, after, r in zip(points[-1:] + points, points, points[1:] + points[:1], radii):
+        if r <= 0:
+            result.append(tuple(map(float, corner)))
+            continue
+        start, end = (corner + (p - corner) * min(r / max(np.linalg.norm(p - corner), 1e-9), 0.5)
+                      for p in (before, after))
+        for t in np.linspace(0, 1, steps + 1):
+            point = (1 - t) ** 2 * start + 2 * t * (1 - t) * corner + t ** 2 * end
+            result.append(tuple(map(float, point)))
+    return result
+
+
 def _flat(polygon, turned: bool, snap=float) -> list[tuple]:
     """(u0, u1, v0, v1, sign of u, sign of v) of right triangles and boxes (signs 0) that fill
     a polygon; turned: in slices along the other axis. snap: puts a coordinate on the raster."""
@@ -300,10 +319,24 @@ class Model:
                                self._finest)
         return result
 
-    def box(self, x, y, z, color=None, kind="hull", mirror=False) -> None:
-        """Each of x, y, z: (from, to)."""
+    def box(self, x, y, z, color=None, kind="hull", mirror=False, round=0, flat="") -> None:
+        """Each of x, y, z: (from, to). round: radius of the edges and corners, one number or one
+        per axis: how far the curve reaches along it. flat: sides that stay whole up to their
+        edges, such as "-z -y"."""
         lower, upper = zip(*(sorted(map(self._snap, v)) for v in (x, y, z)))
-        self.add([Piece(lower, upper, self._paint(color), kind)], mirror)
+        if not np.any(round):
+            self.add([Piece(lower, upper, self._paint(color), kind)], mirror)
+            return
+        lines = []
+        for axis, radius in enumerate(np.broadcast_to(np.array(round, float), 3)):
+            low, high = lower[axis], upper[axis]
+            steps = min(float(radius), (high - low) / 2) * (1 + _MARKS[:3])
+            sides = flat.split()
+            name = "xyz"[axis]
+            lines.append([low if f"-{name}" in sides else self._snap(low + s) for s in steps]
+                         + [high if f"+{name}" in sides else self._snap(high - s)
+                            for s in steps[::-1]])
+        self.add(_joined(self._round(lines, self._paint(color), kind)), mirror)
 
     def prism(self, axis: str, outline, start: float, end: float, color=None, kind="hull",
               mirror=False) -> None:
@@ -347,12 +380,8 @@ class Model:
                                       self._paint(color), kind)
         self.add(pieces, mirror)
 
-    def ball(self, centre, radii, color=None, kind="hull", mirror=False, keep=None) -> None:
-        """A ball or ellipsoid with slanted faces. radii: one or three numbers. keep: only the
-        half on this side of the centre, such as "+z"."""
-        centre = np.array(centre, float)
-        radii = np.broadcast_to(np.array(radii, float), 3)
-        lines = [[self._snap(v) for v in centre[a] + _MARKS * radii[a]] for a in range(3)]
+    def _round(self, lines: list, color: str, kind: str) -> list[Piece]:
+        """The pieces of a ball whose _MARKS lie at these six coordinates per axis."""
         pieces = []
         for cell in itertools.product(range(5), repeat=3):
             lower = tuple(float(lines[a][c]) for a, c in enumerate(cell))
@@ -361,7 +390,7 @@ class Model:
                 _MARKS[[c + (k > 0) for c, k in zip(cell, s)]]) > _ON]
             if any(a >= b for a, b in zip(lower, upper)):
                 continue
-            piece = Piece(lower, upper, self._paint(color), kind)
+            piece = Piece(lower, upper, color, kind)
             if not missing:
                 pieces.append(piece)
             elif len(missing) == 1:
@@ -376,6 +405,15 @@ class Model:
                     for t in _CUBE if t not in missing) == 3), None)
                 if full:
                     pieces.append(replace(piece, shape="Corner", empty=tuple(-v for v in full)))
+        return pieces
+
+    def ball(self, centre, radii, color=None, kind="hull", mirror=False, keep=None) -> None:
+        """A ball or ellipsoid with slanted faces. radii: one or three numbers. keep: only the
+        half on this side of the centre, such as "+z"."""
+        centre = np.array(centre, float)
+        radii = np.broadcast_to(np.array(radii, float), 3)
+        lines = [[self._snap(v) for v in centre[a] + _MARKS * radii[a]] for a in range(3)]
+        pieces = self._round(lines, self._paint(color), kind)
         if keep:
             axis, up = AXES[keep[1]], keep[0] == "+"
             at = self._snap(centre[axis])
