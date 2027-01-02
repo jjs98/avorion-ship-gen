@@ -102,12 +102,13 @@ templates = {"front": "front.png", "top": "top.png"}   # view -> picture
 - Tapered tubes have fine steps; a larger `step=` means fewer blocks.
 - **Detail by material.** Iron and titanium have no shield, so blocks get hit and small ones break off:
   few large blocks, no thin fins, antennas or rings, hull up to about 800 blocks; `build` also divides
-  the interior more coarsely there. From naonite on, with a shield, small details are fine: hull up to
-  about 2000 blocks, 2600 at most.
+  the interior more coarsely there. With a shield (naonite, trinium, xanion, avorion) the ship has to be
+  clearly more detailed: hull at least 1000 blocks, better 1500 to 2000, 2600 at most; under 30 m length
+  at least 600. `preview` and `build` say when details are missing.
 - **Free line of fire.** Turrets fire to the bow: never put one right behind a wall, bridge, fin or
   another turret. Put them ahead of superstructures, at the edge of a level, higher than what lies ahead
-  or side by side. `preview` and `build` name turrets with hull ahead of them; move these. Keep the
-  base clear of walls beside it, too.
+  or side by side. `preview` and `build` name turrets with hull or another turret ahead of them; move
+  these. Keep the base clear of walls beside it, too.
 - Put turrets on a flat box a little larger than the turret. Size in model units, about 1 to 3 m in the
   finished ship. Small turrets for point defence and lasers are added by `build` on their own.
 - One thick body in the middle beats several thin ones: cargo becomes one large block, as every block
@@ -115,7 +116,11 @@ templates = {"front": "front.png", "top": "top.png"}   # view -> picture
 - Thick, solid bodies inside: engines, gyros and quarters need room. Leave a free, flat face at the stern
   for the engines. Glow only counts as an engine close to the rearmost point of the ship; if wings reach
   further back, the hull needs a large flat stern plate.
-- With a shield, small details make the difference: seams, stepped rings, inlets, stripes, lights.
+- With a shield, add details that can be seen, made with loops: panel seams, stepped rings around
+  engines and turret bases, rows of inlets and vents, rows of windows, stripes, hatches, sensors and
+  antennas, pipes along the hull. Let them sit with full faces on flat sides, spread them over top,
+  sides, bottom and stern, and keep them out of the line of fire. Never split blocks just to raise the
+  number.
 
 `avorion-ship-builder preview ships/<name>/ship.py` makes `hull.png` in seconds, with the templates next
 to the views. Open the picture, compare outline, proportions and colours, and improve, usually in two or

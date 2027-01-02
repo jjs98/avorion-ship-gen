@@ -5,9 +5,12 @@
 - `material` also takes a list, such as `["Iron", "Titanium"]`: the first is used for most of the ship,
   turret bases are always made of the highest. The guide has advice for starter ships, and `build` names
   the amount of each material.
-- Turrets avoid places with hull in their line of fire to the bow; `preview` and `build` name those
-  that have some.
-- Cargo becomes one large block where there is room, instead of many small ones: it holds more.
+- Turrets avoid places with hull or another turret in their line of fire to the bow; `preview` and
+  `build` name those that have one. Added small turrets never stand behind or in front of another.
+- Cargo gets large blocks first, before the other parts divide the room, so it holds more; flat and
+  disc-shaped ships still get as many smaller ones as it takes.
+- With a shield (from naonite on) the guide asks for far more detail; `preview` and `build` say when
+  the hull has too few blocks for it.
 - Without a shield (iron, titanium) the interior has fewer, larger blocks.
 - Less blocky shapes: `box(round=..., flat=...)` and `rounded()` for outlines; own designs are curved.
 

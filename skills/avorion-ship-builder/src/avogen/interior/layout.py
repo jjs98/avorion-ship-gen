@@ -88,8 +88,9 @@ _KEEP = 0.6
 _FIRST = _KEEP / 0.9
 # share of its wanted size below which the pieces of a chosen part are not worth a block
 _CRUMB = 0.04
-# share of the cargo below which no further cargo block is added
-_HOLD = 0.15
+# a cargo block smaller than this share of the wanted cargo is the last one; flat and disc-shaped
+# ships have their room in many small pieces
+_HOLD = 0.02
 # what the second round may put into gaps; cargo is not worth a small block
 _FILLERS = (
     "Engine", "Thruster", "Gyro", "Generator", "EnergyContainer", "Quarters", "InertiaDampener",

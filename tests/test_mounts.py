@@ -139,3 +139,28 @@ def test_bases_do_not_grow_with_the_targets():
     assert result.scale > 1.05 and all(c.met for c in result.checks)
     assert set(edges(result.result.ship)) <= set(mounts.SIZES)
     assert edges(result.result.ship, mounts.DEFENCE) == [0.5] * 4
+
+
+def test_a_turret_behind_another_is_named():
+    (x, y, z), = mounts.shadowed(slab(base((0, 0), 1), base((0, 3), 1)))
+    assert (x, z) == (0, 0) and y == pytest.approx(2.3)
+    # side by side, and far enough to the side
+    assert mounts.shadowed(slab(base((0, 0), 1), base((1.5, 0), 1))) == []
+    assert mounts.shadowed(slab(base((0, 0), 1), base((1.5, 4), 1))) == []
+    # on opposite sides
+    assert mounts.shadowed(slab(base((0, 0), 1, up=-1), base((0, 3), 1))) == []
+    # raised above the one ahead
+    pedestal = block((-1, 2, -1), (1, 3, 1))
+    raised = block((-0.5, 3, -0.5), (0.5, 3.3, 0.5), TURRET_BASE)
+    assert mounts.shadowed(slab(pedestal, raised, base((0, 3), 1))) == []
+
+
+@pytest.mark.parametrize("half, own", [
+    ((1, 2, 15), [(0, 3)]), ((1, 2, 15), [(0, 3), (0, -8)]), ((1.5, 2, 6), []),
+    ((2, 2, 8), [(0, 8)])])
+def test_added_turrets_stand_in_no_line_of_fire(half, own):
+    turrets_of_own = [block((x - 1, half[1], z - 1), (x + 1, half[1] + 0.3, z + 1), TURRET_BASE)
+                      for x, z in own]
+    ship = mounts.fit(slab(*turrets_of_own, half=half))
+    assert len(bases(ship)) > len(own) and mounts.shadowed(ship) == []
+    assert check_ship(ship) == []

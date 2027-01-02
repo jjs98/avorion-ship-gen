@@ -13,7 +13,7 @@ from avogen.interior import layout
 from avogen.interior.layout import _LEVELS, Analysis, _Cube, _Hull, _Packing, _rest, _stern, brighten, build_interior
 from avogen.interior.lights import tint
 from avogen.interior.options import ALWAYS, CLASSES, LABELS, InteriorOptions
-from avogen.model.parts import Model
+from avogen.model.parts import Model, circle
 from avogen.shipfile import Block, Ship, read_ship, write_ship
 
 RED, GREY, BLUE = "ffc03020", "ff808080", "ff2040fa"
@@ -538,6 +538,17 @@ def test_every_chosen_component_is_placed_or_reported(ship_class):
 def test_cargo_is_one_large_block(ship_class):
     result = build_interior(BLOCK, InteriorOptions(ship_class=ship_class))
     assert sum(b.type == 5 for b in result.ship.blocks) == 1
+
+
+def test_a_flat_freighter_fills_its_cargo():
+    # a stepped disc: the room falls into many pieces, most of them small
+    model = Model("808080")
+    model.prism("y", circle(0, 0, 25, sides=16), -1, 1)
+    for i in range(1, 7):
+        model.prism("y", circle(0, 0, 25 - i * 3, sides=16), i, i + 1)
+    result = build_interior(model.ship(50), InteriorOptions(ship_class="freighter"))
+    assert result.placed["CargoBay"] >= 0.3 * result.interior
+    assert sum(b.type == 5 for b in result.ship.blocks) <= 16
 
 
 def test_turret_bases_are_made_of_the_highest_material():

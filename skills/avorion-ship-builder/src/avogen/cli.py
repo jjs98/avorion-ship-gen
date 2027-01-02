@@ -33,6 +33,8 @@ from avogen.shipfile import Ship, ShipFormatError, read_ship, write_ship
 
 # with more blocks the interior may not find room below the limit of the game
 _ROOM = 2600
+# hull blocks that a ship with a shield should at least have; fewer below this length in metres
+_DETAILED, _DETAILED_SMALL, _SMALL = 1000, 600, 30
 _ALWAYS_SHOWN = ("front left", "back left", "bottom left")
 _TEMPLATE = '''from avogen.model.parts import Model, circle
 
@@ -74,9 +76,23 @@ def finish(hull: Ship, settings: Settings) -> tuple[Ship, Values, list[str]]:
 
 
 def _blind(ship: Ship) -> list[str]:
-    places = ["/".join(f"{v:.1f}" for v in centre) for centre in mounts.blind(ship)]
-    return [f"Hull in the line of fire to the bow of {len(places)} turrets, at x/y/z in metres: "
-            f"{', '.join(places)}."] if places else []
+    """Notes on turrets that cannot fire to the bow."""
+    notes = []
+    for what, centres in (("Hull", mounts.blind(ship)), ("Another turret", mounts.shadowed(ship))):
+        if centres:
+            places = ", ".join("/".join(f"{v:.1f}" for v in centre) for centre in centres)
+            notes.append(f"{what} in the line of fire to the bow of {len(centres)} turrets, "
+                         f"at x/y/z in metres: {places}.")
+    return notes
+
+
+def _details(hull: Ship, settings: Settings) -> list[str]:
+    """A note if the hull is too plain for a ship with a shield."""
+    least = _DETAILED_SMALL if settings.length < _SMALL else _DETAILED
+    if len(hull.blocks) >= least or not settings.options().offers("ShieldGenerator"):
+        return []
+    return [f"Small details are missing: the hull has {len(hull.blocks)} blocks, with a shield "
+            f"it should have at least {least}."]
 
 
 def _check(ship: Ship) -> None:
@@ -222,7 +238,7 @@ def _run(args) -> int:
     views = args.views or [
         name for name in picture.VIEWS if name in templates or name in _ALWAYS_SHOWN]
     look = {"views": views, "middle": args.center, "width": args.width}
-    print(f"Hull: {len(hull.blocks)} blocks")
+    print(f"Hull: {len(hull.blocks)} blocks", *_details(hull, settings), sep="\n")
     if len(hull.blocks) > _ROOM:
         print(f"Too many for a full interior (up to {_ROOM} are fine, "
               f"a finished ship may have {MAX_BLOCKS}).")

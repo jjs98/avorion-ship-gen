@@ -183,6 +183,19 @@ def test_the_commands_make_a_finished_ship(tmp_path, capsys):
         assert (folder / f"{name}.xml").is_file()
 
 
+@pytest.mark.parametrize("material, length, least", [
+    ("Naonite", 40, 1000), ("Naonite", 25, 600), ("Titanium", 40, None)])
+def test_a_plain_hull_with_a_shield_is_named(tmp_path, capsys, material, length, least):
+    script = tmp_path / "ship.py"
+    script.write_text(SCRIPT.replace('"length": 40', f'"length": {length}, "material": "{material}"'),
+                      encoding="utf-8")
+    Image.new("RGB", (50, 40), "red").save(tmp_path / "top.png")
+    assert commands.main(["preview", str(script), "--views", "top"]) == 0
+    out = capsys.readouterr().out
+    assert ("Small details are missing" in out) == bool(least)
+    assert not least or f"at least {least}" in out
+
+
 def test_an_unknown_view_is_an_error(tmp_path, capsys):
     script = tmp_path / "ship.py"
     script.write_text(SCRIPT.replace('"top":', '"across":'), encoding="utf-8")
